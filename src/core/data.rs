@@ -1,0 +1,318 @@
+//! 読み込んだ 1 ソース分のデータ
+//!
+//! 値は列ごとの配列で持つ
+//! （グラフ描画は 1 列を時刻順に走査するため、列ごとに連続している方が速い）。
+//! 読み込み後は変更しないため、列ごとの Y 範囲などのキャッシュは OnceLock で遅延計算する
+//! （複数スレッド（散布図などの集計）から同時に読んでも安全）。
+
+use super::time::{is_row_ts, row_to_ts};
+use std::sync::OnceLock;
+
+#[derive(Debug, Default)]
+struct ColumnCache {
+    y_range: OnceLock<(f64, f64)>,
+    raw_min_max: OnceLock<(f64, f64)>,
+    mean_std: OnceLock<(f64, f64)>,
+}
+
+/// 1 ソース分のデータ
+#[derive(Debug)]
+pub struct LogData {
+    /// 元ファイルのパス（先頭ファイル）。結合データは「先頭ファイル名_union」
+    pub filepath: String,
+    /// 時刻（ミリ秒、昇順が前提）
+    pub ts: Vec<f64>,
+    /// 列ごとの値（cols[列][行]）
+    pub cols: Vec<Vec<f64>>,
+    /// 列名
+    pub names: Vec<String>,
+    cache: Vec<ColumnCache>,
+}
+
+impl LogData {
+    pub fn new(filepath: String, ts: Vec<f64>, cols: Vec<Vec<f64>>, names: Vec<String>) -> Self {
+        let cache = (0..cols.len()).map(|_| ColumnCache::default()).collect();
+        Self {
+            filepath,
+            ts,
+            cols,
+            names,
+            cache,
+        }
+    }
+
+    pub fn count(&self) -> usize {
+        self.ts.len()
+    }
+
+    pub fn column_count(&self) -> usize {
+        self.cols.len()
+    }
+
+    /// コンボ等に出す表示名（パスの最後の要素）
+    pub fn display_name(&self) -> &str {
+        crate::core::text::base_name(&self.filepath)
+    }
+
+    pub fn first_ts(&self) -> Option<f64> {
+        self.ts.first().copied()
+    }
+
+    pub fn last_ts(&self) -> Option<f64> {
+        self.ts.last().copied()
+    }
+
+    /// 日時の列がなく、行番号を横軸にしているデータか
+    pub fn is_row_axis(&self) -> bool {
+        self.first_ts().is_some_and(is_row_ts)
+    }
+
+    /// ts 以上となる最初の行
+    pub fn lower_bound(&self, ts: f64) -> usize {
+        self.ts.partition_point(|&t| t < ts)
+    }
+
+    /// ts より大きい最初の行
+    pub fn upper_bound(&self, ts: f64) -> usize {
+        self.ts.partition_point(|&t| t <= ts)
+    }
+
+    /// 最も近い時刻の行
+    pub fn find_nearest(&self, ts: f64) -> Option<usize> {
+        if self.ts.is_empty() {
+            return None;
+        }
+        let mut lo = self.lower_bound(ts).min(self.ts.len() - 1);
+        if lo > 0 {
+            let d0 = (self.ts[lo - 1] - ts).abs();
+            let d1 = (self.ts[lo] - ts).abs();
+            if d0 < d1 {
+                lo -= 1;
+            }
+        }
+        Some(lo)
+    }
+
+    /// 列名から列番号
+    pub fn column_index(&self, name: &str) -> Option<usize> {
+        self.names.iter().position(|n| n == name)
+    }
+
+    /// グラフ単体表示用の Y 範囲
+    pub fn y_range(&self, col: usize) -> (f64, f64) {
+        *self.cache[col]
+            .y_range
+            .get_or_init(|| compute_y_range(&self.cols[col]))
+    }
+
+    /// 実データそのままの最小・最大
+    pub fn raw_min_max(&self, col: usize) -> (f64, f64) {
+        *self.cache[col]
+            .raw_min_max
+            .get_or_init(|| compute_raw_min_max(self.cols[col].iter().copied()))
+    }
+
+    /// 平均・母標準偏差
+    pub fn mean_std(&self, col: usize) -> (f64, f64) {
+        *self.cache[col]
+            .mean_std
+            .get_or_init(|| compute_mean_std(self.cols[col].iter().copied()))
+    }
+}
+
+/// Y 範囲の計算部分
+pub fn compute_y_range(values: &[f64]) -> (f64, f64) {
+    let mut v_min = f64::MAX;
+    let mut v_max = -f64::MAX;
+    let mut finite: Vec<f64> = Vec::with_capacity(values.len());
+    let mut is_flag = true;
+    for &v in values {
+        if !v.is_finite() {
+            continue;
+        }
+        if v < v_min {
+            v_min = v;
+        }
+        if v > v_max {
+            v_max = v;
+        }
+        if v != 0.0 && v != 1.0 {
+            is_flag = false;
+        }
+        finite.push(v);
+    }
+    if v_min == f64::MAX {
+        return (-1.0, 1.0);
+    }
+    if is_flag {
+        // 0/1 のフラグデータは MAX を 2 に固定して見やすくする
+        return (0.0, 2.0);
+    }
+    let raw_max = v_max;
+    finite.sort_unstable_by(|a, b| a.total_cmp(b));
+    let n = finite.len();
+    let median = if n.is_multiple_of(2) {
+        (finite[n / 2 - 1] + finite[n / 2]) / 2.0
+    } else {
+        finite[n / 2]
+    };
+    let calc_max = 2.0 * median - v_min;
+    if calc_max < raw_max {
+        (v_min, raw_max)
+    } else if calc_max <= v_min + 1e-6 {
+        (median - 0.5, median + 0.5)
+    } else {
+        (v_min, calc_max)
+    }
+}
+
+/// 実データの最小・最大の計算部分（データなしは -1〜1、全件同値は MIN〜MIN+1）
+pub fn compute_raw_min_max(values: impl Iterator<Item = f64>) -> (f64, f64) {
+    let mut v_min = f64::MAX;
+    let mut v_max = -f64::MAX;
+    for v in values {
+        if !v.is_finite() {
+            continue;
+        }
+        if v < v_min {
+            v_min = v;
+        }
+        if v > v_max {
+            v_max = v;
+        }
+    }
+    if v_min == f64::MAX {
+        (-1.0, 1.0)
+    } else if v_max <= v_min {
+        (v_min, v_min + 1.0)
+    } else {
+        (v_min, v_max)
+    }
+}
+
+/// 平均・母標準偏差（有限値のみ。データなしは 0, 0）
+pub fn compute_mean_std(values: impl Iterator<Item = f64> + Clone) -> (f64, f64) {
+    let mut sum = 0.0;
+    let mut n = 0usize;
+    for v in values.clone() {
+        if v.is_finite() {
+            sum += v;
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return (0.0, 0.0);
+    }
+    let mean = sum / n as f64;
+    let mut var = 0.0;
+    for v in values {
+        if v.is_finite() {
+            var += (v - mean) * (v - mean);
+        }
+    }
+    (mean, (var / n as f64).sqrt())
+}
+
+/// 結合後のファイル名（先頭ファイル名から拡張子を除き "_union" を付ける）
+pub fn union_filepath(first: &str) -> String {
+    let (dir, base) = match first.rfind(['\\', '/']) {
+        Some(i) => (&first[..i], &first[i + 1..]),
+        None => ("", first),
+    };
+    let stem = match base.rfind('.') {
+        Some(d) => &base[..d],
+        None => base,
+    };
+    if dir.is_empty() {
+        format!("{stem}_union")
+    } else {
+        format!("{dir}\\{stem}_union")
+    }
+}
+
+/// 列の構成（数・名前・順序）が同じか
+pub fn columns_match(a: &LogData, b: &LogData) -> bool {
+    a.names == b.names && a.is_row_axis() == b.is_row_axis()
+}
+
+/// 指定の順にレコードを連結した新しいデータ
+pub fn merge_sources(parts: &[&LogData]) -> Option<LogData> {
+    let first = parts.first()?;
+    let total: usize = parts.iter().map(|p| p.count()).sum();
+    let mut ts = Vec::with_capacity(total);
+    let mut cols: Vec<Vec<f64>> = (0..first.column_count())
+        .map(|_| Vec::with_capacity(total))
+        .collect();
+    for p in parts {
+        ts.extend_from_slice(&p.ts);
+        for (c, col) in cols.iter_mut().enumerate() {
+            col.extend_from_slice(&p.cols[c]);
+        }
+    }
+    // 行番号軸は連結すると番号が戻るため、通し番号に振り直す（時刻は昇順が前提）
+    if first.is_row_axis() {
+        for (i, t) in ts.iter_mut().enumerate() {
+            *t = row_to_ts(i + 1);
+        }
+    }
+    Some(LogData::new(
+        union_filepath(&first.filepath),
+        ts,
+        cols,
+        first.names.clone(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_and_union_name() {
+        let a = sample();
+        let b = sample();
+        let m = merge_sources(&[&a, &b]).unwrap();
+        assert_eq!(m.count(), 8);
+        assert_eq!(m.filepath, r"C:\x\a_001_union");
+        assert_eq!(union_filepath("x.log"), "x_union");
+        assert!(columns_match(&a, &b));
+    }
+
+    fn sample() -> LogData {
+        LogData::new(
+            r"C:\x\a_001.log".into(),
+            vec![0.0, 10.0, 20.0, 30.0],
+            vec![vec![1.0, 2.0, 3.0, 100.0], vec![0.0, 1.0, 1.0, 0.0]],
+            vec!["v".into(), "flag".into()],
+        )
+    }
+
+    #[test]
+    fn nearest_and_bounds() {
+        let d = sample();
+        assert_eq!(d.find_nearest(14.0), Some(1));
+        assert_eq!(d.find_nearest(15.0), Some(2)); // 等距離は後ろ
+        assert_eq!(d.find_nearest(-5.0), Some(0));
+        assert_eq!(d.find_nearest(99.0), Some(3));
+        assert_eq!(d.lower_bound(10.0), 1);
+        assert_eq!(d.upper_bound(10.0), 2);
+        assert_eq!(d.display_name(), "a_001.log");
+    }
+
+    #[test]
+    fn y_range_rules() {
+        let d = sample();
+        // 中央値 2.5 → 2*2.5-1=4 < 実データ最大 100 → 100
+        assert_eq!(d.y_range(0), (1.0, 100.0));
+        // フラグ
+        assert_eq!(d.y_range(1), (0.0, 2.0));
+        // フラット
+        assert_eq!(compute_y_range(&[5.0, 5.0, 5.0]), (4.5, 5.5));
+        // 中央値基準
+        assert_eq!(compute_y_range(&[0.0, 10.0, 10.0, 12.0]), (0.0, 20.0));
+        assert_eq!(compute_y_range(&[f64::NAN]), (-1.0, 1.0));
+        assert_eq!(d.raw_min_max(0), (1.0, 100.0));
+        let (m, s) = compute_mean_std([1.0, 3.0].into_iter());
+        assert_eq!((m, s), (2.0, 1.0));
+    }
+}

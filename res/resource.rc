@@ -1,0 +1,7 @@
+#pragma code_page(65001)
+
+// アイコン（ID 101。exe のアイコン・ウィンドウのアイコンに使う）
+101 ICON "app.ico"
+
+// 見た目・対応 OS の申告（1 = 実行ファイル用、24 = RT_MANIFEST）
+1 24 "app.manifest"

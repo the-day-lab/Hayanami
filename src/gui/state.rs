@@ -1,0 +1,215 @@
+//! 画面の状態
+
+use hayanami::core::data::LogData;
+use hayanami::core::text;
+use std::sync::Arc;
+
+pub const MAX_GRAPHS: usize = 10;
+pub const MAX_SOURCES: usize = 32;
+pub const GRID_LINES_MIN: usize = 1;
+pub const GRID_LINES_MAX: usize = 10;
+pub const WHEEL_ZOOM_STEP_MIN: i32 = 1;
+pub const WHEEL_ZOOM_STEP_MAX: i32 = 90;
+pub const OUTLIER_SIGMA_DEFAULT: f64 = 3.0;
+/// 既定の X 軸書式（m/d h:mm:ss）
+pub const XAXIS_FORMAT_DEFAULT: &str = "%#m/%#d %#H:%M:%S";
+/// X 軸書式のプリセット（表示名, 書式）
+pub const XAXIS_PRESETS: [(&str, &str); 5] = [
+    ("yyyy/m/d h:mm:ss", "%Y/%#m/%#d %#H:%M:%S"),
+    ("m/d h:mm:ss", XAXIS_FORMAT_DEFAULT),
+    ("d h:mm:ss", "%#d %#H:%M:%S"),
+    ("h:mm:ss", "%#H:%M:%S"),
+    ("mm:ss", "%M:%S"),
+];
+
+/// 読み込み済み（または読み込み中）のソース 1 つ
+#[derive(Clone)]
+pub struct Source {
+    /// 取り込みジョブとの対応づけ用の通し番号（削除で位置がずれても変わらない）
+    pub id: u64,
+    /// None は読込中
+    pub data: Option<Arc<LogData>>,
+}
+
+impl Source {
+    /// コンボに出す名前
+    pub fn label(&self) -> String {
+        match &self.data {
+            Some(d) => text::base_name(&d.filepath).to_string(),
+            None => "(読込中...)".to_string(),
+        }
+    }
+}
+
+/// 重ね表示のスケール
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OverlayMode {
+    /// 絶対値統一（グラフ 1 含む単一軸）
+    #[default]
+    Absolute,
+    /// 実数値共有（投影のみ右軸）
+    Shared,
+    /// 正規化（0〜100%）
+    Normalize,
+}
+
+impl OverlayMode {
+    pub const ALL: [OverlayMode; 3] = [
+        OverlayMode::Absolute,
+        OverlayMode::Shared,
+        OverlayMode::Normalize,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            OverlayMode::Absolute => "絶対値統一（グラフ1含む単一軸）",
+            OverlayMode::Shared => "実数値共有（投影のみ右軸）",
+            OverlayMode::Normalize => "正規化（0〜100%）",
+        }
+    }
+}
+
+/// グラフの色
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ColorPreset {
+    /// グラフごとに 10 色を順に割り当て
+    #[default]
+    Varied,
+    /// 全グラフを 1 色（パレット番号 0〜9）
+    Single(usize),
+}
+
+/// 表示設定（色・X 軸書式・ホイールの刻み幅）
+#[derive(Debug, Clone, PartialEq)]
+pub struct DisplaySettings {
+    pub color: ColorPreset,
+    pub xaxis_format: String,
+    pub wheel_normal: i32,
+    pub wheel_fine: i32,
+}
+
+impl Default for DisplaySettings {
+    fn default() -> Self {
+        Self {
+            color: ColorPreset::Varied,
+            xaxis_format: XAXIS_FORMAT_DEFAULT.to_string(),
+            wheel_normal: 20,
+            wheel_fine: 5,
+        }
+    }
+}
+
+/// グラフ 1 つ分の状態
+#[derive(Debug, Clone)]
+pub struct GraphState {
+    pub src: Option<usize>,
+    pub col: Option<usize>,
+    /// 表示範囲（ms）。max <= min は「データ全体」
+    pub view_min: f64,
+    pub view_max: f64,
+    pub height_ratio: f64,
+    pub visible: bool,
+    pub overlay: bool,
+    pub outlier: bool,
+    // 入力欄の文字列と、解釈した値
+    pub th_upper_text: String,
+    pub th_lower_text: String,
+    pub movavg_text: String,
+    pub ymin_text: String,
+    pub ymax_text: String,
+    pub th_upper: Option<f64>,
+    pub th_lower: Option<f64>,
+    pub movavg: Option<usize>,
+    pub y_fixed: Option<(f64, f64)>,
+}
+
+impl Default for GraphState {
+    fn default() -> Self {
+        Self {
+            src: None,
+            col: None,
+            view_min: 0.0,
+            view_max: 0.0,
+            height_ratio: 1.0,
+            visible: true,
+            overlay: false,
+            outlier: false,
+            th_upper_text: String::new(),
+            th_lower_text: String::new(),
+            movavg_text: String::new(),
+            ymin_text: String::new(),
+            ymax_text: String::new(),
+            th_upper: None,
+            th_lower: None,
+            movavg: None,
+            y_fixed: None,
+        }
+    }
+}
+
+impl GraphState {
+    /// しきい値欄の文字列を解釈する（空欄は無効、strtod で 1 文字でも読めれば有効）
+    pub fn parse_threshold(s: &str) -> Option<f64> {
+        if s.is_empty() {
+            return None;
+        }
+        text::strtod_prefix(s.as_bytes()).map(|(v, _)| v)
+    }
+
+    /// 入力欄の文字列から値を作り直す
+    pub fn reparse_inputs(&mut self) {
+        self.th_upper = Self::parse_threshold(&self.th_upper_text);
+        self.th_lower = Self::parse_threshold(&self.th_lower_text);
+        self.movavg = if self.movavg_text.is_empty() {
+            None
+        } else {
+            let w = text::atoi(self.movavg_text.as_bytes());
+            (w >= 2).then_some(w as usize)
+        };
+        self.y_fixed = match (
+            Self::parse_threshold(&self.ymin_text),
+            Self::parse_threshold(&self.ymax_text),
+        ) {
+            (Some(lo), Some(hi)) if lo < hi => Some((lo, hi)),
+            _ => None,
+        };
+    }
+
+    /// 「グラフ 1 は常に表示」を含めた可視判定
+    pub fn is_visible(&self, gi: usize) -> bool {
+        gi == 0 || self.visible
+    }
+}
+
+/// 「グラフ別配色」のパレット
+pub const PALETTE: [(u8, u8, u8); 10] = [
+    (0, 100, 210),
+    (160, 140, 0),
+    (30, 150, 60),
+    (230, 140, 0),
+    (150, 60, 190),
+    (0, 160, 160),
+    (200, 80, 140),
+    (70, 120, 100),
+    (80, 80, 220),
+    (170, 90, 40),
+];
+
+/// グラフの線の色
+pub fn graph_line_color(settings: &DisplaySettings, gi: usize) -> egui::Color32 {
+    let idx = match settings.color {
+        ColorPreset::Varied => gi,
+        ColorPreset::Single(i) => i,
+    };
+    let (r, g, b) = PALETTE[idx % 10];
+    egui::Color32::from_rgb(r, g, b)
+}
+
+/// 経過秒を「12.3秒」「1分05秒」にする
+pub fn format_elapsed(seconds: f64) -> String {
+    if seconds < 60.0 {
+        format!("{seconds:.1}秒")
+    } else {
+        let total = (seconds + 0.5) as i64;
+        format!("{}分{:02}秒", total / 60, total % 60)
+    }
+}

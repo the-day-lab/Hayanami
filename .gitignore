@@ -1,0 +1,38 @@
+# ビルド成果物
+*.exe
+*.o
+*.a
+*.dll
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.map
+
+# Rust のビルド出力（Cargo.lock は exe を作るためコミットする）
+/target/
+
+# ビルドフォルダ
+obj/
+bin/
+build/
+out/
+
+# エディタのローカル設定（環境依存のパスが含まれるため除外）
+.vscode/settings.json
+.vscode/.suo
+
+# Windows 一般
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# リソースコンパイラ出力
+*.res
+
+# デバッグ一時ファイル
+*debug*.txt
+*debug*.log
+
+# 古いファイル
+.old/

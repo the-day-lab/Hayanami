@@ -1,0 +1,848 @@
+//! メイン画面
+
+use super::dialogs::Modal;
+use super::graph::{DrawCaches, DrawState};
+use super::import::{ImportEvent, ImportManager};
+use super::state::{
+    DisplaySettings, GraphState, MAX_GRAPHS, MAX_SOURCES, OUTLIER_SIGMA_DEFAULT, OverlayMode,
+    Source, format_elapsed,
+};
+use super::subwin::{SubKind, SubWindows};
+use super::{msgbox, platform};
+use egui::{Pos2, Rect};
+use hayanami::core::export::{ExportBlock, ExportProgress, ExportScope, write_blocks};
+use hayanami::core::grouping::group_files;
+use hayanami::core::image::RgbImage;
+use hayanami::core::scan::expand_paths;
+use hayanami::core::stats::RegionSnapshot;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+/// 左ドラッグのパン
+pub struct PanDrag {
+    pub start_x: f32,
+    pub gi: usize,
+    pub start: Vec<Option<(f64, f64)>>,
+}
+
+/// 境界線ドラッグ（高さ配分）
+pub struct ResizeDrag {
+    pub i: usize,
+    pub j: usize,
+    pub top: f32,
+    pub bottom: f32,
+}
+
+/// 画像として取り込む対象
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureAction {
+    Bmp,
+    Pdf,
+    Clipboard,
+}
+
+/// 画像取り込みの依頼（どの画面のどこを、何に使うか）
+#[derive(Debug, Clone, Copy)]
+pub struct CaptureRequest {
+    pub target: Option<SubKind>,
+    pub action: CaptureAction,
+    pub rect: Rect,
+    pub ppp: f32,
+}
+
+/// 「はい・いいえ」の答え待ちの操作（MessageBox と違い確認で止まらないため、答えが出るまで覚えておく）
+pub enum Confirm {
+    /// データクリア
+    Clear,
+    /// データ整理の「削除」（ソース番号）
+    Delete(Vec<usize>),
+    /// 結合のあと、元データを一覧から消すか（ソース番号）
+    RemoveMerged(Vec<usize>),
+}
+
+/// CSV/TSV 出力の実行中ジョブ
+struct ExportJob {
+    progress: Arc<ExportProgress>,
+    rx: Receiver<Result<PathBuf, String>>,
+}
+
+pub struct App {
+    pub sources: Vec<Source>,
+    next_source_id: u64,
+    pub graphs: Vec<GraphState>,
+    pub graph_count: usize,
+    pub overlay_mode: OverlayMode,
+    pub sync_scale: bool,
+    pub sync_timescale: bool,
+    pub sync_pan: bool,
+    pub sync_time: bool,
+    pub grid_x: usize,
+    pub grid_y: usize,
+    pub sigma_text: String,
+    pub outlier_sigma: f64,
+    pub diff_enabled: bool,
+    pub diff_a: usize,
+    pub diff_b: usize,
+    pub settings: DisplaySettings,
+    pub status: String,
+    pub import: ImportManager,
+    export: Option<ExportJob>,
+
+    // グラフ上の操作
+    pub mouse: Option<Pos2>,
+    pub drag: Option<PanDrag>,
+    pub resize: Option<ResizeDrag>,
+    pub right_drag: Option<(usize, Pos2, Pos2)>,
+    pub cursor2: Option<f64>,
+    pub graph_focused: bool,
+    pub graph_area: Rect,
+    pub view_changed: bool,
+
+    pub draw_caches: DrawCaches,
+    pub shape_cache: Option<(String, Vec<egui::Shape>)>,
+
+    pub modal: Option<Modal>,
+    pub help_open: Option<usize>,
+    pub subs: SubWindows,
+    pub region_a: Option<RegionSnapshot>,
+
+    // 画像の取り込み
+    pub capture_tx: Sender<(CaptureRequest, Arc<egui::ColorImage>)>,
+    capture_rx: Receiver<(CaptureRequest, Arc<egui::ColorImage>)>,
+    pub capture_pending: Option<CaptureRequest>,
+    /// 「はい・いいえ」の答え待ちの操作
+    pub pending_confirm: Option<Confirm>,
+    /// 「ファイルを開く」が選ばれた（ファイル選択は ui の最後で開く）
+    open_requested: bool,
+    pub ctx: egui::Context,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        let (capture_tx, capture_rx) = channel();
+        Self {
+            sources: Vec::new(),
+            next_source_id: 1,
+            graphs: vec![GraphState::default(); MAX_GRAPHS],
+            graph_count: 1,
+            overlay_mode: OverlayMode::Absolute,
+            sync_scale: false,
+            sync_timescale: false,
+            sync_pan: false,
+            sync_time: false,
+            grid_x: 4,
+            grid_y: 3,
+            sigma_text: format!("{OUTLIER_SIGMA_DEFAULT:.1}"),
+            outlier_sigma: OUTLIER_SIGMA_DEFAULT,
+            diff_enabled: false,
+            diff_a: 0,
+            diff_b: 1,
+            settings: DisplaySettings::default(),
+            status: "準備完了".to_string(),
+            import: ImportManager::new(ctx.clone()),
+            export: None,
+            mouse: None,
+            drag: None,
+            resize: None,
+            right_drag: None,
+            cursor2: None,
+            graph_focused: false,
+            graph_area: Rect::NOTHING,
+            view_changed: false,
+            draw_caches: DrawCaches::default(),
+            shape_cache: None,
+            modal: None,
+            help_open: None,
+            subs: SubWindows::default(),
+            region_a: None,
+            capture_tx,
+            capture_rx,
+            capture_pending: None,
+            pending_confirm: None,
+            open_requested: false,
+            ctx,
+        }
+    }
+
+    /// 確認に答えが出ていれば、続きを行う（「はい」のときだけ）
+    fn poll_confirm(&mut self) {
+        let Some(yes) = platform::confirm_answer() else {
+            return;
+        };
+        let Some(c) = self.pending_confirm.take() else {
+            return;
+        };
+        if !yes {
+            return;
+        }
+        match c {
+            Confirm::Clear => self.do_clear_data(),
+            Confirm::Delete(idx) => {
+                self.remove_sources(&idx);
+                // 番号がずれるので、データ整理の選択を外す
+                if let Some(Modal::DataManage(s)) = &mut self.modal {
+                    s.clear_selection();
+                }
+            }
+            Confirm::RemoveMerged(idx) => self.remove_sources(&idx),
+        }
+    }
+
+    /// 描画用の状態のまとめ
+    pub fn draw_state(&self) -> DrawState<'_> {
+        DrawState {
+            sources: &self.sources,
+            graphs: &self.graphs,
+            graph_count: self.graph_count,
+            settings: &self.settings,
+            overlay_mode: self.overlay_mode,
+            outlier_sigma: self.outlier_sigma,
+            diff_enabled: self.diff_enabled,
+            diff_a: self.diff_a,
+            diff_b: self.diff_b,
+            grid_x: self.grid_x,
+            grid_y: self.grid_y,
+        }
+    }
+
+    /// 表示範囲をリセット（全グラフをデータ全体表示へ）
+    pub fn reset_view(&mut self) {
+        for g in &mut self.graphs {
+            g.view_min = 0.0;
+            g.view_max = 0.0;
+        }
+        self.view_changed = true;
+    }
+
+    // ------------------------------------------------------------
+    // 取り込み
+    // ------------------------------------------------------------
+
+    /// ドロップ・ファイル選択されたパスを読み込む
+    pub fn load_paths(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let (logs, zips) = expand_paths(&paths);
+        for z in zips {
+            self.import.start_zip(z);
+        }
+        self.reset_view();
+        self.load_file_groups(logs);
+    }
+
+    /// ファイル群をシリーズごとにまとめてジョブを積む
+    pub fn load_file_groups(&mut self, files: Vec<String>) {
+        if files.is_empty() {
+            return;
+        }
+        if self.sources.len() >= MAX_SOURCES {
+            platform::warn("ソースの最大数（32）に達しました。");
+            return;
+        }
+        for group in group_files(files) {
+            if self.sources.len() >= MAX_SOURCES {
+                break;
+            }
+            let id = self.next_source_id;
+            self.next_source_id += 1;
+            self.sources.push(Source { id, data: None });
+            self.import.enqueue(id, group);
+        }
+    }
+
+    fn handle_parsed(
+        &mut self,
+        id: u64,
+        data: Option<hayanami::core::data::LogData>,
+        elapsed: f64,
+    ) {
+        self.import.job_finished(id);
+        let Some(idx) = self.sources.iter().position(|s| s.id == id) else {
+            return;
+        };
+        let remaining = self.import.remaining();
+        let time = format_elapsed(elapsed);
+        match data {
+            Some(d) => {
+                let name = d.display_name().to_string();
+                self.status = if remaining > 0 {
+                    format!("{name} 読込完了({time}) / 残り{remaining}件読み込み中...")
+                } else {
+                    format!("{name} 読込完了({time})")
+                };
+                let has_rows = d.count() > 0;
+                self.sources[idx].data = Some(Arc::new(d));
+                if has_rows {
+                    // 未選択のグラフへ自動で割り当てる
+                    if let Some(g) = self.graphs[..self.graph_count]
+                        .iter_mut()
+                        .find(|g| g.src.is_none())
+                    {
+                        g.src = Some(idx);
+                        g.col = None;
+                    }
+                }
+                self.subs.sources_changed();
+            }
+            None => {
+                self.status = format!("読込失敗（対応形式のデータなし）({time})");
+                self.remove_sources(&[idx]);
+            }
+        }
+    }
+
+    /// 指定のソースを削除し、各グラフの選択を詰め直す
+    pub fn remove_sources(&mut self, remove: &[usize]) {
+        let mut old_to_new = vec![None; self.sources.len()];
+        let mut kept = Vec::new();
+        let mut forgotten = Vec::new();
+        for (i, s) in std::mem::take(&mut self.sources).into_iter().enumerate() {
+            if remove.contains(&i) {
+                forgotten.push(s.id);
+                continue;
+            }
+            old_to_new[i] = Some(kept.len());
+            kept.push(s);
+        }
+        self.sources = kept;
+        self.import.forget(&forgotten);
+        for g in &mut self.graphs {
+            if let Some(old) = g.src {
+                g.src = old_to_new.get(old).copied().flatten();
+                if g.src.is_none() {
+                    g.col = None;
+                }
+            }
+        }
+        self.subs.sources_changed();
+    }
+
+    /// 結合などでソースを追加する
+    pub fn add_source(&mut self, data: hayanami::core::data::LogData) {
+        let id = self.next_source_id;
+        self.next_source_id += 1;
+        self.sources.push(Source {
+            id,
+            data: Some(Arc::new(data)),
+        });
+        self.subs.sources_changed();
+    }
+
+    /// 「データクリア」
+    pub fn clear_data(&mut self) {
+        if self.sources.is_empty() {
+            return;
+        }
+        if self.import.is_busy() {
+            platform::warn(
+                "データ読み込み中はクリアできません。\n読み込み完了後に再度お試しください。",
+            );
+            return;
+        }
+        if self.export.is_some() {
+            platform::warn("CSV/TSV出力中はクリアできません。\n出力完了後に再度お試しください。");
+            return;
+        }
+        // 答えは確認を閉じたフレームで poll_confirm が受け取り、「はい」なら do_clear_data へ
+        self.pending_confirm = Some(Confirm::Clear);
+        platform::confirm("読み込んだデータを全て消去します。よろしいですか？");
+    }
+
+    /// データクリアの本体（確認で「はい」のとき）
+    fn do_clear_data(&mut self) {
+        // 確認の間に読み込み・出力が始まっていたら消さない
+        if self.import.is_busy() || self.export.is_some() {
+            return;
+        }
+        self.sources.clear();
+        for g in &mut self.graphs {
+            g.src = None;
+            g.col = None;
+            g.view_min = 0.0;
+            g.view_max = 0.0;
+        }
+        self.draw_caches = DrawCaches::default();
+        self.subs.sources_changed();
+    }
+
+    /// 「データ整理」を開く前の確認
+    pub fn check_can_manage(&self) -> bool {
+        if self.sources.is_empty() {
+            platform::info("読み込み済みのデータがありません。");
+            return false;
+        }
+        if self.import.is_busy() {
+            platform::warn(
+                "データ読み込み中はデータ整理を開けません。\n読み込み完了後に再度お試しください。",
+            );
+            return false;
+        }
+        if self.export.is_some() {
+            platform::warn(
+                "CSV/TSV出力中はデータ整理を開けません。\n出力完了後に再度お試しください。",
+            );
+            return false;
+        }
+        true
+    }
+
+    // ------------------------------------------------------------
+    // CSV/TSV 出力
+    // ------------------------------------------------------------
+
+    /// 先頭の表示中グラフの表示範囲
+    fn top_visible_graph_range(&self) -> Option<(f64, f64)> {
+        let st = self.draw_state();
+        (0..self.graph_count).find_map(|gi| {
+            let g = &self.graphs[gi];
+            if g.src.is_none() || g.col.is_none() {
+                return None;
+            }
+            Some(
+                st.range_with_fallback(gi)
+                    .unwrap_or((g.view_min, g.view_max)),
+            )
+        })
+    }
+
+    /// 「CSV/TSV 形式で保存」
+    pub fn export_data(&mut self, is_csv: bool, scope: ExportScope) {
+        if self.export.is_some() {
+            platform::warn("CSV/TSV出力を実行中です。完了までお待ちください。");
+            return;
+        }
+        if self.import.is_busy() {
+            platform::warn(
+                "データ読み込み中は出力できません。\n読み込み完了後に再度お試しください。",
+            );
+            return;
+        }
+        if self.sources.is_empty() {
+            platform::info("読み込み済みのデータがありません。");
+            return;
+        }
+        let mut blocks = Vec::new();
+        match scope {
+            ExportScope::All | ExportScope::ViewRange => {
+                let range = if scope == ExportScope::ViewRange {
+                    match self.top_visible_graph_range() {
+                        Some(r) => Some(r),
+                        None => {
+                            platform::info("表示中のグラフがありません。");
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
+                for s in &self.sources {
+                    let Some(d) = &s.data else { continue };
+                    if d.count() == 0 || d.column_count() == 0 {
+                        continue;
+                    }
+                    let blk = ExportBlock::new(d.clone(), (0..d.column_count()).collect(), range);
+                    if blk.len > 0 {
+                        blocks.push(blk);
+                    }
+                }
+            }
+            ExportScope::VisibleGraphs => {
+                let st = self.draw_state();
+                for gi in 0..self.graph_count {
+                    let Some((d, col)) = st.data_col(gi) else {
+                        continue;
+                    };
+                    if d.count() == 0 {
+                        continue;
+                    }
+                    let g = &self.graphs[gi];
+                    let range = st
+                        .range_with_fallback(gi)
+                        .unwrap_or((g.view_min, g.view_max));
+                    let blk = ExportBlock::new(d.clone(), vec![col], Some(range));
+                    if blk.len > 0 {
+                        blocks.push(blk);
+                    }
+                }
+            }
+        }
+        if blocks.is_empty() {
+            platform::info("出力対象のデータがありません（指定範囲内にデータがありません）。");
+            return;
+        }
+        let kind = if is_csv { "csv" } else { "tsv" };
+        let path = platform::timestamped_desktop_path(
+            &format!("{}_{kind}_{}", platform::APP_NAME_EN, scope.suffix()),
+            kind,
+        );
+        let progress = Arc::new(ExportProgress::default());
+        let (tx, rx) = channel();
+        let p2 = progress.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let f = std::fs::File::create(&path)
+                    .map_err(|_| "ファイルを開けませんでした。".to_string())?;
+                let mut w = std::io::BufWriter::with_capacity(1 << 20, f);
+                write_blocks(&mut w, &blocks, is_csv, &p2)
+                    .map_err(|e| format!("書き込みに失敗しました。\n{e}"))?;
+                Ok(path)
+            })();
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+        self.export = Some(ExportJob { progress, rx });
+    }
+
+    // ------------------------------------------------------------
+    // 画像（BMP・PDF・クリップボード）
+    // ------------------------------------------------------------
+
+    /// 画面の指定範囲を次のフレームで取り込む（重ね描き要素は消して撮る）
+    pub fn request_capture(&mut self, target: Option<SubKind>, action: CaptureAction, rect: Rect) {
+        if rect.width() < 1.0 || rect.height() < 1.0 || self.capture_pending.is_some() {
+            return;
+        }
+        let req = CaptureRequest {
+            target,
+            action,
+            rect,
+            ppp: self.ctx.pixels_per_point(),
+        };
+        self.capture_pending = Some(req);
+        let tx = self.capture_tx.clone();
+        let ctx = self.ctx.clone();
+        let viewport = match target {
+            None => egui::ViewportId::ROOT,
+            Some(k) => k.viewport_id(),
+        };
+        self.ctx.send_viewport_cmd_to(
+            viewport,
+            egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
+                let _ = tx.send((req, img));
+                ctx.request_repaint();
+            })),
+        );
+        self.ctx.request_repaint();
+    }
+
+    fn crop(img: &egui::ColorImage, rect: Rect, ppp: f32) -> Option<RgbImage> {
+        let [iw, ih] = img.size;
+        let x0 = ((rect.left() * ppp).round().max(0.0) as usize).min(iw);
+        let y0 = ((rect.top() * ppp).round().max(0.0) as usize).min(ih);
+        let x1 = ((rect.right() * ppp).round().max(0.0) as usize).min(iw);
+        let y1 = ((rect.bottom() * ppp).round().max(0.0) as usize).min(ih);
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        let (w, h) = (x1 - x0, y1 - y0);
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let c = img.pixels[y * iw + x];
+                rgb.extend_from_slice(&[c.r(), c.g(), c.b()]);
+            }
+        }
+        Some(RgbImage {
+            width: w,
+            height: h,
+            rgb,
+        })
+    }
+
+    fn finish_capture(&mut self, req: CaptureRequest, img: &egui::ColorImage) {
+        self.capture_pending = None;
+        let Some(rgb) = Self::crop(img, req.rect, req.ppp) else {
+            return;
+        };
+        let base = match req.target {
+            None => platform::APP_NAME_EN.to_string(),
+            Some(k) => format!("{}_{}", platform::APP_NAME_EN, k.file_tag()),
+        };
+        match req.action {
+            CaptureAction::Bmp => {
+                let path = platform::timestamped_desktop_path(&format!("{base}_bmp"), "bmp");
+                match std::fs::write(&path, hayanami::core::image::encode_bmp(&rgb)) {
+                    Ok(()) => platform::info(&platform::saved_message(&path)),
+                    Err(_) => platform::warn("BMPファイルの保存に失敗しました。"),
+                }
+            }
+            CaptureAction::Pdf => {
+                let path = platform::timestamped_desktop_path(&format!("{base}_pdf"), "pdf");
+                match std::fs::write(&path, hayanami::core::image::encode_pdf(&rgb)) {
+                    Ok(()) => platform::info(&platform::saved_message(&path)),
+                    Err(_) => platform::warn("PDFファイルの保存に失敗しました。"),
+                }
+            }
+            CaptureAction::Clipboard if req.target == Some(SubKind::Stats) => {
+                // 統計ダイアログの「画像をコピー」
+                if platform::clipboard_set_image(&rgb) {
+                    platform::info_titled(
+                        "統計情報欄の画像をクリップボードにコピーしました。",
+                        "コピー完了",
+                    );
+                } else {
+                    platform::error_titled("画像のコピーに失敗しました。", "エラー");
+                }
+            }
+            CaptureAction::Clipboard => {
+                if platform::clipboard_set_image(&rgb) {
+                    let msg = "グラフ画像をクリップボードにコピーしました".to_string();
+                    match req.target {
+                        None => self.status = msg,
+                        Some(k) => self.subs.set_status(k, msg),
+                    }
+                } else {
+                    platform::warn(platform::CLIPBOARD_FAILED);
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------
+    // 毎フレームの処理
+    // ------------------------------------------------------------
+
+    /// スレッドからの知らせを処理する
+    fn poll_events(&mut self) {
+        while let Ok(ev) = self.import.rx.try_recv() {
+            match ev {
+                ImportEvent::Parsed(id, data, elapsed) => self.handle_parsed(id, data, elapsed),
+                ImportEvent::ZipExpanded(files) => {
+                    if !files.is_empty() {
+                        self.reset_view();
+                        self.load_file_groups(files);
+                    }
+                }
+            }
+        }
+        if let Some(job) = &self.export
+            && let Ok(res) = job.rx.try_recv()
+        {
+            self.export = None;
+            match res {
+                Ok(path) => {
+                    self.status = "CSV/TSV出力完了".to_string();
+                    platform::info(&platform::saved_message(&path));
+                }
+                Err(e) => {
+                    self.status = "CSV/TSV出力失敗".to_string();
+                    platform::error(&e);
+                }
+            }
+        }
+        while let Ok((req, img)) = self.capture_rx.try_recv() {
+            self.finish_capture(req, &img);
+        }
+    }
+
+    /// ステータスバーの文言（読込中・ZIP 展開中・出力中は経過・進捗を出す）
+    fn status_text(&self) -> String {
+        if let Some((n, start)) = self.import.active_info() {
+            return format!(
+                "読み込み中... ({n}件) 経過 {}",
+                format_elapsed(start.elapsed().as_secs_f64())
+            );
+        }
+        if let Some((n, start)) = self.import.zip_info() {
+            return format!(
+                "ZIP展開中... ({n}件) 経過 {}",
+                format_elapsed(start.elapsed().as_secs_f64())
+            );
+        }
+        if let Some(job) = &self.export {
+            return format!("CSV/TSV出力中... {}%", job.progress.percent());
+        }
+        self.status.clone()
+    }
+
+    fn menu_bar(&mut self, ui: &mut egui::Ui) {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("ファイル(F)", |ui| {
+                if ui.button("ファイルを開く(O)").clicked() {
+                    ui.close();
+                    self.open_requested = true;
+                }
+                ui.separator();
+                ui.menu_button("CSV形式で保存(C)", |ui| {
+                    for (label, scope) in [
+                        ("すべて保存", ExportScope::All),
+                        ("表示中の時間軸区間ですべて", ExportScope::ViewRange),
+                        ("表示中グラフのみ", ExportScope::VisibleGraphs),
+                    ] {
+                        if ui.button(label).clicked() {
+                            ui.close();
+                            self.export_data(true, scope);
+                        }
+                    }
+                });
+                ui.menu_button("TSV形式で保存(T)", |ui| {
+                    for (label, scope) in [
+                        ("すべて保存", ExportScope::All),
+                        ("表示中の時間軸区間ですべて", ExportScope::ViewRange),
+                        ("表示中グラフのみ", ExportScope::VisibleGraphs),
+                    ] {
+                        if ui.button(label).clicked() {
+                            ui.close();
+                            self.export_data(false, scope);
+                        }
+                    }
+                });
+                if ui.button("BMP形式で保存(B)").clicked() {
+                    ui.close();
+                    self.request_capture(None, CaptureAction::Bmp, self.graph_area);
+                }
+                if ui.button("PDF形式で保存(P)").clicked() {
+                    ui.close();
+                    self.request_capture(None, CaptureAction::Pdf, self.graph_area);
+                }
+                ui.separator();
+                if ui.button("終了(X)").clicked() {
+                    ui.close();
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+            if ui.button("ヘルプ(H)").clicked() {
+                // 開いていれば前面へ出す（メイン画面を触ると裏に回り、押しても出てこなかった）
+                if self.help_open.is_some() {
+                    ui.ctx().send_viewport_cmd_to(
+                        egui::ViewportId::from_hash_of("help"),
+                        egui::ViewportCommand::Focus,
+                    );
+                }
+                self.help_open = Some(0);
+            }
+        });
+    }
+
+    fn status_bar(&self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(self.status_text());
+        });
+        size_grip(ui);
+    }
+}
+
+/// ステータスバー右下のサイズ変更つまみ。
+/// 点を斜めに並べて描き、ドラッグで窓の右下からのサイズ変更を始める。最大化中は出さない
+fn size_grip(ui: &mut egui::Ui) {
+    if ui.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        return;
+    }
+    // 基準は窓の右下の角（ステータスバーの内側余白の内側ではない）。
+    // 余白部分にも描けるよう、切り抜き範囲を窓全体に広げる
+    let full = ui.ctx().content_rect();
+    ui.set_clip_rect(full);
+    let br = full.max;
+    let rect = egui::Rect::from_min_max(br - egui::vec2(14.0, 14.0), br);
+    let resp = ui
+        .interact(
+            rect,
+            ui.make_persistent_id("size_grip"),
+            egui::Sense::drag(),
+        )
+        .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+    if resp.drag_started() {
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::BeginResize(
+                egui::viewport::ResizeDirection::SouthEast,
+            ));
+    }
+    // 右下の三角形に 2px の点を 6 個（Windows 標準のつまみと同じ並び）
+    let dot = egui::Color32::from_gray(0x80);
+    for (cx, cy) in [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (0, 2)] {
+        let p = br - egui::vec2(3.0 + 4.0 * cx as f32, 3.0 + 4.0 * cy as f32);
+        ui.painter().rect_filled(
+            egui::Rect::from_center_size(p, egui::vec2(2.0, 2.0)),
+            0.0,
+            dot,
+        );
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.poll_events();
+        self.poll_confirm();
+        let ctx = ui.ctx().clone();
+        // メッセージ表示中もメイン画面を操作できなくする（MessageBox の間と同じ）。
+        // メイン画面を押したら、メッセージを前面へ戻す（MessageBox の持ち主と同じ動き）
+        let msg_open = msgbox::is_open();
+        if msg_open && ctx.input(|i| i.pointer.any_pressed()) {
+            msgbox::refocus();
+        }
+        // メッセージ表示中は操作できなくするだけで、MessageBox のときと同じく見た目は薄くしない
+        if msg_open {
+            ui.visuals_mut().disabled_alpha = 1.0;
+        }
+        let modal_open = self.modal.is_some() || msg_open;
+
+        // ドロップされたファイル（モーダル表示中は受け付けない）
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        });
+        if !dropped.is_empty() && !modal_open {
+            self.load_paths(dropped);
+        }
+
+        egui::Panel::top("menu").show(ui, |ui| {
+            ui.add_enabled_ui(!modal_open, |ui| self.menu_bar(ui));
+        });
+        egui::Panel::bottom("status")
+            .exact_size(22.0)
+            .show(ui, |ui| self.status_bar(ui));
+        egui::Panel::left("left")
+            .exact_size(super::panel::LEFT_PANEL_W)
+            .resizable(false)
+            // 内側の余白なし：left_panel はパネル左上を原点とする座標で並べるため。
+            // 既定の余白 8px があると全体が右下へずれ、右端のボタンが境界線に接していた
+            .frame(egui::Frame::NONE.fill(super::graph::COLOR_BTNFACE))
+            .show(ui, |ui| {
+                ui.add_enabled_ui(!modal_open, |ui| self.left_panel(ui));
+            });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(super::graph::COLOR_BTNFACE))
+            .show(ui, |ui| self.graph_area_ui(ui, modal_open));
+
+        self.show_dialogs(&ctx);
+        self.show_sub_windows(&ctx);
+
+        if self.view_changed {
+            self.view_changed = false;
+            self.subs.view_range_changed();
+        }
+
+        // 読込中・出力中はステータスの経過時間を更新し続ける
+        if self.import.is_busy() || self.import.zip_info().is_some() || self.export.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
+
+        // ファイル選択はメイン画面を持ち主にするため、frame を受け取れるここで開く
+        if std::mem::take(&mut self.open_requested) {
+            let files = platform::open_file_dialog(frame);
+            self.load_paths(files);
+        }
+        // メッセージは最後に描く（このフレームで積まれたものもすぐ出す）
+        msgbox::show(&ctx);
+
+        // 別窓をメイン画面の持ち主付きにし、モーダルの間は下の窓を無効にする
+        if let Some(main) = super::win32::main_hwnd(frame) {
+            let msg = msgbox::current_title();
+            let mut chain = self.modal.as_ref().map_or_else(Vec::new, Modal::titles);
+            chain.extend(msg.as_deref());
+            super::win32::sync_owned_windows(main, &chain);
+        }
+    }
+
+    fn on_exit(&mut self) {
+        self.import.shutdown();
+    }
+}

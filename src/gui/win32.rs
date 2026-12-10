@@ -1,0 +1,98 @@
+//! クレートに無い Win32 API だけの包み（操作できないときの警告音・別窓の持ち主と無効化）。
+//! メッセージ・ファイル選択・クリップボード等は platform.rs（クレート）で行う
+
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows_sys::Win32::Foundation::{HWND, LPARAM};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumThreadWindows, GW_OWNER, GWLP_HWNDPARENT, GetClassNameW, GetWindow, GetWindowTextW,
+    GetWindowThreadProcessId, SetWindowLongPtrW,
+};
+
+/// 操作できないときの警告音
+pub fn beep() {
+    // SAFETY: 引数は音の種類だけ
+    unsafe {
+        windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(0xFFFF_FFFF);
+    }
+}
+
+/// メイン画面の HWND
+pub fn main_hwnd(frame: &eframe::Frame) -> Option<HWND> {
+    match frame.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get() as HWND),
+        _ => None,
+    }
+}
+
+/// 別窓の持ち主と、操作できる・できないを Win32 の持ち主付きの窓と同じにする（毎フレーム最後に呼ぶ）。
+///
+/// - 別窓（ダイアログ・散布図などのサブ窓・ヘルプ・メッセージ）はすべてメイン画面を持ち主にする。
+///   持ち主付きの窓は持ち主より後ろに回らないので、メイン画面を押しても裏に隠れない。
+/// - `chain` は手前に重なっているモーダルの題名（下から順。例：データ整理 → 結合順の確認 → メッセージ）。
+///   2 つ目からは 1 つ前の窓を持ち主にし、いちばん上以外（メイン画面を含む）を無効にする。
+///   無効な持ち主を押すと、Windows が上の窓を点滅させて警告音を鳴らす。
+///
+/// モーダルを閉じたフレームのうちにメイン画面を有効へ戻す（窓が消える前に戻さないと、
+/// Windows が別のアプリを前面に出してしまうため）。egui は閉じた窓を次のフレームで消すので間に合う。
+pub fn sync_owned_windows(main: HWND, chain: &[&str]) {
+    let main_class = class_name(main);
+    let mut wins: Vec<(HWND, String)> = Vec::new();
+    // SAFETY: 第 2 引数は null（スレッド番号だけ欲しい）
+    let tid = unsafe { GetWindowThreadProcessId(main, std::ptr::null_mut()) };
+    // SAFETY: lparam は wins を指し、列挙が終わるまで生きている
+    unsafe {
+        EnumThreadWindows(tid, Some(collect), &mut wins as *mut _ as LPARAM);
+    }
+    // 同じスレッドには IME の窓などもあるので、メイン画面と同じ種類（winit の窓）だけを扱う
+    wins.retain(|(h, _)| *h != main && class_name(*h) == main_class);
+
+    let find = |title: &str| wins.iter().find(|(_, t)| t == title).map(|(h, _)| *h);
+    let chain_hwnds: Vec<HWND> = chain.iter().filter_map(|t| find(t)).collect();
+
+    for (h, _) in &wins {
+        let owner = match chain_hwnds.iter().position(|c| c == h) {
+            Some(i) if i > 0 => chain_hwnds[i - 1],
+            _ => main,
+        };
+        set_owner(*h, owner);
+        let top = chain_hwnds.last() == Some(h);
+        set_enabled(*h, !chain_hwnds.contains(h) || top);
+    }
+    set_enabled(main, chain_hwnds.is_empty());
+}
+
+unsafe extern "system" fn collect(h: HWND, lparam: LPARAM) -> i32 {
+    // SAFETY: lparam は sync_owned_windows の wins
+    let wins = unsafe { &mut *(lparam as *mut Vec<(HWND, String)>) };
+    let mut buf = [0u16; 256];
+    // SAFETY: buf の長さを渡している
+    let n = unsafe { GetWindowTextW(h, buf.as_mut_ptr(), buf.len() as i32) };
+    wins.push((h, String::from_utf16_lossy(&buf[..n.max(0) as usize])));
+    1
+}
+
+fn class_name(h: HWND) -> String {
+    let mut buf = [0u16; 256];
+    // SAFETY: buf の長さを渡している
+    let n = unsafe { GetClassNameW(h, buf.as_mut_ptr(), buf.len() as i32) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+fn set_owner(h: HWND, owner: HWND) {
+    // SAFETY: どちらも同じスレッドの生きている窓
+    unsafe {
+        if GetWindow(h, GW_OWNER) != owner {
+            SetWindowLongPtrW(h, GWLP_HWNDPARENT, owner as isize);
+        }
+    }
+}
+
+fn set_enabled(h: HWND, enabled: bool) {
+    // SAFETY: 生きている窓。変わるときだけ送る（毎フレーム送ると WM_ENABLE が無駄に飛ぶ）
+    unsafe {
+        if (IsWindowEnabled(h) != 0) != enabled {
+            EnableWindow(h, enabled as i32);
+        }
+    }
+}

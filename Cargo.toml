@@ -1,0 +1,60 @@
+[package]
+name = "hayanami"
+version = "0.1.0"
+edition = "2024"
+description = "CSV/TSV の時系列データを、最大 10 個のグラフに並べて比較する Windows 用 GUI ツール"
+publish = false
+build = "build.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "hayanami"
+path = "src/main.rs"
+
+[dependencies]
+# 画面（即時描画 GUI）。描画は wgpu（DX12。GPU のない Sandbox でも WARP で動く）
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts"] }
+egui = "0.37"
+# 日本語フォント（Windows の Yu Gothic UI）の書体番号を名前で探すため
+ttf-parser = "0.25"
+# ファイル選択ダイアログ（Windows 標準の「開く」画面を出す）
+rfd = { version = "0.15", default-features = false }
+# デスクトップのフォルダ（保存先）
+dirs = "6"
+# 現地時刻（保存ファイル名・統計の日時）
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# CP932（Shift-JIS）のファイルの読み込み・CSV/TSV の書き出し
+encoding_rs = "0.8"
+# クリップボード（統計の文字・グラフの画像のコピー）。image-data で画像も置ける
+arboard = "3"
+# Win32 API は、クレートに無い最小限だけ（警告音・exe のアイコン・別窓の持ち主と無効化）
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# メイン画面の HWND を eframe::Frame から取り出す（eframe・rfd が使っているのと同じ版）
+raw-window-handle = "0.6"
+# ZIP の解凍
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+# アイコンと manifest を exe に埋め込む（res/resource.rc を GNU 版の windres でコンパイル）
+embed-resource = "3"
+
+[profile.release]
+# 配布用 exe を小さくする設定（strip はデバッグ情報の除去）
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev.package."*"]
+# 依存クレートは開発ビルドでも最適化する（描画が重くなりすぎないように）
+opt-level = 2

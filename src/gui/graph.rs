@@ -1,0 +1,982 @@
+//! グラフの描画
+//!
+//! 座標は 整数（論理ピクセル＝egui のポイント）で計算し、1px の線は
+//! ピクセルの中心（+0.5）に引いてにじまないようにする。
+
+use super::state::{
+    DisplaySettings, GraphState, MAX_GRAPHS, OverlayMode, Source, graph_line_color,
+};
+use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
+use hayanami::core::data::LogData;
+use hayanami::core::numfmt::{determine_axis_decimals_for_ticks, fmt_g, format_axis_number_fixed};
+use hayanami::core::time::{format_timestamp_axis, format_timestamp_ms, is_row_ts};
+use std::sync::Arc;
+
+// グラフの余白
+pub const GRAPH_ML: f32 = 70.0;
+pub const GRAPH_MR: f32 = 70.0;
+pub const GRAPH_MT: f32 = 20.0;
+pub const GRAPH_MB: f32 = 30.0;
+pub const GRAPH_ROW_MIN_PX: f32 = 24.0;
+pub const GRAPH_BOUNDARY_HIT_PX: f32 = 4.0;
+
+pub const COLOR_BTNFACE: Color32 = Color32::from_rgb(240, 240, 240);
+pub const COLOR_DATA1: Color32 = Color32::from_rgb(0, 100, 210);
+pub const COLOR_GRID: Color32 = Color32::from_rgb(200, 200, 200);
+pub const COLOR_AXIS_LABEL: Color32 = Color32::from_rgb(80, 80, 80);
+pub const COLOR_GRAPH_BORDER: Color32 = Color32::from_rgb(100, 100, 100);
+pub const COLOR_SEPARATOR: Color32 = Color32::from_rgb(180, 180, 180);
+pub const COLOR_THRESHOLD: Color32 = Color32::from_rgb(220, 0, 0);
+pub const COLOR_MOVAVG: Color32 = Color32::from_rgb(0, 0, 0);
+pub const COLOR_CURSOR2: Color32 = Color32::from_rgb(0, 90, 220);
+pub const COLOR_DIFF: Color32 = Color32::from_rgb(160, 0, 190);
+pub const COLOR_LABEL: Color32 = Color32::from_rgb(60, 60, 60);
+
+/// UI の文字（Yu Gothic UI 9pt 相当＝12px）
+pub fn ui_font() -> FontId {
+    FontId::proportional(12.0)
+}
+
+/// 1px の線をピクセル中心に置く
+fn px(x: f32, y: f32) -> Pos2 {
+    pos2(x + 0.5, y + 0.5)
+}
+
+/// 描画した図形をためる入れ物（キャッシュして毎フレーム使い回すため、直接 Painter に描かない）
+pub struct Canvas<'a> {
+    pub painter: &'a Painter,
+    pub shapes: Vec<Shape>,
+}
+
+impl<'a> Canvas<'a> {
+    pub fn new(painter: &'a Painter) -> Self {
+        Self {
+            painter,
+            shapes: Vec::new(),
+        }
+    }
+
+    pub fn fill(&mut self, r: Rect, c: Color32) {
+        self.shapes.push(Shape::rect_filled(r, 0.0, c));
+    }
+
+    /// GDI の Rectangle と同じ枠（右下の端は含まない）
+    pub fn frame(&mut self, r: Rect, c: Color32) {
+        let (l, t, rr, b) = (r.left(), r.top(), r.right() - 1.0, r.bottom() - 1.0);
+        self.shapes.push(Shape::closed_line(
+            vec![px(l, t), px(rr, t), px(rr, b), px(l, b)],
+            Stroke::new(1.0, c),
+        ));
+    }
+
+    pub fn line(&mut self, a: (f32, f32), b: (f32, f32), w: f32, c: Color32) {
+        self.shapes.push(Shape::line_segment(
+            [px(a.0, a.1), px(b.0, b.1)],
+            Stroke::new(w, c),
+        ));
+    }
+
+    /// 点線（GDI の PS_DOT 相当）
+    pub fn dotted(&mut self, a: (f32, f32), b: (f32, f32), c: Color32) {
+        self.shapes.extend(Shape::dashed_line(
+            &[px(a.0, a.1), px(b.0, b.1)],
+            Stroke::new(1.0, c),
+            2.0,
+            2.0,
+        ));
+    }
+
+    pub fn polyline(&mut self, pts: Vec<Pos2>, c: Color32) {
+        if pts.len() >= 2 {
+            self.shapes.push(Shape::line(pts, Stroke::new(1.0, c)));
+        }
+    }
+
+    /// 文字を置く（anchor の位置に揃える）。戻り値は文字の外接矩形
+    pub fn text(
+        &mut self,
+        pos: Pos2,
+        anchor: Align2,
+        text: &str,
+        font: FontId,
+        c: Color32,
+    ) -> Rect {
+        let galley = self.painter.layout_no_wrap(text.to_string(), font, c);
+        let rect = anchor.anchor_size(pos, galley.size());
+        self.shapes.push(Shape::galley(rect.min, galley, c));
+        rect
+    }
+
+    /// 矩形の中に揃えて置く（DrawText の DT_LEFT/RIGHT/CENTER × DT_TOP/VCENTER 相当）
+    pub fn text_in(&mut self, r: Rect, align: Align2, text: &str, font: FontId, c: Color32) {
+        let galley = self.painter.layout_no_wrap(text.to_string(), font, c);
+        let size = galley.size();
+        let x = match align.x() {
+            egui::Align::Min => r.left(),
+            egui::Align::Center => r.center().x - size.x / 2.0,
+            egui::Align::Max => r.right() - size.x,
+        };
+        let y = match align.y() {
+            egui::Align::Min => r.top(),
+            egui::Align::Center => r.center().y - size.y / 2.0,
+            egui::Align::Max => r.bottom() - size.y,
+        };
+        self.shapes
+            .push(Shape::galley(pos2(x.round(), y.round()), galley, c));
+    }
+}
+
+// ------------------------------------------------------------
+// グラフの並び（高さ配分）
+// ------------------------------------------------------------
+
+fn effective_ratio(graphs: &[GraphState], i: usize) -> f64 {
+    if !graphs[i].is_visible(i) {
+        return 0.0;
+    }
+    let r = graphs[i].height_ratio;
+    if r > 0.0 { r } else { 1.0 }
+}
+
+/// グラフ gi の縦の範囲 [top, bottom)（グラフ領域の上端からの相対）
+pub fn row_y_range(area_h: f32, gi: usize, graphs: &[GraphState], count: usize) -> (f32, f32) {
+    if count == 0 {
+        return (0.0, area_h);
+    }
+    let gi = gi.min(count - 1);
+    let total: f64 = (0..count).map(|i| effective_ratio(graphs, i)).sum();
+    let accum: f64 = (0..gi).map(|i| effective_ratio(graphs, i)).sum();
+    let r = effective_ratio(graphs, gi);
+    let h = f64::from(area_h);
+    let top = (h * accum / total).trunc() as f32;
+    if r <= 0.0 {
+        return (top, top);
+    }
+    let last_visible = accum + r >= total;
+    let bottom = if last_visible {
+        area_h
+    } else {
+        (h * (accum + r) / total).trunc() as f32
+    };
+    (top, bottom)
+}
+
+/// 相対 Y 座標からグラフ番号
+pub fn graph_index_from_y(area_h: f32, rel_y: f32, graphs: &[GraphState], count: usize) -> usize {
+    if count <= 1 {
+        return 0;
+    }
+    let mut last = 0;
+    for gi in 0..count {
+        if !graphs[gi].is_visible(gi) {
+            continue;
+        }
+        last = gi;
+        let (_, bottom) = row_y_range(area_h, gi, graphs, count);
+        if rel_y < bottom {
+            return gi;
+        }
+    }
+    last
+}
+
+/// グラフ gi の行の矩形（グラフ領域内）
+pub fn row_rect(area: Rect, gi: usize, graphs: &[GraphState], count: usize) -> Rect {
+    let (t, b) = row_y_range(area.height(), gi, graphs, count);
+    Rect::from_min_max(
+        pos2(area.left(), area.top() + t),
+        pos2(area.right(), area.top() + b),
+    )
+}
+
+/// 行の矩形からプロット領域（余白を除く）
+pub fn plot_rect(row: Rect) -> Rect {
+    Rect::from_min_max(
+        pos2(row.left() + GRAPH_ML, row.top() + GRAPH_MT),
+        pos2(row.right() - GRAPH_MR, row.bottom() - GRAPH_MB),
+    )
+}
+
+// ------------------------------------------------------------
+// 描画に必要な状態のまとめ
+// ------------------------------------------------------------
+
+/// 差分(A-B)の値（A の各行の時刻で B の最近傍との差）
+pub struct DiffValues {
+    pub key: (usize, usize, usize, usize),
+    pub values: Arc<Vec<f64>>,
+    pub min: f64,
+    pub max: f64,
+}
+
+/// 移動平均（グラフごと）
+pub struct MovAvgValues {
+    pub key: (usize, usize, usize),
+    pub values: Arc<Vec<f64>>,
+}
+
+/// 描画で使う計算結果のキャッシュ（ソース・列・区間が変わるまで使い回す）
+#[derive(Default)]
+pub struct DrawCaches {
+    pub movavg: [Option<MovAvgValues>; MAX_GRAPHS],
+    pub diff: Option<DiffValues>,
+}
+
+/// グラフ描画に必要な状態
+pub struct DrawState<'a> {
+    pub sources: &'a [Source],
+    pub graphs: &'a [GraphState],
+    pub graph_count: usize,
+    pub settings: &'a DisplaySettings,
+    pub overlay_mode: OverlayMode,
+    pub outlier_sigma: f64,
+    pub diff_enabled: bool,
+    pub diff_a: usize,
+    pub diff_b: usize,
+    pub grid_x: usize,
+    pub grid_y: usize,
+}
+
+impl DrawState<'_> {
+    pub fn data_of(&self, gi: usize) -> Option<&Arc<LogData>> {
+        let si = self.graphs[gi].src?;
+        self.sources.get(si)?.data.as_ref()
+    }
+
+    /// 有効な（ソースと列が揃った）グラフのデータと列
+    pub fn data_col(&self, gi: usize) -> Option<(&Arc<LogData>, usize)> {
+        let d = self.data_of(gi)?;
+        let c = self.graphs[gi].col?;
+        (c < d.column_count()).then_some((d, c))
+    }
+
+    /// 表示範囲（未設定ならソースの先頭〜末尾）
+    pub fn range_with_fallback(&self, gi: usize) -> Option<(f64, f64)> {
+        let g = &self.graphs[gi];
+        if g.view_max > g.view_min {
+            return Some((g.view_min, g.view_max));
+        }
+        let d = self.data_of(gi)?;
+        let (a, b) = (d.first_ts()?, d.last_ts()?);
+        (b > a).then_some((a, b))
+    }
+
+    fn any_overlay(&self) -> bool {
+        (1..self.graph_count).any(|oi| self.graphs[oi].overlay)
+    }
+
+    /// 絶対値統一モードの合成範囲
+    fn absolute_overlay_range(&self, g1: Option<(&Arc<LogData>, usize)>) -> Option<(f64, f64)> {
+        let mut lo = f64::MAX;
+        let mut hi = -f64::MAX;
+        let mut found = false;
+        if let Some((d, c)) = g1 {
+            let (a, b) = d.raw_min_max(c);
+            lo = lo.min(a);
+            hi = hi.max(b);
+            found = true;
+        }
+        for oi in 1..self.graph_count {
+            if !self.graphs[oi].overlay {
+                continue;
+            }
+            if let Some((d, c)) = self.data_col(oi) {
+                let (a, b) = d.raw_min_max(c);
+                lo = lo.min(a);
+                hi = hi.max(b);
+                found = true;
+            }
+        }
+        (found && lo < hi).then_some((lo, hi))
+    }
+
+    /// グラフ gi の Y 範囲（手動固定 > 重ね表示 > 中央値基準）
+    pub fn y_range(&self, gi: usize) -> (f64, f64) {
+        if let Some(r) = self.graphs[gi].y_fixed {
+            return r;
+        }
+        match self.data_col(gi) {
+            Some((d, c)) => {
+                let has_overlay = gi == 0 && self.any_overlay();
+                if has_overlay
+                    && self.overlay_mode == OverlayMode::Absolute
+                    && let Some(r) = self.absolute_overlay_range(Some((d, c)))
+                {
+                    return r;
+                }
+                if has_overlay {
+                    d.raw_min_max(c)
+                } else {
+                    d.y_range(c)
+                }
+            }
+            None => (-1.0, 1.0),
+        }
+    }
+
+    /// 時間の表示範囲（未設定ならデータ全体、データもなければ 0〜1000）
+    pub fn time_range(&self, gi: usize) -> (f64, f64) {
+        let g = &self.graphs[gi];
+        let (mut t_min, mut t_max) = (g.view_min, g.view_max);
+        if t_max <= t_min {
+            if let Some(d) = self.data_of(gi)
+                && let (Some(a), Some(b)) = (d.first_ts(), d.last_ts())
+            {
+                t_min = a;
+                t_max = b;
+            }
+            if t_max <= t_min {
+                t_min = 0.0;
+                t_max = 1000.0;
+            }
+        }
+        (t_min, t_max)
+    }
+
+    /// しきい値（外れ値ハイライト中は 平均±σ倍率×標準偏差 で上書き）
+    pub fn thresholds(&self, gi: usize) -> (Option<f64>, Option<f64>) {
+        let g = &self.graphs[gi];
+        if g.outlier
+            && let Some((d, c)) = self.data_col(gi)
+        {
+            let (mean, sd) = d.mean_std(c);
+            return (
+                Some(mean + self.outlier_sigma * sd),
+                Some(mean - self.outlier_sigma * sd),
+            );
+        }
+        (g.th_upper, g.th_lower)
+    }
+}
+
+// ------------------------------------------------------------
+// 折れ線
+// ------------------------------------------------------------
+
+fn to_screen_y(v: f64, v_min: f64, v_range: f64, gr: Rect) -> f32 {
+    let h = f64::from(gr.height().trunc());
+    let off = ((v - v_min) / v_range * h).trunc().clamp(-1.0e7, 1.0e7);
+    gr.bottom() - off as f32
+}
+
+/// 1 系列を折れ線で描く（ピクセル列ごとの最小・最大に間引く）。
+/// しきい値を超えた部分は交点で正確に色を切り替える
+#[allow(clippy::too_many_arguments)]
+pub fn draw_line_series(
+    c: &mut Canvas,
+    gr: Rect,
+    data: &LogData,
+    values: &[f64],
+    t_min: f64,
+    t_max: f64,
+    v_min: f64,
+    v_max: f64,
+    color: Color32,
+    upper: Option<f64>,
+    lower: Option<f64>,
+) {
+    if data.count() < 2 {
+        return;
+    }
+    let gw = gr.width().trunc() as i64;
+    let gh = gr.height().trunc() as i64;
+    let t_range = t_max - t_min;
+    let v_range = v_max - v_min;
+    if gw <= 0 || gh <= 0 || t_range <= 0.0 || v_range <= 0.0 {
+        return;
+    }
+    let n = gw as usize + 1;
+    let mut px_min = vec![f64::MAX; n];
+    let mut px_max = vec![-f64::MAX; n];
+    let px_per_ms = gw as f64 / t_range;
+    let start = data.lower_bound(t_min);
+    for (&ts, &v) in data.ts[start..].iter().zip(&values[start..]) {
+        if ts > t_max {
+            break;
+        }
+        if !v.is_finite() {
+            continue;
+        }
+        let p = (((ts - t_min) * px_per_ms) as i64).clamp(0, gw) as usize;
+        if v < px_min[p] {
+            px_min[p] = v;
+        }
+        if v > px_max[p] {
+            px_max[p] = v;
+        }
+    }
+    let th_up = upper.map(|t| to_screen_y(t, v_min, v_range, gr));
+    let th_lo = lower.map(|t| to_screen_y(t, v_min, v_range, gr));
+    let colored = th_up.is_some() || th_lo.is_some();
+
+    // 同じ色の区間を 1 本の折れ線にまとめる
+    let mut runs: Vec<(Color32, Vec<Pos2>)> = Vec::new();
+    let push_seg =
+        |a: (f32, f32), b: (f32, f32), col: Color32, runs: &mut Vec<(Color32, Vec<Pos2>)>| {
+            match runs.last_mut() {
+                Some((rc, pts)) if *rc == col && pts.last() == Some(&px(a.0, a.1)) => {
+                    pts.push(px(b.0, b.1))
+                }
+                _ => runs.push((col, vec![px(a.0, a.1), px(b.0, b.1)])),
+            }
+        };
+    let seg = |a: (f32, f32), b: (f32, f32), runs: &mut Vec<(Color32, Vec<Pos2>)>| {
+        if !colored {
+            push_seg(a, b, color, runs);
+            return;
+        }
+        // 交点で分割（最大 2 か所）
+        let dy = b.1 - a.1;
+        let mut ts = vec![0.0f64];
+        if dy != 0.0 {
+            for th in [th_up, th_lo].into_iter().flatten() {
+                let t = f64::from(th - a.1) / f64::from(dy);
+                if t > 0.0 && t < 1.0 {
+                    ts.push(t);
+                }
+            }
+        }
+        ts.push(1.0);
+        ts.sort_by(|x, y| x.total_cmp(y));
+        let mut cur = a;
+        for w in ts.windows(2) {
+            let mid = (w[0] + w[1]) / 2.0;
+            let mid_y = a.1 + (f64::from(dy) * mid).trunc() as f32;
+            let over = th_up.is_some_and(|t| mid_y < t) || th_lo.is_some_and(|t| mid_y > t);
+            let nx = a.0 + (f64::from(b.0 - a.0) * w[1]).trunc() as f32;
+            let ny = a.1 + (f64::from(dy) * w[1]).trunc() as f32;
+            push_seg(
+                cur,
+                (nx, ny),
+                if over { COLOR_THRESHOLD } else { color },
+                runs,
+            );
+            cur = (nx, ny);
+        }
+    };
+
+    let mut prev: Option<(f32, f32)> = None;
+    for p in 0..n {
+        if px_min[p] == f64::MAX {
+            continue;
+        }
+        let y2 = to_screen_y(px_min[p], v_min, v_range, gr).clamp(gr.top(), gr.bottom());
+        let y1 = to_screen_y(px_max[p], v_min, v_range, gr).clamp(gr.top(), gr.bottom());
+        let x = gr.left() + p as f32;
+        if let Some(pv) = prev {
+            seg(pv, (x, y2), &mut runs);
+        }
+        if y1 != y2 {
+            seg((x, y2), (x, y1), &mut runs);
+        }
+        prev = Some((x, y1));
+    }
+    for (col, pts) in runs {
+        c.polyline(pts, col);
+    }
+}
+
+/// Y 軸の目盛りラベル（左なら右寄せ・右なら左寄せ）
+#[allow(clippy::too_many_arguments)]
+fn draw_y_labels(
+    c: &mut Canvas,
+    rect: Rect,
+    gr: Rect,
+    v_min: f64,
+    v_max: f64,
+    divs: i32,
+    right: bool,
+    color: Color32,
+) {
+    let gh = gr.height().trunc() as i32;
+    let dec = determine_axis_decimals_for_ticks(v_min, v_max, divs);
+    for i in 0..=divs {
+        let y = gr.bottom() - (gh * i / divs) as f32;
+        let v = v_min + (v_max - v_min) * f64::from(i) / f64::from(divs);
+        let s = format_axis_number_fixed(v, dec);
+        if right {
+            let r = Rect::from_min_max(
+                pos2(gr.right() + 4.0, y - 10.0),
+                pos2(rect.right(), y + 10.0),
+            );
+            c.text_in(r, Align2::LEFT_CENTER, &s, ui_font(), color);
+        } else {
+            let r =
+                Rect::from_min_max(pos2(rect.left(), y - 10.0), pos2(gr.left() - 4.0, y + 10.0));
+            c.text_in(r, Align2::RIGHT_CENTER, &s, ui_font(), color);
+        }
+    }
+}
+
+/// 移動平均
+pub fn moving_average(values: &[f64], window: usize) -> Vec<f64> {
+    let mut out = Vec::with_capacity(values.len());
+    let mut sum = 0.0;
+    for i in 0..values.len() {
+        sum += values[i];
+        if i >= window {
+            sum -= values[i - window];
+        }
+        let cnt = if i < window { i + 1 } else { window };
+        out.push(sum / cnt as f64);
+    }
+    out
+}
+
+/// 差分(A-B)
+pub fn diff_values(a: &LogData, ca: usize, b: &LogData, cb: usize) -> (Vec<f64>, f64, f64) {
+    // 日時のデータと行番号のデータは横軸で対応づけられない
+    let comparable = a.is_row_axis() == b.is_row_axis();
+    let mut lo = f64::MAX;
+    let mut hi = -f64::MAX;
+    let vals: Vec<f64> = (0..a.count())
+        .map(|i| {
+            let va = a.cols[ca][i];
+            let vb = b
+                .find_nearest(a.ts[i])
+                .filter(|_| comparable)
+                .map_or(f64::NAN, |j| b.cols[cb][j]);
+            let d = if va.is_finite() && vb.is_finite() {
+                va - vb
+            } else {
+                f64::NAN
+            };
+            if d.is_finite() {
+                lo = lo.min(d);
+                hi = hi.max(d);
+            }
+            d
+        })
+        .collect();
+    if lo <= hi {
+        (vals, lo, hi)
+    } else {
+        (vals, -1.0, 1.0)
+    }
+}
+
+/// グラフ 1 つを描く
+pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches: &mut DrawCaches) {
+    c.fill(rect, COLOR_BTNFACE);
+    let Some((data, col)) = st.data_col(gi) else {
+        c.text_in(
+            rect,
+            Align2::CENTER_CENTER,
+            "データを選択してください",
+            FontId::proportional(21.0),
+            Color32::BLACK,
+        );
+        return;
+    };
+    let gr = plot_rect(rect);
+    if gr.width() <= 0.0 || gr.height() <= 0.0 {
+        return;
+    }
+    let (t_min, t_max) = st.time_range(gi);
+    let t_range = t_max - t_min;
+    let (v_min, v_max) = st.y_range(gi);
+    let v_range = v_max - v_min;
+
+    c.fill(gr, Color32::WHITE);
+    let gw = gr.width().trunc() as i32;
+
+    // Y 軸の目盛り線とラベル
+    let y_divs = st.grid_y as i32 + 1;
+    let gh = gr.height().trunc() as i32;
+    for i in 1..y_divs {
+        let y = gr.bottom() - (gh * i / y_divs) as f32;
+        c.dotted((gr.left() + 1.0, y), (gr.right() - 1.0, y), COLOR_GRID);
+    }
+    draw_y_labels(c, rect, gr, v_min, v_max, y_divs, false, COLOR_AXIS_LABEL);
+
+    // X 軸の目盛り線とラベル
+    let x_divs = st.grid_x as i32 + 1;
+    for i in 0..=x_divs {
+        let x = gr.left() + (gw * i / x_divs) as f32;
+        let t = t_min + t_range * f64::from(i) / f64::from(x_divs);
+        if i > 0 && i < x_divs {
+            c.dotted((x, gr.top() + 1.0), (x, gr.bottom() - 1.0), COLOR_GRID);
+        }
+        let s = format_timestamp_axis(t, &st.settings.xaxis_format);
+        let r = Rect::from_min_max(
+            pos2(x - 65.0, gr.bottom() + 8.0),
+            pos2(x + 65.0, rect.bottom()),
+        );
+        c.text_in(r, Align2::CENTER_TOP, &s, ui_font(), COLOR_AXIS_LABEL);
+    }
+
+    c.frame(gr, COLOR_GRAPH_BORDER);
+
+    let (upper, lower) = st.thresholds(gi);
+    draw_line_series(
+        c,
+        gr,
+        data,
+        &data.cols[col],
+        t_min,
+        t_max,
+        v_min,
+        v_max,
+        graph_line_color(st.settings, gi),
+        upper,
+        lower,
+    );
+
+    // 移動平均線
+    if let Some(window) = st.graphs[gi].movavg {
+        let key = (Arc::as_ptr(data) as usize, col, window);
+        let slot = &mut caches.movavg[gi];
+        if slot.as_ref().is_none_or(|m| m.key != key) {
+            *slot = Some(MovAvgValues {
+                key,
+                values: Arc::new(moving_average(&data.cols[col], window)),
+            });
+        }
+        if let Some(m) = slot {
+            let vals = m.values.clone();
+            draw_line_series(
+                c,
+                gr,
+                data,
+                &vals,
+                t_min,
+                t_max,
+                v_min,
+                v_max,
+                COLOR_MOVAVG,
+                None,
+                None,
+            );
+        }
+    }
+
+    // 差分(A-B)：グラフ 1 にだけ、差分自身の範囲を専用の右軸にして紫で描く
+    if gi == 0
+        && st.diff_enabled
+        && st.diff_a < st.graph_count
+        && st.diff_b < st.graph_count
+        && let (Some((da, ca)), Some((db, cb))) = (st.data_col(st.diff_a), st.data_col(st.diff_b))
+    {
+        {
+            let key = (Arc::as_ptr(da) as usize, ca, Arc::as_ptr(db) as usize, cb);
+            if caches.diff.as_ref().is_none_or(|d| d.key != key) {
+                let (values, min, max) = diff_values(da, ca, db, cb);
+                caches.diff = Some(DiffValues {
+                    key,
+                    values: Arc::new(values),
+                    min,
+                    max,
+                });
+            }
+            if let Some(dv) = &caches.diff
+                && dv.max > dv.min
+            {
+                let (vals, lo, hi) = (dv.values.clone(), dv.min, dv.max);
+                draw_line_series(
+                    c, gr, da, &vals, t_min, t_max, lo, hi, COLOR_DIFF, None, None,
+                );
+                draw_y_labels(c, rect, gr, lo, hi, y_divs, true, COLOR_DIFF);
+            }
+        }
+    }
+
+    // しきい値ライン（赤い点線。表示範囲内のときだけ）
+    for th in [upper, lower].into_iter().flatten() {
+        if th >= v_min && th <= v_max && v_range > 0.0 {
+            let y = to_screen_y(th, v_min, v_range, gr);
+            c.dotted((gr.left(), y), (gr.right(), y), COLOR_THRESHOLD);
+        }
+    }
+
+    // グラフ名＋列名
+    let label = format!("グラフ{}  {}", gi + 1, data.names[col]);
+    let lr = Rect::from_min_max(
+        pos2(gr.left() + 4.0, gr.top() + 2.0),
+        pos2(gr.right() - 4.0, gr.top() + 18.0),
+    );
+    c.text_in(lr, Align2::LEFT_TOP, &label, ui_font(), COLOR_LABEL);
+}
+
+/// グラフ 1 へ他のグラフを重ねて描く
+pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState) {
+    let overlays: Vec<(Arc<LogData>, usize, f64, f64, Color32)> = (1..st.graph_count)
+        .filter(|&oi| st.graphs[oi].overlay)
+        .filter_map(|oi| {
+            let (d, col) = st.data_col(oi)?;
+            let (a, b) = st.range_with_fallback(oi)?;
+            Some((d.clone(), col, a, b, graph_line_color(st.settings, oi)))
+        })
+        .collect();
+    if overlays.is_empty() {
+        return;
+    }
+    let gr = plot_rect(rect);
+    if gr.width() <= 0.0 || gr.height() <= 0.0 {
+        return;
+    }
+    let y_divs = st.grid_y as i32 + 1;
+    match st.overlay_mode {
+        OverlayMode::Absolute => {
+            let Some((lo, hi)) = st.absolute_overlay_range(st.data_col(0)) else {
+                return;
+            };
+            for (d, col, a, b, color) in &overlays {
+                if b > a {
+                    draw_line_series(c, gr, d, &d.cols[*col], *a, *b, lo, hi, *color, None, None);
+                }
+            }
+        }
+        OverlayMode::Normalize => {
+            for (d, col, a, b, color) in &overlays {
+                let (lo, hi) = d.raw_min_max(*col);
+                if b > a && hi > lo {
+                    draw_line_series(c, gr, d, &d.cols[*col], *a, *b, lo, hi, *color, None, None);
+                }
+            }
+            let gh = gr.height().trunc() as i32;
+            for i in 0..=y_divs {
+                let y = gr.bottom() - (gh * i / y_divs) as f32;
+                let pct = 100.0 * f64::from(i) / f64::from(y_divs);
+                let r = Rect::from_min_max(
+                    pos2(gr.right() + 4.0, y - 10.0),
+                    pos2(rect.right(), y + 10.0),
+                );
+                c.text_in(
+                    r,
+                    Align2::LEFT_CENTER,
+                    &format!("{pct:.0}%"),
+                    ui_font(),
+                    COLOR_AXIS_LABEL,
+                );
+            }
+        }
+        OverlayMode::Shared => {
+            let mut lo = f64::MAX;
+            let mut hi = -f64::MAX;
+            for (d, col, ..) in &overlays {
+                let (a, b) = d.raw_min_max(*col);
+                lo = lo.min(a);
+                hi = hi.max(b);
+            }
+            if lo >= hi {
+                return;
+            }
+            for (d, col, a, b, color) in &overlays {
+                if b > a {
+                    draw_line_series(c, gr, d, &d.cols[*col], *a, *b, lo, hi, *color, None, None);
+                }
+            }
+            draw_y_labels(c, rect, gr, lo, hi, y_divs, true, COLOR_AXIS_LABEL);
+        }
+    }
+}
+
+/// データ未読込時の案内
+pub fn draw_drop_hint(c: &mut Canvas, area: Rect) {
+    let msg = "CSV / TSV ファイルをドロップしてください。\n\n\
+               （ファイル単体・フォルダ・ZIPに対応。連番ファイルは自動的に連結されます）";
+    let font = FontId::proportional(26.0);
+    let galley = c
+        .painter
+        .layout(msg.to_string(), font, Color32::BLACK, f32::INFINITY);
+    // 各行を中央揃えにするため 1 行ずつ置く
+    let line_h = galley.size().y / msg.lines().count().max(1) as f32;
+    let total_h = line_h * msg.lines().count() as f32;
+    let mut y = area.top() + (area.height() - total_h) / 2.0;
+    for line in msg.lines() {
+        c.text(
+            pos2(area.center().x, y),
+            Align2::CENTER_TOP,
+            line,
+            FontId::proportional(26.0),
+            Color32::BLACK,
+        );
+        y += line_h;
+    }
+}
+
+/// グラフ全体（背景・区切り線・各グラフ・重ね表示）を描く
+pub fn draw_all_graphs(c: &mut Canvas, area: Rect, st: &DrawState, caches: &mut DrawCaches) {
+    c.fill(area, COLOR_BTNFACE);
+    if area.width() > 0.0 && area.height() > 0.0 && st.graph_count > 0 {
+        if st.sources.is_empty() {
+            draw_drop_hint(c, area);
+        } else {
+            for gi in 0..st.graph_count {
+                let row = row_rect(area, gi, st.graphs, st.graph_count);
+                if row.height() <= 0.0 {
+                    continue;
+                }
+                draw_graph(c, row, st, gi, caches);
+                if gi > 0 {
+                    c.line(
+                        (area.left(), row.top()),
+                        (area.right(), row.top()),
+                        2.0,
+                        COLOR_GRAPH_BORDER,
+                    );
+                }
+                if gi == 0 {
+                    draw_overlay_series(c, row, st);
+                }
+            }
+        }
+    }
+    c.line(
+        (area.left(), area.top()),
+        (area.left(), area.bottom()),
+        1.0,
+        COLOR_SEPARATOR,
+    );
+}
+
+// ------------------------------------------------------------
+// 毎フレーム重ねる要素（クロスヘア・基準点・ツールチップ・選択矩形）
+// ------------------------------------------------------------
+
+/// クロスヘア（灰の点線）
+pub fn draw_crosshair(p: &Painter, row: Rect, x: f32) {
+    let gr = plot_rect(row);
+    if x < gr.left() || x > gr.right() || gr.height() <= 0.0 {
+        return;
+    }
+    p.extend(Shape::dashed_line(
+        &[px(x.trunc(), gr.top()), px(x.trunc(), gr.bottom())],
+        Stroke::new(1.0, COLOR_GRAPH_BORDER),
+        2.0,
+        2.0,
+    ));
+}
+
+/// デュアルカーソルの基準点（青の破線）
+pub fn draw_cursor2(p: &Painter, row: Rect, x: f32) {
+    let gr = plot_rect(row);
+    if x < gr.left() || x > gr.right() || gr.height() <= 0.0 {
+        return;
+    }
+    p.extend(Shape::dashed_line(
+        &[
+            pos2(x.trunc() + 0.5, gr.top()),
+            pos2(x.trunc() + 0.5, gr.bottom()),
+        ],
+        Stroke::new(2.0, COLOR_CURSOR2),
+        6.0,
+        4.0,
+    ));
+}
+
+/// 選択矩形（青い点線）
+pub fn draw_selection(p: &Painter, r: Rect) {
+    let (l, t, rr, b) = (r.left(), r.top(), r.right() - 1.0, r.bottom() - 1.0);
+    let pts = [px(l, t), px(rr, t), px(rr, b), px(l, b), px(l, t)];
+    p.extend(Shape::dashed_line(
+        &pts,
+        Stroke::new(1.0, Color32::from_rgb(0, 0, 255)),
+        2.0,
+        2.0,
+    ));
+}
+
+/// ツールチップの文言
+pub fn tooltip_text(
+    st: &DrawState,
+    area: Rect,
+    mouse: Pos2,
+    cursor2: Option<f64>,
+) -> Option<String> {
+    let plot_left = area.left() + GRAPH_ML;
+    let plot_w = (area.right() - GRAPH_MR - plot_left).trunc();
+    if plot_w <= 0.0 || area.height() <= 0.0 {
+        return None;
+    }
+    let gi = graph_index_from_y(
+        area.height(),
+        mouse.y - area.top(),
+        st.graphs,
+        st.graph_count,
+    );
+    let rel_x = (mouse.x - plot_left).trunc();
+    let g = &st.graphs[gi];
+    let (mut vmin, mut vmax) = (g.view_min, g.view_max);
+    if vmax <= vmin {
+        // 日時と行番号が混ざらないよう、指しているグラフと同じ種類だけで範囲を決める
+        let row_axis = st.data_of(gi).is_some_and(|d| d.is_row_axis());
+        // 行番号軸の値は負なので、0 を初期値にせず最初のデータの範囲から広げる
+        let range = st
+            .sources
+            .iter()
+            .filter_map(|s| s.data.as_ref())
+            .filter(|d| d.is_row_axis() == row_axis)
+            .filter_map(|d| Some((d.first_ts()?, d.last_ts()?)))
+            .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)));
+        if let Some(range) = range {
+            (vmin, vmax) = range;
+        }
+    }
+    if vmax <= vmin {
+        return None;
+    }
+    let to_ts = |a: f64, b: f64| a + f64::from(rel_x) / f64::from(plot_w) * (b - a);
+    let ts = to_ts(vmin, vmax);
+    let row_axis = is_row_ts(ts);
+    let label = if row_axis { "位置" } else { "時刻" };
+    let mut tip = format!("{label}: {}\n", format_timestamp_ms(ts));
+    if let Some(c2) = cursor2.filter(|&c| is_row_ts(c) == row_axis) {
+        let delta = (ts - c2) / 1000.0;
+        let delta = if row_axis {
+            format!("{delta:.0}行")
+        } else {
+            format!("{delta:.3}秒")
+        };
+        tip += &format!("基準: {} (ΔT: {delta})\n", format_timestamp_ms(c2));
+    }
+    for gi in 0..st.graph_count {
+        match st.data_col(gi) {
+            None => tip += &format!("G{}: ---\n", gi + 1),
+            Some((d, col)) => {
+                let g = &st.graphs[gi];
+                let (a, b) = if g.view_max > g.view_min {
+                    (g.view_min, g.view_max)
+                } else {
+                    (vmin, vmax)
+                };
+                let idx = d.find_nearest(to_ts(a, b));
+                let val = idx.map_or("---".to_string(), |i| fmt_g(d.cols[col][i], 4));
+                let delta = match (cursor2, idx) {
+                    (Some(c2), Some(i)) => d
+                        .find_nearest(c2)
+                        .map(|j| format!(" (ΔY: {})", fmt_g(d.cols[col][i] - d.cols[col][j], 4)))
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                tip += &format!("G{}[{}]: {}{}\n", gi + 1, d.names[col], val, delta);
+            }
+        }
+    }
+    Some(tip.trim_end_matches('\n').to_string())
+}
+
+/// ツールチップを描く（黄色い箱。マウスの右下、はみ出すなら左上へ）
+pub fn draw_tooltip(p: &Painter, client: Rect, mouse: Pos2, tip: &str) {
+    let galley = p.layout_no_wrap(tip.to_string(), ui_font(), Color32::BLACK);
+    let size = galley.size() + vec2(12.0, 8.0);
+    let mut x = mouse.x + 14.0;
+    let mut y = mouse.y + 8.0;
+    if x + size.x > client.right() {
+        x = mouse.x - size.x - 8.0;
+    }
+    if y + size.y > client.bottom() {
+        y = mouse.y - size.y - 4.0;
+    }
+    x = x.max(client.left());
+    y = y.max(client.top());
+    let r = Rect::from_min_size(pos2(x.round(), y.round()), size);
+    p.rect_filled(r, 0.0, Color32::from_rgb(255, 255, 220));
+    p.rect_stroke(
+        r,
+        0.0,
+        Stroke::new(1.0, Color32::BLACK),
+        egui::StrokeKind::Inside,
+    );
+    p.galley(r.min + vec2(6.0, 4.0), galley, Color32::BLACK);
+}
