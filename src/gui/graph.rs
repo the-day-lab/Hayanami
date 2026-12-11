@@ -756,11 +756,12 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
 
     // グラフ名＋列名
     let label = format!("グラフ{}  {}", gi + 1, data.names[col]);
+    // 波形と重ならないよう、プロット領域の上の余白に置く
     let lr = Rect::from_min_max(
-        pos2(gr.left() + 4.0, gr.top() + 2.0),
-        pos2(gr.right() - 4.0, gr.top() + 18.0),
+        pos2(gr.left() + 4.0, rect.top()),
+        pos2(gr.right() - 4.0, gr.top() - 1.0),
     );
-    c.text_in(lr, Align2::LEFT_TOP, &label, ui_font(), COLOR_LABEL);
+    c.text_in(lr, Align2::LEFT_CENTER, &label, ui_font(), COLOR_LABEL);
 }
 
 /// グラフ ti へ他のグラフを重ねて描く
