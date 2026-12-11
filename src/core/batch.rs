@@ -31,16 +31,24 @@ pub fn export_all(out: &str, inputs: &[String]) -> Result<(), String> {
     let cancel = AtomicBool::new(false);
     let mut sources = Vec::new();
     let mut times = String::new();
+    let mut shortage = None;
     for g in groups.iter().take(32) {
         let t = Instant::now();
-        if let Some(d) = parse_files(g, &cancel) {
-            times += &format!(
-                "{}\t{:.3}\t{}\n",
-                d.display_name(),
-                t.elapsed().as_secs_f64(),
-                d.count()
-            );
-            sources.push(Arc::new(d));
+        match parse_files(g, &cancel) {
+            Ok(Some(d)) => {
+                times += &format!(
+                    "{}\t{:.3}\t{}\n",
+                    d.display_name(),
+                    t.elapsed().as_secs_f64(),
+                    d.count()
+                );
+                sources.push(Arc::new(d));
+            }
+            Ok(None) => {}
+            Err(e) => {
+                shortage = Some(e.to_string());
+                break;
+            }
         }
     }
     let parse_secs = start.elapsed().as_secs_f64();
@@ -51,6 +59,10 @@ pub fn export_all(out: &str, inputs: &[String]) -> Result<(), String> {
         .collect();
     let is_csv = !out.to_ascii_lowercase().ends_with(".tsv");
     let result = (|| {
+        // 一部だけの出力にならないよう、足りないときは出力しない
+        if let Some(e) = shortage {
+            return Err(e);
+        }
         if blocks.is_empty() {
             return Err("出力対象のデータがありません".to_string());
         }

@@ -3,6 +3,7 @@
 //! 左の列から見て最初の日付の列を横軸にする。日付の列がなければ、横軸は行番号になる。
 
 use super::data::LogData;
+use super::memory::{self, MemoryShortage};
 use super::text::{
     self, decode, eq_ignore_case, lines, split_csv, split_csv_into, split_tsv, split_tsv_into,
     strip_bom,
@@ -138,6 +139,8 @@ struct Table {
     /// 全ファイルの合計の大きさと、読み終えた大きさ（行数の見積もりに使う）
     total_bytes: u64,
     done_bytes: u64,
+    /// 空きメモリの指定（試験用。None なら実際の空きを調べる）
+    available: Option<u64>,
 }
 
 /// buf が target の大きさになるまで続きを読む。ファイルの終わりに達したら true
@@ -157,12 +160,17 @@ fn has_head(chunk: &[u8]) -> bool {
 }
 
 /// 1 ファイルを block バイトずつ読んで表へ追加する
-fn read_file(path: &str, t: &mut Table, block: usize, cancel: &AtomicBool) {
+fn read_file(
+    path: &str,
+    t: &mut Table,
+    block: usize,
+    cancel: &AtomicBool,
+) -> Result<(), MemoryShortage> {
     let Some(tab) = delimiter_is_tab(path) else {
-        return;
+        return Ok(());
     };
     let Ok(mut file) = File::open(path) else {
-        return;
+        return Ok(());
     };
     let rows_before = t.rows;
     let mut columns: Option<Columns> = None;
@@ -174,11 +182,11 @@ fn read_file(path: &str, t: &mut Table, block: usize, cancel: &AtomicBool) {
     let mut target = block;
     loop {
         if cancel.load(Ordering::Relaxed) {
-            return;
+            return Ok(());
         }
         let Ok(eof) = fill(&mut file, &mut buf, target) else {
             t.rows = rows_before; // 途中で読めなくなったファイルは使わない
-            return;
+            return Ok(());
         };
         // 行の途中で切れないよう、最後の改行までを処理して残りは次へ回す
         let end = if eof {
@@ -198,20 +206,20 @@ fn read_file(path: &str, t: &mut Table, block: usize, cancel: &AtomicBool) {
         let mut data = &rows[..];
         if columns.is_none() {
             let Some(layout) = detect_layout(&rows, tab) else {
-                return;
+                return Ok(());
             };
             let Some(c) = start_table(&rows, &layout, tab, t) else {
-                return;
+                return Ok(());
             };
             columns = Some(c);
             data = &rows[layout.data..];
         }
         if let Some(columns) = &mut columns {
-            append_rows(data, columns, end, t, cancel);
+            append_rows(data, columns, end, t, cancel)?;
         }
         t.done_bytes += end as u64;
         if eof {
-            return;
+            return Ok(());
         }
         buf.drain(..end);
         target = block;
@@ -328,9 +336,9 @@ fn append_rows(
     bytes: usize,
     t: &mut Table,
     cancel: &AtomicBool,
-) {
+) -> Result<(), MemoryShortage> {
     if rows.is_empty() {
-        return;
+        return Ok(());
     }
     let base = t.rows;
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -343,6 +351,9 @@ fn append_rows(
         let left = t.total_bytes.saturating_sub(t.done_bytes) as f64;
         let estimate = (left / bytes.max(1) as f64 * rows.len() as f64 * 1.02) as usize;
         len = base + estimate.max(rows.len());
+        let values = (len - t.ts.len()) as u64 * (t.cols.len() as u64 + 1);
+        let available = t.available.unwrap_or_else(memory::available);
+        memory::check(values * size_of::<f64>() as u64, available)?;
     }
     grow(&mut t.ts, len);
     let mut parts: Vec<Vec<&mut [f64]>> = rows.chunks(size).map(|_| Vec::new()).collect();
@@ -382,6 +393,7 @@ fn append_rows(
         end += count;
     }
     t.rows = end;
+    Ok(())
 }
 
 /// 多めに確保した分を切り詰める
@@ -408,14 +420,26 @@ fn sort_by_time(t: &mut Table) {
     }
 }
 
-/// 同じシリーズのファイルをまとめて読む。1 行も読めなければ None
-pub fn parse_files(paths: &[String], cancel: &AtomicBool) -> Option<LogData> {
-    parse_blocks(paths, BLOCK_BYTES, cancel)
+/// 同じシリーズのファイルをまとめて読む。1 行も読めなければ Ok(None)。
+/// 空きメモリに収まらない見込みなら、確保する前に中止して Err を返す
+pub fn parse_files(
+    paths: &[String],
+    cancel: &AtomicBool,
+) -> Result<Option<LogData>, MemoryShortage> {
+    parse_blocks(paths, BLOCK_BYTES, None, cancel)
 }
 
-fn parse_blocks(paths: &[String], block: usize, cancel: &AtomicBool) -> Option<LogData> {
-    let first = paths.first()?;
+fn parse_blocks(
+    paths: &[String],
+    block: usize,
+    available: Option<u64>,
+    cancel: &AtomicBool,
+) -> Result<Option<LogData>, MemoryShortage> {
+    let Some(first) = paths.first() else {
+        return Ok(None);
+    };
     let mut t = Table {
+        available,
         total_bytes: paths
             .iter()
             .filter_map(|p| std::fs::metadata(p).ok())
@@ -427,14 +451,14 @@ fn parse_blocks(paths: &[String], block: usize, cancel: &AtomicBool) -> Option<L
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        read_file(p, &mut t, block, cancel);
+        read_file(p, &mut t, block, cancel)?;
     }
     trim(&mut t);
     if t.ts.is_empty() || t.names.is_empty() {
-        return None;
+        return Ok(None);
     }
     sort_by_time(&mut t);
-    Some(LogData::new(first.clone(), t.ts, t.cols, t.names))
+    Ok(Some(LogData::new(first.clone(), t.ts, t.cols, t.names)))
 }
 
 #[cfg(test)]
@@ -448,7 +472,7 @@ mod tests {
         std::fs::write(&p, content).unwrap();
         let p = p.to_string_lossy().into_owned();
         let loadable = is_loadable(&p);
-        let data = parse_files(&[p], &AtomicBool::new(false));
+        let data = parse_files(&[p], &AtomicBool::new(false)).unwrap();
         assert_eq!(loadable, data.is_some(), "{name}");
         data
     }
@@ -551,15 +575,31 @@ mod tests {
                 })
                 .collect();
             let cancel = AtomicBool::new(false);
-            let want = parse_files(&paths, &cancel).unwrap();
+            let want = parse_files(&paths, &cancel).unwrap().unwrap();
             assert_eq!(want.count(), count);
             for block in [1, 7, 64, 1000, 4096] {
-                let got = parse_blocks(&paths, block, &cancel).unwrap();
+                let got = parse_blocks(&paths, block, None, &cancel).unwrap().unwrap();
                 assert_eq!(got.names, want.names, "{block}");
                 assert_eq!(got.ts, want.ts, "{block}");
                 assert_eq!(got.cols, want.cols, "{block}");
             }
         }
+    }
+
+    #[test]
+    fn stops_before_running_out_of_memory() {
+        let d = std::env::temp_dir().join(format!("波形ビューア_不足_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("big.csv");
+        // 1000 列 × 1 万行（値の保持に約 80MB）
+        std::fs::write(&p, format!("{}\n", "1,".repeat(1000)).repeat(10_000)).unwrap();
+        let paths = [p.to_string_lossy().into_owned()];
+        let cancel = AtomicBool::new(false);
+        let short = parse_blocks(&paths, BLOCK_BYTES, Some(0), &cancel);
+        assert!(short.is_err());
+        let ok = parse_blocks(&paths, BLOCK_BYTES, Some(u64::MAX), &cancel);
+        assert_eq!(ok.unwrap().unwrap().count(), 10_000);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

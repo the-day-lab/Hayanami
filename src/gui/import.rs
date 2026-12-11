@@ -6,6 +6,7 @@
 use hayanami::core::data::LogData;
 use hayanami::core::parser::{is_loadable, parse_files};
 use hayanami::core::scan::extract_zip;
+use hayanami::core::text::base_name;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -21,8 +22,8 @@ struct ParseJob {
 
 /// スレッドから画面へ届く知らせ
 pub enum ImportEvent {
-    /// パース完了（id, 結果, 所要秒）
-    Parsed(u64, Option<LogData>, f64),
+    /// パース完了（id, 結果, 所要秒）。Err は中止した理由の文章
+    Parsed(u64, Result<Option<LogData>, String>, f64),
     /// ZIP の解凍完了（中のデータファイル）
     ZipExpanded(Vec<String>),
 }
@@ -96,9 +97,10 @@ impl ImportManager {
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
             let data = if job.files.is_empty() {
-                None
+                Ok(None)
             } else {
                 parse_files(&job.files, &cancel)
+                    .map_err(|e| format!("{}\n{e}", base_name(&job.files[0])))
             };
             let _ = tx.send(ImportEvent::Parsed(
                 job.id,

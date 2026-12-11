@@ -256,7 +256,7 @@ impl App {
     fn handle_parsed(
         &mut self,
         id: u64,
-        data: Option<hayanami::core::data::LogData>,
+        data: Result<Option<hayanami::core::data::LogData>, String>,
         elapsed: f64,
     ) {
         self.import.job_finished(id);
@@ -266,7 +266,7 @@ impl App {
         let remaining = self.import.remaining();
         let time = format_elapsed(elapsed);
         match data {
-            Some(d) => {
+            Ok(Some(d)) => {
                 let name = d.display_name().to_string();
                 self.status = if remaining > 0 {
                     format!("{name} 読込完了({time}) / 残り{remaining}件読み込み中...")
@@ -287,8 +287,15 @@ impl App {
                 }
                 self.subs.sources_changed();
             }
-            None => {
+            Ok(None) => {
                 self.status = format!("読込失敗（対応形式のデータなし）({time})");
+                self.remove_sources(&[idx]);
+            }
+            Err(e) => {
+                self.status = format!("読込中止（メモリ不足）({time})");
+                platform::warn(&format!(
+                    "{e}\n他のアプリや読み込み済みのデータを閉じてから、もう一度読み込んでください。"
+                ));
                 self.remove_sources(&[idx]);
             }
         }
