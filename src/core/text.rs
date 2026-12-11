@@ -44,8 +44,15 @@ pub fn lines(buf: &[u8]) -> impl Iterator<Item = &[u8]> {
 /// CSV の列分割（引用符で囲まれた列は引用符の中だけを取り出す。
 /// 引用符の中の `""` はエスケープとして扱わない。末尾のカンマの後ろは列にならない）
 pub fn split_csv(line: &[u8]) -> Vec<&[u8]> {
-    let line = trim_newline(line);
     let mut fields = Vec::new();
+    split_csv_into(line, &mut fields);
+    fields
+}
+
+/// split_csv の結果を、呼び出し側の入れ物に入れる（行ごとのメモリ確保を避ける）
+pub fn split_csv_into<'a>(line: &'a [u8], fields: &mut Vec<&'a [u8]>) {
+    fields.clear();
+    let line = trim_newline(line);
     let mut p = 0;
     let len = line.len();
     while p < len && fields.len() < MAX_COLUMNS {
@@ -73,13 +80,19 @@ pub fn split_csv(line: &[u8]) -> Vec<&[u8]> {
             }
         }
     }
-    fields
 }
 
 /// タブ区切りの列分割（空行でも 1 列として返す）
 pub fn split_tsv(line: &[u8]) -> Vec<&[u8]> {
-    let line = trim_newline(line);
     let mut fields = Vec::new();
+    split_tsv_into(line, &mut fields);
+    fields
+}
+
+/// split_tsv の結果を、呼び出し側の入れ物に入れる
+pub fn split_tsv_into<'a>(line: &'a [u8], fields: &mut Vec<&'a [u8]>) {
+    fields.clear();
+    let line = trim_newline(line);
     let mut start = 0;
     for (i, &c) in line.iter().enumerate() {
         if fields.len() + 1 >= MAX_COLUMNS {
@@ -91,7 +104,6 @@ pub fn split_tsv(line: &[u8]) -> Vec<&[u8]> {
         }
     }
     fields.push(&line[start..]);
-    fields
 }
 
 /// ASCII の大文字小文字を区別しない比較（C の _stricmp == 0 相当）

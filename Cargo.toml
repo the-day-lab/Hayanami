@@ -48,8 +48,8 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 embed-resource = "3"
 
 [profile.release]
-# 配布用 exe を小さくする設定（strip はデバッグ情報の除去）
-opt-level = "z"
+# 配布用 exe の設定（読み込みを速くするため最適化は速度優先。strip はデバッグ情報の除去）
+opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"

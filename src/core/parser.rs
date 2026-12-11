@@ -3,7 +3,10 @@
 //! 左の列から見て最初の日付の列を横軸にする。日付の列がなければ、横軸は行番号になる。
 
 use super::data::LogData;
-use super::text::{self, decode, eq_ignore_case, lines, split_csv, split_tsv, strip_bom};
+use super::text::{
+    self, decode, eq_ignore_case, lines, split_csv, split_csv_into, split_tsv, split_tsv_into,
+    strip_bom,
+};
 use super::time::{parse_datetime_to_ms, row_to_ts};
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +16,9 @@ pub const EXTENSIONS: [&str; 2] = ["csv", "tsv"];
 
 /// 表の開始位置を探すときに調べる行数
 const SCAN_LINES: usize = 100;
+
+/// 並列で読むとき、1 スレッドに受け持たせる行数の下限（小さいファイルはスレッドを増やさない）
+const MIN_ROWS_PER_THREAD: usize = 2000;
 
 /// 表の形
 struct Layout {
@@ -172,26 +178,117 @@ fn read_file(path: &str, t: &mut Table, cancel: &AtomicBool) {
         .iter()
         .map(|n| names.iter().position(|x| x == n).map(|p| keep[p]))
         .collect();
-    for (n, line) in rows[layout.data..].iter().enumerate() {
+    let columns = Columns {
+        tab,
+        time: time_column,
+        source,
+        first_row: t.ts.len() + 1,
+    };
+    append_rows(&rows[layout.data..], &columns, t, cancel);
+}
+
+/// データ行の読み方
+struct Columns {
+    tab: bool,
+    /// 日付の列（なければ横軸は行番号）
+    time: Option<usize>,
+    /// 表の列ごとの、ファイル側の列の位置
+    source: Vec<Option<usize>>,
+    /// このファイルの最初の行の行番号（行番号軸のときに使う）
+    first_row: usize,
+}
+
+/// 受け持ちの行を読み、出力先の先頭から詰めて書く。書いた行数を返す
+fn parse_chunk(
+    rows: &[&[u8]],
+    first_row: usize,
+    columns: &Columns,
+    ts: &mut [f64],
+    cols: &mut [&mut [f64]],
+    cancel: &AtomicBool,
+) -> usize {
+    let mut fields = Vec::new();
+    let mut count = 0;
+    for (n, line) in rows.iter().enumerate() {
         if n & 0xFFF == 0 && cancel.load(Ordering::Relaxed) {
-            return;
+            break;
         }
-        let fields = split(line, tab);
-        let ts = match time_column {
+        if columns.tab {
+            split_tsv_into(line, &mut fields);
+        } else {
+            split_csv_into(line, &mut fields);
+        }
+        ts[count] = match columns.time {
             Some(c) => match fields.get(c).and_then(|f| datetime(f)) {
                 Some(ms) => ms,
                 None => continue,
             },
-            None => row_to_ts(t.ts.len() + 1),
+            None => row_to_ts(first_row + n),
         };
-        t.ts.push(ts);
-        for (col, src) in t.cols.iter_mut().zip(&source) {
-            col.push(
-                src.and_then(|s| fields.get(s))
-                    .and_then(|f| number(f))
-                    .unwrap_or(f64::NAN),
-            );
+        for (col, src) in cols.iter_mut().zip(&columns.source) {
+            col[count] = src
+                .and_then(|s| fields.get(s))
+                .and_then(|f| number(f))
+                .unwrap_or(f64::NAN);
         }
+        count += 1;
+    }
+    count
+}
+
+/// 末尾を n 行ぶん伸ばす。空のときは 0 埋めの確保にする（実際の割り当てが書き込み時になり速い）
+fn grow(v: &mut Vec<f64>, n: usize) {
+    if v.is_empty() {
+        *v = vec![0.0; n];
+    } else {
+        v.resize(v.len() + n, 0.0);
+    }
+}
+
+/// データ行を分担して並列に読み、表の末尾へ追加する
+fn append_rows(rows: &[&[u8]], columns: &Columns, t: &mut Table, cancel: &AtomicBool) {
+    let base = t.ts.len();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let size = rows.len().div_ceil(threads).max(MIN_ROWS_PER_THREAD);
+
+    // 先に全行ぶんの場所を作り、各スレッドへ区切って渡す
+    grow(&mut t.ts, rows.len());
+    let mut parts: Vec<Vec<&mut [f64]>> = rows.chunks(size).map(|_| Vec::new()).collect();
+    for col in &mut t.cols {
+        grow(col, rows.len());
+        for (part, slice) in parts.iter_mut().zip(col[base..].chunks_mut(size)) {
+            part.push(slice);
+        }
+    }
+    let counts: Vec<usize> = std::thread::scope(|scope| {
+        let handles: Vec<_> = rows
+            .chunks(size)
+            .zip(t.ts[base..].chunks_mut(size))
+            .zip(parts)
+            .enumerate()
+            .map(|(i, ((chunk, ts), mut cols))| {
+                let first_row = columns.first_row + i * size;
+                scope.spawn(move || parse_chunk(chunk, first_row, columns, ts, &mut cols, cancel))
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap_or(0)).collect()
+    });
+
+    // 読み飛ばした行があると区切りの間が空くので、前へ詰める
+    let mut end = base;
+    for (i, &count) in counts.iter().enumerate() {
+        let from = base + i * size;
+        if from != end {
+            t.ts.copy_within(from..from + count, end);
+            for col in &mut t.cols {
+                col.copy_within(from..from + count, end);
+            }
+        }
+        end += count;
+    }
+    t.ts.truncate(end);
+    for col in &mut t.cols {
+        col.truncate(end);
     }
 }
 
@@ -280,6 +377,31 @@ mod tests {
         assert_eq!(d.names, vec!["v"]);
         // 対象は csv と tsv だけ
         assert!(load("f.txt", "1,2\n3,4\n").is_none());
+    }
+
+    #[test]
+    fn many_rows_keep_order_across_threads() {
+        // 日時が読めない行を混ぜる（区切りの間を詰める処理の確認）
+        let mut text = String::from("time,v\n");
+        let n = 100_000;
+        for i in 0..n {
+            if i % 7 == 3 {
+                text += "-,0\n";
+            } else {
+                let (m, s) = (i / 60_000, (i / 1000) % 60);
+                text += &format!("2026/01/01 00:{m:02}:{s:02}.{:03},{i}\n", i % 1000);
+            }
+        }
+        let d = load("h.csv", &text).unwrap();
+        let want: Vec<f64> = (0..n).filter(|i| i % 7 != 3).map(f64::from).collect();
+        assert_eq!(d.cols[0], want);
+        assert_eq!(d.count(), want.len());
+        assert!(d.ts.is_sorted());
+
+        let text: String = (0..n).map(|i| format!("{i}\n")).collect();
+        let d = load("i.csv", &text).unwrap();
+        assert_eq!(d.count(), n as usize);
+        assert!((0..d.count()).all(|i| d.ts[i] == row_to_ts(i + 1) && d.cols[0][i] == i as f64));
     }
 
     #[test]
