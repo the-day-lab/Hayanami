@@ -8,7 +8,8 @@ use super::text::{
     strip_bom,
 };
 use super::time::{parse_datetime_to_ms, row_to_ts};
-use std::io::Read;
+use std::fs::File;
+use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// 読み込みの対象にする拡張子
@@ -19,6 +20,9 @@ const SCAN_LINES: usize = 100;
 
 /// 並列で読むとき、1 スレッドに受け持たせる行数の下限（小さいファイルはスレッドを増やさない）
 const MIN_ROWS_PER_THREAD: usize = 2000;
+
+/// ファイルを一度に読む大きさ。全体を読み込まず、この単位で読んでは数値に変換する
+const BLOCK_BYTES: usize = 256 << 20;
 
 /// 表の形
 struct Layout {
@@ -129,20 +133,93 @@ struct Table {
     ts: Vec<f64>,
     cols: Vec<Vec<f64>>,
     row_axis: bool,
+    /// 読めた行数。ts と cols は先に多めに確保するので、長さはこれより大きいことがある
+    rows: usize,
+    /// 全ファイルの合計の大きさと、読み終えた大きさ（行数の見積もりに使う）
+    total_bytes: u64,
+    done_bytes: u64,
 }
 
-/// 1 ファイルを読んで表へ追加する
-fn read_file(path: &str, t: &mut Table, cancel: &AtomicBool) {
+/// buf が target の大きさになるまで続きを読む。ファイルの終わりに達したら true
+fn fill(file: &mut File, buf: &mut Vec<u8>, target: usize) -> io::Result<bool> {
+    let want = target.saturating_sub(buf.len());
+    buf.reserve(want);
+    let got = file.take(want as u64).read_to_end(buf)?;
+    Ok(got < want)
+}
+
+/// 空でない行が、表の開始位置を決められる数だけ揃っているか
+fn has_head(chunk: &[u8]) -> bool {
+    lines(chunk)
+        .filter(|l| !is_blank(l))
+        .nth(SCAN_LINES)
+        .is_some()
+}
+
+/// 1 ファイルを block バイトずつ読んで表へ追加する
+fn read_file(path: &str, t: &mut Table, block: usize, cancel: &AtomicBool) {
     let Some(tab) = delimiter_is_tab(path) else {
         return;
     };
-    let Ok(buf) = std::fs::read(path) else {
+    let Ok(mut file) = File::open(path) else {
         return;
     };
-    let rows: Vec<&[u8]> = lines(strip_bom(&buf)).filter(|l| !is_blank(l)).collect();
-    let Some(layout) = detect_layout(&rows, tab) else {
-        return;
-    };
+    let rows_before = t.rows;
+    let mut columns: Option<Columns> = None;
+    // 小さいファイルには、その大きさぶんだけ確保する
+    let block = file.metadata().map_or(block, |m| {
+        block.min(usize::try_from(m.len()).map_or(block, |n| n.saturating_add(1)))
+    });
+    let mut buf = Vec::new();
+    let mut target = block;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(eof) = fill(&mut file, &mut buf, target) else {
+            t.rows = rows_before; // 途中で読めなくなったファイルは使わない
+            return;
+        };
+        // 行の途中で切れないよう、最後の改行までを処理して残りは次へ回す
+        let end = if eof {
+            Some(buf.len())
+        } else {
+            buf.iter().rposition(|&c| c == b'\n').map(|i| i + 1)
+        };
+        let Some(end) = end.filter(|&end| eof || columns.is_some() || has_head(&buf[..end])) else {
+            target = buf.len() + block;
+            continue;
+        };
+        let mut chunk = &buf[..end];
+        if columns.is_none() {
+            chunk = strip_bom(chunk);
+        }
+        let rows: Vec<&[u8]> = lines(chunk).filter(|l| !is_blank(l)).collect();
+        let mut data = &rows[..];
+        if columns.is_none() {
+            let Some(layout) = detect_layout(&rows, tab) else {
+                return;
+            };
+            let Some(c) = start_table(&rows, &layout, tab, t) else {
+                return;
+            };
+            columns = Some(c);
+            data = &rows[layout.data..];
+        }
+        if let Some(columns) = &mut columns {
+            append_rows(data, columns, end, t, cancel);
+        }
+        t.done_bytes += end as u64;
+        if eof {
+            return;
+        }
+        buf.drain(..end);
+        target = block;
+    }
+}
+
+/// 見出しとデータの最初の行から、列の読み方を決める。続きとして扱えないファイルは None
+fn start_table(rows: &[&[u8]], layout: &Layout, tab: bool, t: &mut Table) -> Option<Columns> {
     let header = layout
         .header
         .map(|h| split(rows[h], tab))
@@ -170,7 +247,7 @@ fn read_file(path: &str, t: &mut Table, cancel: &AtomicBool) {
         t.cols = vec![Vec::new(); names.len()];
         t.row_axis = time_column.is_none();
     } else if t.row_axis != time_column.is_none() {
-        return; // 横軸の種類が違うファイルは続きとして扱えない
+        return None; // 横軸の種類が違うファイルは続きとして扱えない
     }
     // 2 本目以降は列名で対応づける
     let source: Vec<Option<usize>> = t
@@ -178,13 +255,12 @@ fn read_file(path: &str, t: &mut Table, cancel: &AtomicBool) {
         .iter()
         .map(|n| names.iter().position(|x| x == n).map(|p| keep[p]))
         .collect();
-    let columns = Columns {
+    Some(Columns {
         tab,
         time: time_column,
         source,
-        first_row: t.ts.len() + 1,
-    };
-    append_rows(&rows[layout.data..], &columns, t, cancel);
+        first_row: t.rows + 1,
+    })
 }
 
 /// データ行の読み方
@@ -194,7 +270,7 @@ struct Columns {
     time: Option<usize>,
     /// 表の列ごとの、ファイル側の列の位置
     source: Vec<Option<usize>>,
-    /// このファイルの最初の行の行番号（行番号軸のときに使う）
+    /// 次に読む行の行番号（行番号軸のときに使う）
     first_row: usize,
 }
 
@@ -236,30 +312,48 @@ fn parse_chunk(
     count
 }
 
-/// 末尾を n 行ぶん伸ばす。空のときは 0 埋めの確保にする（実際の割り当てが書き込み時になり速い）
-fn grow(v: &mut Vec<f64>, n: usize) {
-    if v.is_empty() {
-        *v = vec![0.0; n];
-    } else {
-        v.resize(v.len() + n, 0.0);
+/// 長さを len まで伸ばす。最初の確保は 0 埋めにする（実際の割り当てが書き込み時になり速い）
+fn grow(v: &mut Vec<f64>, len: usize) {
+    if v.capacity() == 0 {
+        *v = vec![0.0; len];
+    } else if v.len() < len {
+        v.resize(len, 0.0);
     }
 }
 
-/// データ行を分担して並列に読み、表の末尾へ追加する
-fn append_rows(rows: &[&[u8]], columns: &Columns, t: &mut Table, cancel: &AtomicBool) {
-    let base = t.ts.len();
+/// rows を分担して並列に読み、表の末尾へ追加する。bytes は rows の元の大きさ
+fn append_rows(
+    rows: &[&[u8]],
+    columns: &mut Columns,
+    bytes: usize,
+    t: &mut Table,
+    cancel: &AtomicBool,
+) {
+    if rows.is_empty() {
+        return;
+    }
+    let base = t.rows;
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let size = rows.len().div_ceil(threads).max(MIN_ROWS_PER_THREAD);
 
-    // 先に全行ぶんの場所を作り、各スレッドへ区切って渡す
-    grow(&mut t.ts, rows.len());
+    // 場所が足りなければ、残りのファイルの大きさから全体の行数を見積もってまとめて確保する
+    // （少しずつ伸ばすと、確保し直しのたびにメモリを余分に使う）
+    let mut len = t.ts.len();
+    if len < base + rows.len() {
+        let left = t.total_bytes.saturating_sub(t.done_bytes) as f64;
+        let estimate = (left / bytes.max(1) as f64 * rows.len() as f64 * 1.02) as usize;
+        len = base + estimate.max(rows.len());
+    }
+    grow(&mut t.ts, len);
     let mut parts: Vec<Vec<&mut [f64]>> = rows.chunks(size).map(|_| Vec::new()).collect();
     for col in &mut t.cols {
-        grow(col, rows.len());
+        grow(col, len);
         for (part, slice) in parts.iter_mut().zip(col[base..].chunks_mut(size)) {
             part.push(slice);
         }
     }
+    let first = columns.first_row;
+    let shared: &Columns = columns;
     let counts: Vec<usize> = std::thread::scope(|scope| {
         let handles: Vec<_> = rows
             .chunks(size)
@@ -267,12 +361,13 @@ fn append_rows(rows: &[&[u8]], columns: &Columns, t: &mut Table, cancel: &Atomic
             .zip(parts)
             .enumerate()
             .map(|(i, ((chunk, ts), mut cols))| {
-                let first_row = columns.first_row + i * size;
-                scope.spawn(move || parse_chunk(chunk, first_row, columns, ts, &mut cols, cancel))
+                let first_row = first + i * size;
+                scope.spawn(move || parse_chunk(chunk, first_row, shared, ts, &mut cols, cancel))
             })
             .collect();
         handles.into_iter().map(|h| h.join().unwrap_or(0)).collect()
     });
+    columns.first_row += rows.len();
 
     // 読み飛ばした行があると区切りの間が空くので、前へ詰める
     let mut end = base;
@@ -286,9 +381,17 @@ fn append_rows(rows: &[&[u8]], columns: &Columns, t: &mut Table, cancel: &Atomic
         }
         end += count;
     }
-    t.ts.truncate(end);
-    for col in &mut t.cols {
-        col.truncate(end);
+    t.rows = end;
+}
+
+/// 多めに確保した分を切り詰める
+fn trim(t: &mut Table) {
+    for v in t.cols.iter_mut().chain(std::iter::once(&mut t.ts)) {
+        v.truncate(t.rows);
+        // 見積もりが大きく外れたときだけ、余った領域を返す
+        if v.capacity() > t.rows + t.rows / 4 {
+            v.shrink_to_fit();
+        }
     }
 }
 
@@ -307,14 +410,26 @@ fn sort_by_time(t: &mut Table) {
 
 /// 同じシリーズのファイルをまとめて読む。1 行も読めなければ None
 pub fn parse_files(paths: &[String], cancel: &AtomicBool) -> Option<LogData> {
+    parse_blocks(paths, BLOCK_BYTES, cancel)
+}
+
+fn parse_blocks(paths: &[String], block: usize, cancel: &AtomicBool) -> Option<LogData> {
     let first = paths.first()?;
-    let mut t = Table::default();
+    let mut t = Table {
+        total_bytes: paths
+            .iter()
+            .filter_map(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .sum(),
+        ..Table::default()
+    };
     for p in paths {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        read_file(p, &mut t, cancel);
+        read_file(p, &mut t, block, cancel);
     }
+    trim(&mut t);
     if t.ts.is_empty() || t.names.is_empty() {
         return None;
     }
@@ -402,6 +517,49 @@ mod tests {
         let d = load("i.csv", &text).unwrap();
         assert_eq!(d.count(), n as usize);
         assert!((0..d.count()).all(|i| d.ts[i] == row_to_ts(i + 1) && d.cols[0][i] == i as f64));
+    }
+
+    #[test]
+    fn small_blocks_give_the_same_result() {
+        let d = std::env::temp_dir().join(format!("波形ビューア_分割_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        // BOM・前置き・空行・CRLF・読み飛ばす行・最後の改行なし・複数ファイル
+        let mut a = String::from("\u{feff}report\r\n\r\ntime,v,w\r\n");
+        for i in 0..300 {
+            a += &format!(
+                "2026/01/01 00:{:02}:{:02},{i},{}\r\n",
+                i / 60,
+                i % 60,
+                i * 1000
+            );
+            if i % 50 == 0 {
+                a += "-,0,0\r\n\r\n";
+            }
+        }
+        let b = "time,w,v\n2026/01/02 00:00:00,2,1\n2026/01/02 00:00:01,4,3";
+        let rows: String = (0..500).map(|i| format!("{i}\n")).collect();
+        for (files, count) in [
+            (vec![("a.csv", a.as_str()), ("b.csv", b)], 302),
+            (vec![("c.csv", rows.as_str()), ("d.csv", "7\n8")], 502),
+        ] {
+            let paths: Vec<String> = files
+                .iter()
+                .map(|(name, text)| {
+                    let p = d.join(name);
+                    std::fs::write(&p, text).unwrap();
+                    p.to_string_lossy().into_owned()
+                })
+                .collect();
+            let cancel = AtomicBool::new(false);
+            let want = parse_files(&paths, &cancel).unwrap();
+            assert_eq!(want.count(), count);
+            for block in [1, 7, 64, 1000, 4096] {
+                let got = parse_blocks(&paths, block, &cancel).unwrap();
+                assert_eq!(got.names, want.names, "{block}");
+                assert_eq!(got.ts, want.ts, "{block}");
+                assert_eq!(got.cols, want.cols, "{block}");
+            }
+        }
     }
 
     #[test]
