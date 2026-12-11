@@ -99,6 +99,8 @@ pub struct App {
     pub cursor2: Option<f64>,
     pub graph_focused: bool,
     pub graph_area: Rect,
+    /// 左の操作パネルを開いているか（閉じると細い操作列だけになる）
+    pub panel_open: bool,
     pub view_changed: bool,
 
     pub draw_caches: DrawCaches,
@@ -160,6 +162,7 @@ impl App {
             cursor2: None,
             graph_focused: false,
             graph_area: Rect::NOTHING,
+            panel_open: true,
             view_changed: false,
             draw_caches: DrawCaches::default(),
             shape_cache: None,
@@ -722,6 +725,17 @@ impl App {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
+            ui.menu_button("表示(V)", |ui| {
+                let label = if self.panel_open {
+                    "操作パネルを閉じる (Ctrl+B)"
+                } else {
+                    "操作パネルを開く (Ctrl+B)"
+                };
+                if ui.button(label).clicked() {
+                    ui.close();
+                    self.panel_open = !self.panel_open;
+                }
+            });
             if ui.button("ヘルプ(H)").clicked() {
                 // 開いていれば前面へ出す（メイン画面を触ると裏に回り、押しても出てこなかった）
                 if self.help_open.is_some() {
@@ -816,15 +830,29 @@ impl eframe::App for App {
         egui::Panel::bottom("status")
             .exact_size(22.0)
             .show(ui, |ui| self.status_bar(ui));
-        egui::Panel::left("left")
-            .exact_size(super::panel::LEFT_PANEL_W)
-            .resizable(false)
-            // 内側の余白なし：left_panel はパネル左上を原点とする座標で並べるため。
-            // 既定の余白 8px があると全体が右下へずれ、右端のボタンが境界線に接していた
-            .frame(egui::Frame::NONE.fill(super::graph::COLOR_BTNFACE))
-            .show(ui, |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| self.left_panel(ui));
-            });
+        // Ctrl+B：操作パネルの開閉
+        if !modal_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) {
+            self.panel_open = !self.panel_open;
+        }
+        if self.panel_open {
+            egui::Panel::left("left")
+                .exact_size(super::panel::LEFT_PANEL_W)
+                .resizable(false)
+                // 内側の余白なし：left_panel はパネル左上を原点とする座標で並べるため。
+                // 既定の余白 8px があると全体が右下へずれ、右端のボタンが境界線に接していた
+                .frame(egui::Frame::NONE.fill(super::graph::COLOR_BTNFACE))
+                .show(ui, |ui| {
+                    ui.add_enabled_ui(!modal_open, |ui| self.left_panel(ui));
+                });
+        } else {
+            egui::Panel::left("left_compact")
+                .exact_size(super::panel::COMPACT_PANEL_W)
+                .resizable(false)
+                .frame(egui::Frame::NONE.fill(super::graph::COLOR_BTNFACE))
+                .show(ui, |ui| {
+                    ui.add_enabled_ui(!modal_open, |ui| self.compact_panel(ui));
+                });
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(super::graph::COLOR_BTNFACE))
             .show(ui, |ui| self.graph_area_ui(ui, modal_open));

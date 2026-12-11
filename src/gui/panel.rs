@@ -13,6 +13,9 @@ use hayanami::core::text::strtod_prefix;
 /// 左パネルの幅
 pub const LEFT_PANEL_W: f32 = 476.0;
 
+/// 閉じたときの細い操作列の幅
+pub const COMPACT_PANEL_W: f32 = 60.0;
+
 const BTN_H: f32 = 24.0;
 const LBL_H: f32 = 16.0;
 
@@ -53,9 +56,14 @@ impl App {
 
         // グラフ数
         let mut count = self.graph_count;
-        place(ui, at(bx, y, bw + 2.0, BTN_H), |ui| {
+        let toggle_w = 30.0;
+        let combo_w = bw + 2.0 - toggle_w - 4.0;
+        if button(ui, at(bx + combo_w + 4.0, y, toggle_w, BTN_H), "◀") {
+            self.panel_open = false;
+        }
+        place(ui, at(bx, y, combo_w, BTN_H), |ui| {
             ComboBox::from_id_salt("graph_count")
-                .width(bw + 2.0)
+                .width(combo_w)
                 .selected_text(format!("グラフ数: {count}"))
                 .show_ui(ui, |ui| {
                     for n in 1..=MAX_GRAPHS {
@@ -424,6 +432,49 @@ impl App {
             if button(ui, at(clip_x, y, clip_w, BTN_H), "クリップボード転送") {
                 self.request_capture(None, CaptureAction::Clipboard, self.graph_area);
             }
+        }
+    }
+}
+
+impl App {
+    /// 操作パネルを閉じたときの細い操作列（開くボタンとよく使うボタンだけ）
+    pub fn compact_panel(&mut self, ui: &mut Ui) {
+        let o = ui.max_rect().min;
+        ui.painter().rect_filled(ui.max_rect(), 0.0, COLOR_BTNFACE);
+        let w = COMPACT_PANEL_W - 12.0;
+        let at = |y: f32| Rect::from_min_size(o + vec2(6.0, y), vec2(w, BTN_H));
+        let mut y = 8.0;
+        if button(ui, at(y), "▶") {
+            self.panel_open = true;
+        }
+        y += BTN_H + 12.0;
+        if button(ui, at(y), "縮尺") {
+            self.reset_view();
+        }
+        y += BTN_H + 4.0;
+        if button(ui, at(y), "高さ") {
+            for g in &mut self.graphs {
+                g.height_ratio = 1.0;
+            }
+        }
+        y += BTN_H + 12.0;
+        for (text, kind) in [
+            ("散布図", SubKind::Scatter),
+            ("ヒスト", SubKind::Histogram),
+            ("FFT", SubKind::Fft),
+        ] {
+            if button(ui, at(y), text) {
+                self.open_sub(kind);
+            }
+            y += BTN_H + 4.0;
+        }
+        y += 8.0;
+        if button(ui, at(y), "BMP") {
+            self.request_capture(None, CaptureAction::Bmp, self.graph_area);
+        }
+        y += BTN_H + 4.0;
+        if button(ui, at(y), "コピー") {
+            self.request_capture(None, CaptureAction::Clipboard, self.graph_area);
         }
     }
 }
