@@ -451,14 +451,13 @@ impl App {
             }
             ExportScope::VisibleGraphs => {
                 let st = self.draw_state();
-                for gi in 0..self.graph_count {
+                for (gi, g) in self.graphs.iter().take(self.graph_count).enumerate() {
                     let Some((d, col)) = st.data_col(gi) else {
                         continue;
                     };
                     if d.count() == 0 {
                         continue;
                     }
-                    let g = &self.graphs[gi];
                     let range = st
                         .range_with_fallback(gi)
                         .unwrap_or((g.view_min, g.view_max));

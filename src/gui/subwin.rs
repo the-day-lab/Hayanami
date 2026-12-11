@@ -203,15 +203,15 @@ impl App {
 
     /// そのソースを表示している先頭のグラフの表示範囲。なければソースの全範囲
     fn resolve_range(&self, src_idx: usize, d: &LogData) -> (f64, f64) {
-        for gi in 0..self.graph_count {
-            let g = &self.graphs[gi];
-            if g.src != Some(src_idx) || g.col.is_none() {
-                continue;
-            }
-            if g.view_max > g.view_min {
-                return (g.view_min, g.view_max);
-            }
-            break;
+        let first = self
+            .graphs
+            .iter()
+            .take(self.graph_count)
+            .find(|g| g.src == Some(src_idx) && g.col.is_some());
+        if let Some(g) = first
+            && g.view_max > g.view_min
+        {
+            return (g.view_min, g.view_max);
         }
         (d.first_ts().unwrap_or(0.0), d.last_ts().unwrap_or(0.0))
     }
