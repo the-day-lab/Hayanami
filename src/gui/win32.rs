@@ -2,11 +2,15 @@
 //! メッセージ・ファイル選択・クリップボード等は platform.rs（クレート）で行う
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows_sys::Win32::Foundation::{HWND, LPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumThreadWindows, GW_OWNER, GWLP_HWNDPARENT, GetClassNameW, GetWindow, GetWindowTextW,
-    GetWindowThreadProcessId, SetWindowLongPtrW,
+    EnumThreadWindows, GW_OWNER, GWLP_HWNDPARENT, GetClassNameW, GetWindow, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW,
+    SetWindowPos,
 };
 
 /// 操作できないときの警告音
@@ -22,6 +26,35 @@ pub fn main_hwnd(frame: &eframe::Frame) -> Option<HWND> {
     match frame.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get() as HWND),
         _ => None,
+    }
+}
+
+/// 窓を、今ある画面の作業領域（タスクバーを除いた範囲）の中央へ置く。収まらなければ縮める
+pub fn center_in_work_area(h: HWND) {
+    // SAFETY: 生きている窓。構造体は 0 で初期化でき、大きさを設定して渡している
+    unsafe {
+        let mut info: MONITORINFO = std::mem::zeroed();
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        let mut win: RECT = std::mem::zeroed();
+        let monitor = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        if GetMonitorInfoW(monitor, &mut info) == 0 || GetWindowRect(h, &mut win) == 0 {
+            return;
+        }
+        let work = info.rcWork;
+        let (ww, wh) = (work.right - work.left, work.bottom - work.top);
+        let (w, height) = (
+            (win.right - win.left).min(ww),
+            (win.bottom - win.top).min(wh),
+        );
+        SetWindowPos(
+            h,
+            std::ptr::null_mut(),
+            work.left + (ww - w) / 2,
+            work.top + (wh - height) / 2,
+            w,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
     }
 }
 

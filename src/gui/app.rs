@@ -117,6 +117,8 @@ pub struct App {
     pub pending_confirm: Option<Confirm>,
     /// 「ファイルを開く」が選ばれた（ファイル選択は ui の最後で開く）
     open_requested: bool,
+    /// 起動時の位置合わせが済んだか
+    placed: bool,
     pub ctx: egui::Context,
 }
 
@@ -170,6 +172,7 @@ impl App {
             capture_pending: None,
             pending_confirm: None,
             open_requested: false,
+            placed: false,
             ctx,
         }
     }
@@ -849,6 +852,11 @@ impl eframe::App for App {
 
         // 別窓をメイン画面の持ち主付きにし、モーダルの間は下の窓を無効にする
         if let Some(main) = super::win32::main_hwnd(frame) {
+            // 起動時は画面の中央に出す（最初の 1 回だけ）
+            if !self.placed {
+                self.placed = true;
+                super::win32::center_in_work_area(main);
+            }
             let msg = msgbox::current_title();
             let mut chain = self.modal.as_ref().map_or_else(Vec::new, Modal::titles);
             chain.extend(msg.as_deref());

@@ -132,7 +132,7 @@ fn main() -> eframe::Result {
             gui::platform::APP_NAME_EN,
             gui::platform::APP_NAME_JP
         ))
-        .with_inner_size([1426.0 - 16.0, 988.0 - 39.0])
+        .with_inner_size([1200.0, 680.0])
         .with_drag_and_drop(true);
     if let Some(icon) = gui::icon::app_icon() {
         viewport = viewport.with_icon(icon);
