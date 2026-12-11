@@ -109,6 +109,8 @@ pub struct GraphState {
     pub height_ratio: f64,
     pub visible: bool,
     pub overlay: bool,
+    /// 重ね先のグラフ番号（`overlay` が真のときだけ意味がある）
+    pub overlay_to: usize,
     pub outlier: bool,
     /// 線の色の番号。並べ替えてもグラフと一緒に移動する
     pub color: usize,
@@ -134,6 +136,7 @@ impl Default for GraphState {
             height_ratio: 1.0,
             visible: true,
             overlay: false,
+            overlay_to: 0,
             outlier: false,
             color: 0,
             th_upper_text: String::new(),
@@ -205,10 +208,40 @@ pub fn reorder_graphs(graphs: &mut [GraphState], from: usize, to: usize) -> Opti
         graphs[slot] = old[src].clone();
         moved[src] = slot;
     }
-    // 先頭は重ね先なので、常に表示で「重」は外す
+    // 重ね先の番号も、移動したグラフを追う
+    for g in graphs.iter_mut() {
+        if let Some(&n) = moved.get(g.overlay_to) {
+            g.overlay_to = n;
+        }
+    }
+    // 先頭は常に表示で、他のグラフへ重ねない
     graphs[0].visible = true;
     graphs[0].overlay = false;
     Some(moved)
+}
+
+/// グラフ from を表示中のグラフ to へ重ねて合体する（from の行は隠れる）。
+/// 先頭は合体させられない。from へ重ねていたグラフは to へ付け替える。成功したら true
+pub fn merge_graph(graphs: &mut [GraphState], from: usize, to: usize) -> bool {
+    let n = graphs.len();
+    if from == 0 || from == to || from >= n || to >= n {
+        return false;
+    }
+    if !graphs[from].is_visible(from) || !graphs[to].is_visible(to) {
+        return false;
+    }
+    for (i, g) in graphs.iter_mut().enumerate() {
+        if i != from && g.overlay && g.overlay_to == from {
+            g.overlay_to = to;
+            if i == to {
+                g.overlay = false;
+            }
+        }
+    }
+    graphs[from].overlay = true;
+    graphs[from].overlay_to = to;
+    graphs[from].visible = false;
+    true
 }
 
 /// 「グラフ別配色」のパレット
@@ -278,6 +311,32 @@ mod tests {
         // 自分の前後へ落としても変わらない
         assert_eq!(reorder_graphs(&mut g, 1, 1), None);
         assert_eq!(reorder_graphs(&mut g, 1, 2), None);
+    }
+
+    #[test]
+    fn reorder_makes_overlay_target_follow() {
+        let mut g = graphs(3);
+        g[2].overlay = true;
+        g[2].overlay_to = 1;
+        // 重ね先（1 番）を先頭へ動かすと、重ね先の番号は 0 になる
+        reorder_graphs(&mut g, 1, 0);
+        assert_eq!(colors(&g), vec![1, 0, 2]);
+        assert_eq!(g[2].overlay_to, 0);
+    }
+
+    #[test]
+    fn merge_hides_the_graph_and_overlays_it() {
+        let mut g = graphs(4);
+        g[3].overlay = true;
+        g[3].overlay_to = 2;
+        assert!(merge_graph(&mut g, 2, 1));
+        assert!(g[2].overlay && g[2].overlay_to == 1 && !g[2].visible);
+        // 2 番へ重ねていた 3 番は 1 番へ付け替わる
+        assert_eq!(g[3].overlay_to, 1);
+        // 先頭・自分自身・隠れたグラフは合体できない
+        assert!(!merge_graph(&mut g, 0, 1));
+        assert!(!merge_graph(&mut g, 1, 1));
+        assert!(!merge_graph(&mut g, 1, 2));
     }
 
     #[test]

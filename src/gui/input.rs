@@ -6,7 +6,7 @@ use super::graph::{
     self, Canvas, GRAPH_BOUNDARY_HIT_PX, GRAPH_ML, GRAPH_MR, GRAPH_ROW_MIN_PX, draw_all_graphs,
     graph_index_from_y, plot_rect, row_rect, row_y_range,
 };
-use super::state::{WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN, reorder_graphs};
+use super::state::{WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN, merge_graph, reorder_graphs};
 use super::{platform, win32};
 use egui::{CursorIcon, Key, PointerButton, Pos2, Rect, Sense, Ui};
 use hayanami::core::stats::{RectF, build_stats_text, calculate_selection_stats};
@@ -94,13 +94,31 @@ impl App {
         (v.len(), line)
     }
 
-    /// つまみを離した位置へグラフを移動する
+    /// 行の中央付近（高さの中央 50%）に落とすと合体する相手。
+    /// 先頭のグラフと自分自身は合体の対象にしない
+    fn merge_target(&self, from: usize, y: f32) -> Option<usize> {
+        if from == 0 {
+            return None;
+        }
+        self.handle_graphs().into_iter().find(|&gi| {
+            let row = self.row_of(gi);
+            gi != from && (y - row.center().y).abs() < row.height() / 4.0
+        })
+    }
+
+    /// つまみを離した位置へグラフを移動する（中央なら合体する）
     fn drop_graph(&mut self, from: usize, p: Pos2) {
         if !self.graph_area.contains(p) {
             return;
         }
-        let (to, _) = self.drop_target(p.y);
         let count = self.graph_count;
+        if let Some(to) = self.merge_target(from, p.y) {
+            if merge_graph(&mut self.graphs[..count], from, to) {
+                self.view_changed = true;
+            }
+            return;
+        }
+        let (to, _) = self.drop_target(p.y);
         let Some(moved) = reorder_graphs(&mut self.graphs[..count], from, to) else {
             return;
         };
@@ -451,6 +469,10 @@ impl App {
         if let Some(from) = self.reorder
             && let Some(m) = self.mouse
         {
+            if let Some(to) = self.merge_target(from, m.y) {
+                graph::draw_merge_frame(&painter, self.row_of(to));
+                return;
+            }
             let (to, y) = self.drop_target(m.y);
             let v = self.handle_graphs();
             // 動かしても並びが変わらない位置には線を出さない

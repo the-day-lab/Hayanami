@@ -263,12 +263,19 @@ impl DrawState<'_> {
         (b > a).then_some((a, b))
     }
 
-    fn any_overlay(&self) -> bool {
-        (1..self.graph_count).any(|oi| self.graphs[oi].overlay)
+    /// グラフ ti へ重ねているグラフの番号
+    fn overlays_on(&self, ti: usize) -> impl Iterator<Item = usize> + '_ {
+        (1..self.graph_count).filter(move |&oi| {
+            oi != ti && self.graphs[oi].overlay && self.graphs[oi].overlay_to == ti
+        })
     }
 
-    /// 絶対値統一モードの合成範囲
-    fn absolute_overlay_range(&self, g1: Option<(&Arc<LogData>, usize)>) -> Option<(f64, f64)> {
+    /// 絶対値統一モードの合成範囲（ti は重ね先）
+    fn absolute_overlay_range(
+        &self,
+        ti: usize,
+        g1: Option<(&Arc<LogData>, usize)>,
+    ) -> Option<(f64, f64)> {
         let mut lo = f64::MAX;
         let mut hi = -f64::MAX;
         let mut found = false;
@@ -278,10 +285,7 @@ impl DrawState<'_> {
             hi = hi.max(b);
             found = true;
         }
-        for oi in 1..self.graph_count {
-            if !self.graphs[oi].overlay {
-                continue;
-            }
+        for oi in self.overlays_on(ti) {
             if let Some((d, c)) = self.data_col(oi) {
                 let (a, b) = d.raw_min_max(c);
                 lo = lo.min(a);
@@ -299,10 +303,10 @@ impl DrawState<'_> {
         }
         match self.data_col(gi) {
             Some((d, c)) => {
-                let has_overlay = gi == 0 && self.any_overlay();
+                let has_overlay = self.overlays_on(gi).next().is_some();
                 if has_overlay
                     && self.overlay_mode == OverlayMode::Absolute
-                    && let Some(r) = self.absolute_overlay_range(Some((d, c)))
+                    && let Some(r) = self.absolute_overlay_range(gi, Some((d, c)))
                 {
                     return r;
                 }
@@ -699,10 +703,10 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     c.text_in(lr, Align2::LEFT_TOP, &label, ui_font(), COLOR_LABEL);
 }
 
-/// グラフ 1 へ他のグラフを重ねて描く
-pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState) {
-    let overlays: Vec<(Arc<LogData>, usize, f64, f64, Color32)> = (1..st.graph_count)
-        .filter(|&oi| st.graphs[oi].overlay)
+/// グラフ ti へ他のグラフを重ねて描く
+pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize) {
+    let overlays: Vec<(Arc<LogData>, usize, f64, f64, Color32)> = st
+        .overlays_on(ti)
         .filter_map(|oi| {
             let (d, col) = st.data_col(oi)?;
             let (a, b) = st.range_with_fallback(oi)?;
@@ -720,7 +724,7 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState) {
     let y_divs = st.grid_y as i32 + 1;
     match st.overlay_mode {
         OverlayMode::Absolute => {
-            let Some((lo, hi)) = st.absolute_overlay_range(st.data_col(0)) else {
+            let Some((lo, hi)) = st.absolute_overlay_range(ti, st.data_col(ti)) else {
                 return;
             };
             for (d, col, a, b, color) in &overlays {
@@ -807,6 +811,18 @@ pub fn draw_insert_line(p: &egui::Painter, area: Rect, y: f32) {
     );
 }
 
+/// 合体先の行を囲む（ドロップすると重ねて 1 つにまとめる）
+pub fn draw_merge_frame(p: &egui::Painter, row: Rect) {
+    let r = row.shrink(2.0);
+    p.rect_filled(r, 0.0, COLOR_DROP.gamma_multiply(0.18));
+    p.rect_stroke(
+        r,
+        0.0,
+        egui::Stroke::new(4.0, COLOR_DROP),
+        egui::StrokeKind::Inside,
+    );
+}
+
 /// データ未読込時の案内
 pub fn draw_drop_hint(c: &mut Canvas, area: Rect) {
     let msg = "CSV / TSV ファイルをドロップしてください。\n\n\
@@ -853,9 +869,7 @@ pub fn draw_all_graphs(c: &mut Canvas, area: Rect, st: &DrawState, caches: &mut 
                         COLOR_GRAPH_BORDER,
                     );
                 }
-                if gi == 0 {
-                    draw_overlay_series(c, row, st);
-                }
+                draw_overlay_series(c, row, st, gi);
             }
         }
     }

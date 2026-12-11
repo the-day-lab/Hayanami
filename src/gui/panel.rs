@@ -142,10 +142,18 @@ impl App {
                     at(vis_x, y, vis_w, BTN_H),
                     Checkbox::without_text(&mut g.visible),
                 );
+                let was_overlay = g.overlay;
                 ui.put(
                     at(chk_x, y, chk_w, BTN_H),
                     Checkbox::without_text(&mut g.overlay),
                 );
+                if g.overlay && !was_overlay {
+                    // 「重」を入れたときの重ね先はグラフ 1
+                    g.overlay_to = 0;
+                } else if !g.overlay && was_overlay && !g.visible {
+                    // 合体したグラフの「重」を外すと、元の行が戻る
+                    g.visible = true;
+                }
             }
             ui.put(
                 at(out_x, y, out_w, BTN_H),
