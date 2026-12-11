@@ -6,7 +6,7 @@ use super::graph::{
     self, Canvas, GRAPH_BOUNDARY_HIT_PX, GRAPH_ML, GRAPH_MR, GRAPH_ROW_MIN_PX, draw_all_graphs,
     graph_index_from_y, plot_rect, row_rect, row_y_range,
 };
-use super::state::{WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN};
+use super::state::{WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN, reorder_graphs};
 use super::{platform, win32};
 use egui::{CursorIcon, Key, PointerButton, Pos2, Rect, Sense, Ui};
 use hayanami::core::stats::{RectF, build_stats_text, calculate_selection_stats};
@@ -56,6 +56,61 @@ impl App {
         (from + 1..self.graph_count)
             .find(|&i| self.graphs[i].is_visible(i))
             .unwrap_or(from)
+    }
+
+    /// 並べ替えのつまみが出ているグラフ（表示中のグラフが 2 つ以上のとき）
+    fn handle_graphs(&self) -> Vec<usize> {
+        let v: Vec<usize> = (0..self.graph_count)
+            .filter(|&i| self.graphs[i].is_visible(i))
+            .collect();
+        if v.len() < 2 || self.sources.is_empty() {
+            Vec::new()
+        } else {
+            v
+        }
+    }
+
+    fn row_of(&self, gi: usize) -> Rect {
+        row_rect(self.graph_area, gi, &self.graphs, self.graph_count)
+    }
+
+    fn hit_handle(&self, p: Pos2) -> Option<usize> {
+        self.handle_graphs()
+            .into_iter()
+            .find(|&gi| graph::handle_rect(self.row_of(gi)).contains(p))
+    }
+
+    /// y の位置へ落とすと、表示中の何番目の前に入るか。戻り値は（番号, 挿入位置の線の y）
+    fn drop_target(&self, y: f32) -> (usize, f32) {
+        let mut line = self.graph_area.top();
+        let v = self.handle_graphs();
+        for (k, &gi) in v.iter().enumerate() {
+            let row = self.row_of(gi);
+            if y < row.center().y {
+                return (k, row.top());
+            }
+            line = row.bottom();
+        }
+        (v.len(), line)
+    }
+
+    /// つまみを離した位置へグラフを移動する
+    fn drop_graph(&mut self, from: usize, p: Pos2) {
+        if !self.graph_area.contains(p) {
+            return;
+        }
+        let (to, _) = self.drop_target(p.y);
+        let count = self.graph_count;
+        let Some(moved) = reorder_graphs(&mut self.graphs[..count], from, to) else {
+            return;
+        };
+        // 差分の指定は移動先のグラフを追う
+        for d in [&mut self.diff_a, &mut self.diff_b] {
+            if let Some(&n) = moved.get(*d) {
+                *d = n;
+            }
+        }
+        self.view_changed = true;
     }
 
     /// 2 つのグラフの横軸が同じ種類（日時どうし・行番号どうし）か。データがなければ同じ扱い
@@ -383,6 +438,30 @@ impl App {
             return;
         }
         let st = self.draw_state();
+        // 並べ替えのつまみと挿入位置
+        for gi in self.handle_graphs() {
+            let row = self.row_of(gi);
+            let active = self.reorder == Some(gi)
+                || (self.reorder.is_none()
+                    && self
+                        .mouse
+                        .is_some_and(|m| graph::handle_rect(row).contains(m)));
+            graph::draw_handle(&painter, row, active);
+        }
+        if let Some(from) = self.reorder
+            && let Some(m) = self.mouse
+        {
+            let (to, y) = self.drop_target(m.y);
+            let v = self.handle_graphs();
+            // 動かしても並びが変わらない位置には線を出さない
+            if v.iter()
+                .position(|&i| i == from)
+                .is_some_and(|k| to != k && to != k + 1)
+            {
+                graph::draw_insert_line(&painter, area, y);
+            }
+            return;
+        }
         if !self.sources.is_empty() {
             if let Some(m) = self.mouse {
                 for gi in 0..self.graph_count {
@@ -446,11 +525,23 @@ impl App {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
         }
 
-        // 左ボタン：境界線ドラッグ（高さ配分）またはパン
+        // つまみの上と並べ替え中は手の形にする
+        if self.reorder.is_some() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        } else if self.drag.is_none()
+            && self.resize.is_none()
+            && self.mouse.is_some_and(|m| self.hit_handle(m).is_some())
+        {
+            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+        }
+
+        // 左ボタン：並べ替え、境界線ドラッグ（高さ配分）またはパン
         if resp.drag_started_by(PointerButton::Primary)
             && let Some(p) = press_origin
         {
-            if let Some(i) = self.hit_boundary(p.y) {
+            if let Some(gi) = self.hit_handle(p) {
+                self.reorder = Some(gi);
+            } else if let Some(i) = self.hit_boundary(p.y) {
                 let j = self.next_visible(i);
                 let gh = area.height();
                 let (ta, _) = row_y_range(gh, i, &self.graphs, self.graph_count);
@@ -520,7 +611,16 @@ impl App {
                 self.view_changed = true;
             }
         }
+        // Esc で並べ替えを取りやめる
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.reorder = None;
+        }
         if ui.input(|i| i.pointer.primary_released()) {
+            if let Some(from) = self.reorder.take()
+                && let Some(p) = pointer
+            {
+                self.drop_graph(from, p);
+            }
             self.drag = None;
             self.resize = None;
         }

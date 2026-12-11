@@ -110,6 +110,8 @@ pub struct GraphState {
     pub visible: bool,
     pub overlay: bool,
     pub outlier: bool,
+    /// 線の色の番号。並べ替えてもグラフと一緒に移動する
+    pub color: usize,
     // 入力欄の文字列と、解釈した値
     pub th_upper_text: String,
     pub th_lower_text: String,
@@ -133,6 +135,7 @@ impl Default for GraphState {
             visible: true,
             overlay: false,
             outlier: false,
+            color: 0,
             th_upper_text: String::new(),
             th_lower_text: String::new(),
             movavg_text: String::new(),
@@ -180,6 +183,34 @@ impl GraphState {
     }
 }
 
+/// 表示中のグラフを並べ替える。from は動かすグラフ、to は表示中のグラフの何番目の前へ入れるか
+/// （末尾なら表示中の数）。非表示のグラフは位置を変えない。
+/// 戻り値は「元の番号 → 新しい番号」。並びが変わらなければ None
+pub fn reorder_graphs(graphs: &mut [GraphState], from: usize, to: usize) -> Option<Vec<usize>> {
+    let slots: Vec<usize> = (0..graphs.len())
+        .filter(|&i| graphs[i].is_visible(i))
+        .collect();
+    let at = slots.iter().position(|&i| i == from)?;
+    let to = to.min(slots.len());
+    let to = if to > at { to - 1 } else { to };
+    if to == at {
+        return None;
+    }
+    let mut order = slots.clone();
+    order.remove(at);
+    order.insert(to, from);
+    let old = graphs.to_vec();
+    let mut moved: Vec<usize> = (0..graphs.len()).collect();
+    for (&slot, &src) in slots.iter().zip(&order) {
+        graphs[slot] = old[src].clone();
+        moved[src] = slot;
+    }
+    // 先頭は重ね先なので、常に表示で「重」は外す
+    graphs[0].visible = true;
+    graphs[0].overlay = false;
+    Some(moved)
+}
+
 /// 「グラフ別配色」のパレット
 pub const PALETTE: [(u8, u8, u8); 10] = [
     (0, 100, 210),
@@ -195,9 +226,9 @@ pub const PALETTE: [(u8, u8, u8); 10] = [
 ];
 
 /// グラフの線の色
-pub fn graph_line_color(settings: &DisplaySettings, gi: usize) -> egui::Color32 {
+pub fn graph_line_color(settings: &DisplaySettings, color: usize) -> egui::Color32 {
     let idx = match settings.color {
-        ColorPreset::Varied => gi,
+        ColorPreset::Varied => color,
         ColorPreset::Single(i) => i,
     };
     let (r, g, b) = PALETTE[idx % 10];
@@ -211,5 +242,51 @@ pub fn format_elapsed(seconds: f64) -> String {
     } else {
         let total = (seconds + 0.5) as i64;
         format!("{}分{:02}秒", total / 60, total % 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn graphs(n: usize) -> Vec<GraphState> {
+        (0..n)
+            .map(|color| GraphState {
+                color,
+                ..GraphState::default()
+            })
+            .collect()
+    }
+
+    fn colors(g: &[GraphState]) -> Vec<usize> {
+        g.iter().map(|g| g.color).collect()
+    }
+
+    #[test]
+    fn reorder_moves_settings_with_the_graph() {
+        let mut g = graphs(3);
+        g[2].overlay = true;
+        g[2].height_ratio = 2.0;
+        // 末尾を先頭へ
+        assert_eq!(reorder_graphs(&mut g, 2, 0), Some(vec![1, 2, 0]));
+        assert_eq!(colors(&g), vec![2, 0, 1]);
+        assert_eq!(g[0].height_ratio, 2.0);
+        assert!(g[0].visible && !g[0].overlay);
+        // 先頭を末尾へ
+        reorder_graphs(&mut g, 0, 3);
+        assert_eq!(colors(&g), vec![0, 1, 2]);
+        // 自分の前後へ落としても変わらない
+        assert_eq!(reorder_graphs(&mut g, 1, 1), None);
+        assert_eq!(reorder_graphs(&mut g, 1, 2), None);
+    }
+
+    #[test]
+    fn reorder_keeps_hidden_graphs_in_place() {
+        let mut g = graphs(4);
+        g[1].visible = false;
+        assert_eq!(reorder_graphs(&mut g, 0, 3), Some(vec![3, 1, 0, 2]));
+        assert_eq!(colors(&g), vec![2, 1, 3, 0]);
+        assert!(!g[1].visible);
+        assert_eq!(reorder_graphs(&mut g, 1, 0), None);
     }
 }

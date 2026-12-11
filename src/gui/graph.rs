@@ -13,6 +13,8 @@ use hayanami::core::time::{format_timestamp_axis, format_timestamp_ms, is_row_ts
 use std::sync::Arc;
 
 // グラフの余白
+/// 並べ替えのつまみと挿入位置の色
+const COLOR_DROP: Color32 = Color32::from_rgb(0, 120, 215);
 pub const GRAPH_ML: f32 = 70.0;
 pub const GRAPH_MR: f32 = 70.0;
 pub const GRAPH_MT: f32 = 20.0;
@@ -617,7 +619,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         t_max,
         v_min,
         v_max,
-        graph_line_color(st.settings, gi),
+        graph_line_color(st.settings, st.graphs[gi].color),
         upper,
         lower,
     );
@@ -704,7 +706,8 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState) {
         .filter_map(|oi| {
             let (d, col) = st.data_col(oi)?;
             let (a, b) = st.range_with_fallback(oi)?;
-            Some((d.clone(), col, a, b, graph_line_color(st.settings, oi)))
+            let color = graph_line_color(st.settings, st.graphs[oi].color);
+            Some((d.clone(), col, a, b, color))
         })
         .collect();
     if overlays.is_empty() {
@@ -769,6 +772,39 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState) {
             draw_y_labels(c, rect, gr, lo, hi, y_divs, true, COLOR_AXIS_LABEL);
         }
     }
+}
+
+/// 並べ替え用のつまみの範囲（行の左上）
+pub fn handle_rect(row: Rect) -> Rect {
+    Rect::from_min_size(
+        pos2(row.left() + 3.0, row.top() + 7.0),
+        egui::vec2(14.0, 18.0),
+    )
+}
+
+/// つまみ（点を 2 列 × 3 段）
+pub fn draw_handle(p: &egui::Painter, row: Rect, active: bool) {
+    let r = handle_rect(row);
+    let (back, dot) = if active {
+        (COLOR_DROP, Color32::WHITE)
+    } else {
+        (Color32::WHITE, Color32::DARK_GRAY)
+    };
+    p.rect_filled(r, 3.0, back);
+    for x in [-3.0, 3.0] {
+        for y in [-5.0, 0.0, 5.0] {
+            p.circle_filled(r.center() + egui::vec2(x, y), 1.5, dot);
+        }
+    }
+}
+
+/// 並べ替えの挿入位置の線
+pub fn draw_insert_line(p: &egui::Painter, area: Rect, y: f32) {
+    let y = y.clamp(area.top() + 2.0, area.bottom() - 2.0);
+    p.line_segment(
+        [pos2(area.left(), y), pos2(area.right(), y)],
+        egui::Stroke::new(4.0, COLOR_DROP),
+    );
 }
 
 /// データ未読込時の案内

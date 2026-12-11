@@ -93,6 +93,8 @@ pub struct App {
     pub mouse: Option<Pos2>,
     pub drag: Option<PanDrag>,
     pub resize: Option<ResizeDrag>,
+    /// 並べ替えでドラッグ中のグラフ番号
+    pub reorder: Option<usize>,
     pub right_drag: Option<(usize, Pos2, Pos2)>,
     pub cursor2: Option<f64>,
     pub graph_focused: bool,
@@ -125,7 +127,12 @@ impl App {
         Self {
             sources: Vec::new(),
             next_source_id: 1,
-            graphs: vec![GraphState::default(); MAX_GRAPHS],
+            graphs: (0..MAX_GRAPHS)
+                .map(|color| GraphState {
+                    color,
+                    ..GraphState::default()
+                })
+                .collect(),
             graph_count: 1,
             overlay_mode: OverlayMode::Absolute,
             sync_scale: false,
@@ -146,6 +153,7 @@ impl App {
             mouse: None,
             drag: None,
             resize: None,
+            reorder: None,
             right_drag: None,
             cursor2: None,
             graph_focused: false,
