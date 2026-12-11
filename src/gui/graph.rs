@@ -140,14 +140,67 @@ fn effective_ratio(graphs: &[GraphState], i: usize) -> f64 {
     if r > 0.0 { r } else { 1.0 }
 }
 
-/// グラフ gi の縦の範囲 [top, bottom)（グラフ領域の上端からの相対）
+/// 表示している列の数（右の列に表示中のグラフがあれば 2）
+pub fn column_count(graphs: &[GraphState], count: usize) -> usize {
+    let right = (1..count).any(|i| graphs[i].is_visible(i) && graphs[i].column == 1);
+    if right { 2 } else { 1 }
+}
+
+/// グラフ gi が属する列（0 = 左、1 = 右）
+pub fn column_of(graphs: &[GraphState], gi: usize) -> usize {
+    if gi == 0 { 0 } else { graphs[gi].column.min(1) }
+}
+
+/// 列 col の横の範囲 [left, right)（グラフ領域の左端からの相対）
+pub fn column_x_range(area_w: f32, col: usize, ncols: usize) -> (f32, f32) {
+    let ncols = ncols.max(1);
+    let col = col.min(ncols - 1);
+    let w = f64::from(area_w);
+    let left = (w * col as f64 / ncols as f64).trunc() as f32;
+    let right = if col + 1 == ncols {
+        area_w
+    } else {
+        (w * (col + 1) as f64 / ncols as f64).trunc() as f32
+    };
+    (left, right)
+}
+
+/// 列 col の矩形（グラフ領域内）
+pub fn column_rect(area: Rect, col: usize, graphs: &[GraphState], count: usize) -> Rect {
+    let (l, r) = column_x_range(area.width(), col, column_count(graphs, count));
+    Rect::from_min_max(
+        pos2(area.left() + l, area.top()),
+        pos2(area.left() + r, area.bottom()),
+    )
+}
+
+/// 同じ列の中での高さ配分（gi と同じ列で表示中のグラフだけを数える）
+fn column_ratios(
+    graphs: &[GraphState],
+    count: usize,
+    gi: usize,
+) -> impl Iterator<Item = usize> + '_ {
+    let col = column_of(graphs, gi);
+    (0..count).filter(move |&i| column_of(graphs, i) == col)
+}
+
+/// グラフ gi の縦の範囲 [top, bottom)（グラフ領域の上端からの相対。列の中だけで配分する）
 pub fn row_y_range(area_h: f32, gi: usize, graphs: &[GraphState], count: usize) -> (f32, f32) {
     if count == 0 {
         return (0.0, area_h);
     }
     let gi = gi.min(count - 1);
-    let total: f64 = (0..count).map(|i| effective_ratio(graphs, i)).sum();
-    let accum: f64 = (0..gi).map(|i| effective_ratio(graphs, i)).sum();
+    let total: f64 = column_ratios(graphs, count, gi)
+        .map(|i| effective_ratio(graphs, i))
+        .sum();
+    let accum: f64 = column_ratios(graphs, count, gi)
+        .filter(|&i| i < gi)
+        .map(|i| effective_ratio(graphs, i))
+        .sum();
+    if total <= 0.0 {
+        // 表示中のグラフがない列（隠れたグラフだけ）
+        return (0.0, 0.0);
+    }
     let r = effective_ratio(graphs, gi);
     let h = f64::from(area_h);
     let top = (h * accum / total).trunc() as f32;
@@ -163,18 +216,23 @@ pub fn row_y_range(area_h: f32, gi: usize, graphs: &[GraphState], count: usize) 
     (top, bottom)
 }
 
-/// 相対 Y 座標からグラフ番号
-pub fn graph_index_from_y(area_h: f32, rel_y: f32, graphs: &[GraphState], count: usize) -> usize {
+/// 位置 p（画面座標）にあるグラフの番号。領域外なら最も近い列の端のグラフ
+pub fn graph_index_at(area: Rect, p: Pos2, graphs: &[GraphState], count: usize) -> usize {
     if count <= 1 {
         return 0;
     }
+    let ncols = column_count(graphs, count);
+    let col = (0..ncols)
+        .find(|&c| p.x < area.left() + column_x_range(area.width(), c, ncols).1)
+        .unwrap_or(ncols - 1);
+    let rel_y = p.y - area.top();
     let mut last = 0;
     for gi in 0..count {
-        if !graphs[gi].is_visible(gi) {
+        if !graphs[gi].is_visible(gi) || column_of(graphs, gi) != col {
             continue;
         }
         last = gi;
-        let (_, bottom) = row_y_range(area_h, gi, graphs, count);
+        let (_, bottom) = row_y_range(area.height(), gi, graphs, count);
         if rel_y < bottom {
             return gi;
         }
@@ -185,9 +243,11 @@ pub fn graph_index_from_y(area_h: f32, rel_y: f32, graphs: &[GraphState], count:
 /// グラフ gi の行の矩形（グラフ領域内）
 pub fn row_rect(area: Rect, gi: usize, graphs: &[GraphState], count: usize) -> Rect {
     let (t, b) = row_y_range(area.height(), gi, graphs, count);
+    let ncols = column_count(graphs, count);
+    let (l, r) = column_x_range(area.width(), column_of(graphs, gi), ncols);
     Rect::from_min_max(
-        pos2(area.left(), area.top() + t),
-        pos2(area.right(), area.top() + b),
+        pos2(area.left() + l, area.top() + t),
+        pos2(area.left() + r, area.top() + b),
     )
 }
 
@@ -861,15 +921,19 @@ pub fn draw_all_graphs(c: &mut Canvas, area: Rect, st: &DrawState, caches: &mut 
                     continue;
                 }
                 draw_graph(c, row, st, gi, caches);
-                if gi > 0 {
+                if row.top() > area.top() {
                     c.line(
-                        (area.left(), row.top()),
-                        (area.right(), row.top()),
+                        (row.left(), row.top()),
+                        (row.right(), row.top()),
                         2.0,
                         COLOR_GRAPH_BORDER,
                     );
                 }
                 draw_overlay_series(c, row, st, gi);
+            }
+            if column_count(st.graphs, st.graph_count) == 2 {
+                let x = column_rect(area, 1, st.graphs, st.graph_count).left();
+                c.line((x, area.top()), (x, area.bottom()), 2.0, COLOR_GRAPH_BORDER);
             }
         }
     }
@@ -935,17 +999,13 @@ pub fn tooltip_text(
     mouse: Pos2,
     cursor2: Option<f64>,
 ) -> Option<String> {
-    let plot_left = area.left() + GRAPH_ML;
-    let plot_w = (area.right() - GRAPH_MR - plot_left).trunc();
+    let gi = graph_index_at(area, mouse, st.graphs, st.graph_count);
+    let row = row_rect(area, gi, st.graphs, st.graph_count);
+    let plot_left = row.left() + GRAPH_ML;
+    let plot_w = (row.right() - GRAPH_MR - plot_left).trunc();
     if plot_w <= 0.0 || area.height() <= 0.0 {
         return None;
     }
-    let gi = graph_index_from_y(
-        area.height(),
-        mouse.y - area.top(),
-        st.graphs,
-        st.graph_count,
-    );
     let rel_x = (mouse.x - plot_left).trunc();
     let g = &st.graphs[gi];
     let (mut vmin, mut vmax) = (g.view_min, g.view_max);

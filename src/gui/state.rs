@@ -111,6 +111,8 @@ pub struct GraphState {
     pub overlay: bool,
     /// 重ね先のグラフ番号（`overlay` が真のときだけ意味がある）
     pub overlay_to: usize,
+    /// 表示する列（0 = 左、1 = 右）。先頭のグラフは常に左
+    pub column: usize,
     pub outlier: bool,
     /// 線の色の番号。並べ替えてもグラフと一緒に移動する
     pub color: usize,
@@ -137,6 +139,7 @@ impl Default for GraphState {
             visible: true,
             overlay: false,
             overlay_to: 0,
+            column: 0,
             outlier: false,
             color: 0,
             th_upper_text: String::new(),
@@ -217,7 +220,26 @@ pub fn reorder_graphs(graphs: &mut [GraphState], from: usize, to: usize) -> Opti
     // 先頭は常に表示で、他のグラフへ重ねない
     graphs[0].visible = true;
     graphs[0].overlay = false;
+    graphs[0].column = 0;
     Some(moved)
+}
+
+/// グラフ from を、列 column の表示中の何番目の前へ移す（番号は reorder_graphs の to と同じ）。
+/// 並びも列も変わらなければ None
+pub fn place_graph(
+    graphs: &mut [GraphState],
+    from: usize,
+    to: usize,
+    column: usize,
+) -> Option<Vec<usize>> {
+    let column = if from == 0 { 0 } else { column.min(1) };
+    let changed = graphs.get(from)?.column != column;
+    graphs[from].column = column;
+    match reorder_graphs(graphs, from, to) {
+        Some(moved) => Some(moved),
+        None if changed => Some((0..graphs.len()).collect()),
+        None => None,
+    }
 }
 
 /// グラフ from を表示中のグラフ to へ重ねて合体する（from の行は隠れる）。
@@ -322,6 +344,20 @@ mod tests {
         reorder_graphs(&mut g, 1, 0);
         assert_eq!(colors(&g), vec![1, 0, 2]);
         assert_eq!(g[2].overlay_to, 0);
+    }
+
+    #[test]
+    fn place_changes_column_even_when_order_is_same() {
+        let mut g = graphs(3);
+        // 末尾のグラフを、並びを変えずに右の列へ
+        assert!(place_graph(&mut g, 2, 3, 1).is_some());
+        assert_eq!(g[2].column, 1);
+        assert_eq!(colors(&g), vec![0, 1, 2]);
+        // すでに右の列で並びも同じなら何もしない
+        assert_eq!(place_graph(&mut g, 2, 3, 1), None);
+        // 先頭は常に左の列
+        place_graph(&mut g, 2, 0, 1);
+        assert_eq!(g[0].column, 0);
     }
 
     #[test]
