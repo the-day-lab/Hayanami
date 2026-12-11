@@ -59,9 +59,10 @@ fn setup_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// Windows の標準ダイアログに近い見た目（明るい灰色の台紙・9pt 相当の文字）
+/// Windows の標準ダイアログに近い見た目（灰色の台紙・9pt 相当の文字）。
+/// ライトとダークの両方の配色を作っておき、表示設定の選択で切り替える
 fn setup_style(ctx: &egui::Context) {
-    ctx.set_visuals(egui::Visuals::light());
+    use egui::{Color32, Stroke, Theme};
     ctx.all_styles_mut(|style| {
         use egui::{FontId, TextStyle};
         style.text_styles = [
@@ -72,34 +73,75 @@ fn setup_style(ctx: &egui::Context) {
             (TextStyle::Monospace, FontId::monospace(12.0)),
         ]
         .into();
-        style.visuals.panel_fill = gui::graph::COLOR_BTNFACE;
-        style.visuals.window_fill = gui::graph::COLOR_BTNFACE;
         style.spacing.interact_size.y = 20.0;
-        // ボタン・コンボ・チェックボックスは白地＋灰色の枠（Windows 標準ボタンの配色）。
-        // egui の既定は台紙とほぼ同じ灰色で、どこがボタンか見分けにくいため
-        let w = &mut style.visuals.widgets;
-        let text = egui::Color32::from_gray(0x1A);
-        w.noninteractive.fg_stroke.color = text;
-        w.inactive.fg_stroke.color = text;
-        w.inactive.bg_fill = egui::Color32::WHITE;
-        w.inactive.weak_bg_fill = egui::Color32::from_gray(0xFD);
-        w.inactive.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_gray(0xAD));
-        w.hovered.fg_stroke.color = egui::Color32::BLACK;
-        w.hovered.bg_fill = egui::Color32::from_rgb(0xE5, 0xF1, 0xFB);
-        w.hovered.weak_bg_fill = egui::Color32::from_rgb(0xE5, 0xF1, 0xFB);
-        w.hovered.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(0x00, 0x78, 0xD7));
-        w.active.fg_stroke.color = egui::Color32::BLACK;
-        w.active.bg_fill = egui::Color32::from_rgb(0xCC, 0xE4, 0xF7);
-        w.active.weak_bg_fill = egui::Color32::from_rgb(0xCC, 0xE4, 0xF7);
-        w.active.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(0x00, 0x54, 0x99));
-        w.open.weak_bg_fill = egui::Color32::from_rgb(0xCC, 0xE4, 0xF7);
-        w.open.bg_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(0x00, 0x54, 0x99));
-        // 表（一覧）で選んだ行は薄い水色の地＋濃い青の文字（エクスプローラーの選択色）。
-        // 文字色は入力欄のフォーカス枠にも使われるため、白にはしない（白地で枠が消える）
-        style.visuals.selection.bg_fill = egui::Color32::from_rgb(0xCC, 0xE8, 0xFF);
-        style.visuals.selection.stroke =
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(0x00, 0x54, 0x99));
     });
+    for theme in [Theme::Light, Theme::Dark] {
+        let dark = theme == Theme::Dark;
+        ctx.set_visuals_of(
+            theme,
+            if dark {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            },
+        );
+        ctx.style_mut_of(theme, |style| {
+            // 台紙の色は theme.rs の btnface と同じ値（描画側は明暗を見て切り替える）
+            let face = if dark {
+                Color32::from_rgb(36, 37, 40)
+            } else {
+                Color32::from_rgb(240, 240, 240)
+            };
+            style.visuals.panel_fill = face;
+            style.visuals.window_fill = face;
+            // ボタン・コンボ・チェックボックスは白地＋灰色の枠（Windows 標準ボタンの配色）。
+            // egui の既定は台紙とほぼ同じ灰色で、どこがボタンか見分けにくいため
+            let w = &mut style.visuals.widgets;
+            if dark {
+                let text = Color32::from_gray(0xE0);
+                w.noninteractive.fg_stroke.color = text;
+                w.inactive.fg_stroke.color = text;
+                w.inactive.bg_fill = Color32::from_gray(0x2E);
+                w.inactive.weak_bg_fill = Color32::from_gray(0x30);
+                w.inactive.bg_stroke = Stroke::new(1.0, Color32::from_gray(0x66));
+                w.hovered.fg_stroke.color = Color32::WHITE;
+                w.hovered.bg_fill = Color32::from_rgb(0x2A, 0x3F, 0x55);
+                w.hovered.weak_bg_fill = Color32::from_rgb(0x2A, 0x3F, 0x55);
+                w.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x4C, 0xA0, 0xE8));
+                w.active.fg_stroke.color = Color32::WHITE;
+                w.active.bg_fill = Color32::from_rgb(0x1F, 0x4E, 0x7A);
+                w.active.weak_bg_fill = Color32::from_rgb(0x1F, 0x4E, 0x7A);
+                w.active.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x4C, 0xA0, 0xE8));
+                w.open.weak_bg_fill = Color32::from_rgb(0x1F, 0x4E, 0x7A);
+                w.open.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x4C, 0xA0, 0xE8));
+                style.visuals.selection.bg_fill = Color32::from_rgb(0x1F, 0x4E, 0x7A);
+                style.visuals.selection.stroke =
+                    Stroke::new(1.0, Color32::from_rgb(0x8C, 0xC8, 0xFF));
+            } else {
+                let text = Color32::from_gray(0x1A);
+                w.noninteractive.fg_stroke.color = text;
+                w.inactive.fg_stroke.color = text;
+                w.inactive.bg_fill = Color32::WHITE;
+                w.inactive.weak_bg_fill = Color32::from_gray(0xFD);
+                w.inactive.bg_stroke = Stroke::new(1.0, Color32::from_gray(0xAD));
+                w.hovered.fg_stroke.color = Color32::BLACK;
+                w.hovered.bg_fill = Color32::from_rgb(0xE5, 0xF1, 0xFB);
+                w.hovered.weak_bg_fill = Color32::from_rgb(0xE5, 0xF1, 0xFB);
+                w.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x00, 0x78, 0xD7));
+                w.active.fg_stroke.color = Color32::BLACK;
+                w.active.bg_fill = Color32::from_rgb(0xCC, 0xE4, 0xF7);
+                w.active.weak_bg_fill = Color32::from_rgb(0xCC, 0xE4, 0xF7);
+                w.active.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x00, 0x54, 0x99));
+                w.open.weak_bg_fill = Color32::from_rgb(0xCC, 0xE4, 0xF7);
+                w.open.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x00, 0x54, 0x99));
+                // 表（一覧）で選んだ行は薄い水色の地＋濃い青の文字（エクスプローラーの選択色）。
+                // 文字色は入力欄のフォーカス枠にも使われるため、白にはしない（白地で枠が消える）
+                style.visuals.selection.bg_fill = Color32::from_rgb(0xCC, 0xE8, 0xFF);
+                style.visuals.selection.stroke =
+                    Stroke::new(1.0, Color32::from_rgb(0x00, 0x54, 0x99));
+            }
+        });
+    }
 }
 
 fn main() -> eframe::Result {

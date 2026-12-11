@@ -101,6 +101,10 @@ pub struct App {
     pub graph_area: Rect,
     /// 左の操作パネルを開いているか（閉じると細い操作列だけになる）
     pub panel_open: bool,
+    /// 最後に egui へ伝えた画面の明暗の選択
+    applied_theme: Option<super::theme::ThemeMode>,
+    /// 明暗の切替直後に、描画の保存分を作り直す残りフレーム数
+    theme_settle: u8,
     pub view_changed: bool,
 
     pub draw_caches: DrawCaches,
@@ -163,6 +167,8 @@ impl App {
             graph_focused: false,
             graph_area: Rect::NOTHING,
             panel_open: true,
+            applied_theme: None,
+            theme_settle: 0,
             view_changed: false,
             draw_caches: DrawCaches::default(),
             shape_cache: None,
@@ -679,6 +685,31 @@ impl App {
         self.status.clone()
     }
 
+    /// 表示設定の明暗（ライト・ダーク・Windows に合わせる）を egui と描画側へ反映する
+    fn apply_theme(&mut self, ctx: &egui::Context) {
+        use super::theme::ThemeMode;
+        if self.applied_theme != Some(self.settings.theme) {
+            self.applied_theme = Some(self.settings.theme);
+            ctx.set_theme(match self.settings.theme {
+                ThemeMode::Light => egui::ThemePreference::Light,
+                ThemeMode::Dark => egui::ThemePreference::Dark,
+                ThemeMode::System => egui::ThemePreference::System,
+            });
+            self.theme_settle = 3;
+        }
+        let dark = ctx.theme() == egui::Theme::Dark;
+        if dark != super::theme::is_dark() {
+            self.theme_settle = 3;
+        }
+        super::theme::set_dark(dark);
+        // 切替で egui が文字の画像を作り直すため、前のフレームの文字を含む保存分は使えない
+        if self.theme_settle > 0 {
+            self.theme_settle -= 1;
+            self.shape_cache = None;
+            ctx.request_repaint();
+        }
+    }
+
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("ファイル(F)", |ui| {
@@ -799,6 +830,7 @@ impl eframe::App for App {
         self.poll_events();
         self.poll_confirm();
         let ctx = ui.ctx().clone();
+        self.apply_theme(&ctx);
         // メッセージ表示中もメイン画面を操作できなくする（MessageBox の間と同じ）。
         // メイン画面を押したら、メッセージを前面へ戻す（MessageBox の持ち主と同じ動き）
         let msg_open = msgbox::is_open();
@@ -840,7 +872,7 @@ impl eframe::App for App {
                 .resizable(false)
                 // 内側の余白なし：left_panel はパネル左上を原点とする座標で並べるため。
                 // 既定の余白 8px があると全体が右下へずれ、右端のボタンが境界線に接していた
-                .frame(egui::Frame::NONE.fill(super::graph::COLOR_BTNFACE))
+                .frame(egui::Frame::NONE.fill(super::theme::btnface()))
                 .show(ui, |ui| {
                     ui.add_enabled_ui(!modal_open, |ui| self.left_panel(ui));
                 });
@@ -848,13 +880,13 @@ impl eframe::App for App {
             egui::Panel::left("left_compact")
                 .exact_size(super::panel::COMPACT_PANEL_W)
                 .resizable(false)
-                .frame(egui::Frame::NONE.fill(super::graph::COLOR_BTNFACE))
+                .frame(egui::Frame::NONE.fill(super::theme::btnface()))
                 .show(ui, |ui| {
                     ui.add_enabled_ui(!modal_open, |ui| self.compact_panel(ui));
                 });
         }
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(super::graph::COLOR_BTNFACE))
+            .frame(egui::Frame::NONE.fill(super::theme::btnface()))
             .show(ui, |ui| self.graph_area_ui(ui, modal_open));
 
         self.show_dialogs(&ctx);

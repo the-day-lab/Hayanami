@@ -81,6 +81,7 @@ pub enum ColorPreset {
 /// 表示設定（色・X 軸書式・ホイールの刻み幅）
 #[derive(Debug, Clone, PartialEq)]
 pub struct DisplaySettings {
+    pub theme: super::theme::ThemeMode,
     pub color: ColorPreset,
     pub xaxis_format: String,
     pub wheel_normal: i32,
@@ -90,6 +91,7 @@ pub struct DisplaySettings {
 impl Default for DisplaySettings {
     fn default() -> Self {
         Self {
+            theme: super::theme::ThemeMode::Light,
             color: ColorPreset::Varied,
             xaxis_format: XAXIS_FORMAT_DEFAULT.to_string(),
             wheel_normal: 20,
@@ -287,7 +289,7 @@ pub fn graph_line_color(settings: &DisplaySettings, color: usize) -> egui::Color
         ColorPreset::Single(i) => i,
     };
     let (r, g, b) = PALETTE[idx % 10];
-    egui::Color32::from_rgb(r, g, b)
+    super::theme::line_color(egui::Color32::from_rgb(r, g, b))
 }
 
 /// 経過秒を「12.3秒」「1分05秒」にする

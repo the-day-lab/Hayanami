@@ -2,9 +2,9 @@
 
 use super::app::{App, CaptureAction};
 use super::dialogs::Modal;
-use super::graph::COLOR_BTNFACE;
 use super::state::{GRID_LINES_MAX, GRID_LINES_MIN, MAX_GRAPHS, OverlayMode};
 use super::subwin::SubKind;
+use super::theme;
 use super::widgets::{column_combo, source_combo};
 use egui::{Align2, Button, Checkbox, ComboBox, Rect, TextEdit, Ui, UiBuilder, pos2, vec2};
 use hayanami::core::export::ExportScope;
@@ -37,7 +37,7 @@ fn label(ui: &mut Ui, r: Rect, text: &str, align: Align2) {
         Align2([align.x(), egui::Align::Center]),
         text,
         super::graph::ui_font(),
-        egui::Color32::BLACK,
+        super::theme::text(),
     );
 }
 
@@ -48,7 +48,8 @@ fn button(ui: &mut Ui, r: Rect, text: &str) -> bool {
 impl App {
     pub fn left_panel(&mut self, ui: &mut Ui) {
         let o = ui.max_rect().min;
-        ui.painter().rect_filled(ui.max_rect(), 0.0, COLOR_BTNFACE);
+        ui.painter()
+            .rect_filled(ui.max_rect(), 0.0, theme::btnface());
         let at = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(o + vec2(x, y), vec2(w, h));
         let bx = 8.0;
         let bw = LEFT_PANEL_W - 16.0;
@@ -440,7 +441,8 @@ impl App {
     /// 操作パネルを閉じたときの細い操作列（開くボタンとよく使うボタンだけ）
     pub fn compact_panel(&mut self, ui: &mut Ui) {
         let o = ui.max_rect().min;
-        ui.painter().rect_filled(ui.max_rect(), 0.0, COLOR_BTNFACE);
+        ui.painter()
+            .rect_filled(ui.max_rect(), 0.0, theme::btnface());
         let w = COMPACT_PANEL_W - 12.0;
         let at = |y: f32| Rect::from_min_size(o + vec2(6.0, y), vec2(w, BTN_H));
         let mut y = 8.0;
@@ -459,7 +461,7 @@ impl App {
         }
         y += BTN_H + 12.0;
         for (text, kind) in [
-            ("散布図", SubKind::Scatter),
+            ("散布", SubKind::Scatter),
             ("ヒスト", SubKind::Histogram),
             ("FFT", SubKind::Fft),
         ] {

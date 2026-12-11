@@ -3,11 +3,10 @@
 //! 集計は別スレッドで行い、世代番号で古い結果を捨てる（実行中に来た要求は完了後に最新の選択でやり直す）。
 
 use super::app::{App, CaptureAction};
-use super::graph::{
-    COLOR_AXIS_LABEL, COLOR_BTNFACE, COLOR_DATA1, COLOR_GRAPH_BORDER, COLOR_GRID, ui_font,
-};
+use super::graph::ui_font;
 use super::platform;
 use super::state::{GRID_LINES_MAX, GRID_LINES_MIN, Source, format_elapsed};
+use super::theme;
 use super::widgets::{column_combo, source_combo};
 use egui::{
     Align2, Color32, ComboBox, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, ViewportBuilder,
@@ -83,7 +82,8 @@ pub struct SubWin {
     use_view_range: bool,
     grid_on: bool,
     grid_lines: usize,
-    grid_color: Color32,
+    /// None は配色（ライト／ダーク）に合わせた既定色
+    grid_color: Option<Color32>,
     bins: usize,
     bins_text: String,
     window: FftWindow,
@@ -116,7 +116,7 @@ impl SubWin {
             use_view_range: false,
             grid_on: true,
             grid_lines: 3,
-            grid_color: COLOR_GRID,
+            grid_color: None,
             bins: 10,
             bins_text: "10".into(),
             window: FftWindow::Rect,
@@ -355,7 +355,7 @@ impl App {
                     ui.label(status_text(w));
                 });
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(COLOR_BTNFACE).inner_margin(8.0))
+                .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(8.0))
                 .show(ui, |ui| {
                     controls(ui, w, &sources, &mut capture);
                     let plot = ui.available_rect_before_wrap();
@@ -514,7 +514,10 @@ fn controls(
                 }
             });
         ui.label("色...");
-        ui.color_edit_button_srgba(&mut w.grid_color);
+        let mut gc = w.grid_color.unwrap_or_else(theme::grid);
+        if ui.color_edit_button_srgba(&mut gc).changed() {
+            w.grid_color = Some(gc);
+        }
     });
     let before = w.use_view_range;
     ui.checkbox(
@@ -696,7 +699,7 @@ fn plot_area(plot: Rect) -> Rect {
 
 /// 白地・目盛り線・枠（3 窓共通）
 fn frame_and_grid(p: &Painter, area: Rect, w: &SubWin) {
-    p.rect_filled(area, 0.0, Color32::WHITE);
+    p.rect_filled(area, 0.0, theme::plot_bg());
     if w.grid_on && w.grid_lines > 0 {
         let divs = w.grid_lines as i32 + 1;
         let (aw, ah) = (area.width().trunc() as i32, area.height().trunc() as i32);
@@ -704,14 +707,14 @@ fn frame_and_grid(p: &Painter, area: Rect, w: &SubWin) {
             let x = area.left() + (aw * i / divs) as f32 + 0.5;
             p.extend(Shape::dashed_line(
                 &[pos2(x, area.top() + 1.0), pos2(x, area.bottom() - 1.0)],
-                Stroke::new(1.0, w.grid_color),
+                Stroke::new(1.0, w.grid_color.unwrap_or_else(theme::grid)),
                 2.0,
                 2.0,
             ));
             let y = area.bottom() - (ah * i / divs) as f32 + 0.5;
             p.extend(Shape::dashed_line(
                 &[pos2(area.left() + 1.0, y), pos2(area.right() - 1.0, y)],
-                Stroke::new(1.0, w.grid_color),
+                Stroke::new(1.0, w.grid_color.unwrap_or_else(theme::grid)),
                 2.0,
                 2.0,
             ));
@@ -720,7 +723,7 @@ fn frame_and_grid(p: &Painter, area: Rect, w: &SubWin) {
     p.rect_stroke(
         area,
         0.0,
-        Stroke::new(1.0, COLOR_GRAPH_BORDER),
+        Stroke::new(1.0, theme::graph_border()),
         StrokeKind::Inside,
     );
 }
@@ -741,7 +744,7 @@ fn axis_labels(
     title: &str,
 ) {
     let f = ui_font();
-    let c = COLOR_AXIS_LABEL;
+    let c = theme::axis_label();
     let lx = area.left() - ML + 4.0;
     p.text(
         pos2(area.left(), area.bottom() + 4.0),
@@ -787,7 +790,7 @@ fn axis_labels(
         Align2::CENTER_TOP,
         title,
         f,
-        Color32::BLACK,
+        theme::text(),
     );
     let _ = plot;
 }
@@ -798,7 +801,7 @@ fn empty_message(p: &Painter, plot: Rect, msg: &str) {
         Align2::CENTER_CENTER,
         msg,
         ui_font(),
-        COLOR_AXIS_LABEL,
+        theme::axis_label(),
     );
 }
 
@@ -858,7 +861,7 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
                     for dx in -1..=1 {
                         let (xx, yy) = (cx + dx, cy + dy);
                         if xx >= 0 && yy >= 0 && (xx as usize) < iw && (yy as usize) < ih {
-                            img.pixels[yy as usize * iw + xx as usize] = COLOR_DATA1;
+                            img.pixels[yy as usize * iw + xx as usize] = theme::data1();
                         }
                     }
                 }
@@ -881,7 +884,7 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
             let px = area.left() + ((x - x_lo) / xs * f64::from(aw)).trunc() as f32;
             let py = area.bottom() - ((y - y_lo) / ys * f64::from(ah)).trunc() as f32;
             if area.contains(pos2(px, py)) {
-                p.circle_filled(pos2(px, py), 2.0, COLOR_DATA1);
+                p.circle_filled(pos2(px, py), 2.0, theme::data1());
             }
         }
     }
@@ -948,11 +951,11 @@ fn paint_histogram(p: &Painter, plot: Rect, w: &SubWin) {
             pos2(x1, area.bottom() - bar_h),
             pos2(x2.max(x1 + 1.0), area.bottom()),
         );
-        p.rect_filled(rect, 0.0, COLOR_DATA1);
+        p.rect_filled(rect, 0.0, theme::data1());
         p.rect_stroke(
             rect,
             0.0,
-            Stroke::new(1.0, COLOR_GRAPH_BORDER),
+            Stroke::new(1.0, theme::graph_border()),
             StrokeKind::Inside,
         );
     }
@@ -1096,7 +1099,7 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
                 .max(f64::from(area.top())) as f32;
             p.line_segment(
                 [pos2(px, area.bottom()), pos2(px, py)],
-                Stroke::new(1.0, COLOR_DATA1),
+                Stroke::new(1.0, theme::data1()),
             );
         }
     }

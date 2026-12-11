@@ -5,9 +5,9 @@
 //! メイン画面の操作を受け付けない。
 
 use super::app::{App, CaptureAction, Confirm};
-use super::graph::COLOR_BTNFACE;
 use super::state::{ColorPreset, DisplaySettings, MAX_SOURCES, PALETTE, XAXIS_PRESETS};
 use super::subwin::SubKind;
+use super::theme::{self, ThemeMode};
 use super::{msgbox, platform};
 use egui::{Color32, ScrollArea, TextEdit, Ui, ViewportBuilder, ViewportId, vec2};
 use hayanami::core::data::{columns_match, merge_sources};
@@ -231,7 +231,7 @@ impl App {
             // 結合順の確認・メッセージを出している間は操作できない
             let in_reorder = s.reorder.is_some() || msgbox::is_open();
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(COLOR_BTNFACE).inner_margin(8.0))
+                .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(8.0))
                 .show(ui, |ui| {
                     ui.add_enabled_ui(!in_reorder, |ui| {
                         ui.label("読み込み済みデータ（複数選択可）");
@@ -240,7 +240,7 @@ impl App {
                         let list_h = avail.y - 8.0 - 30.0;
                         ui.horizontal_top(|ui| {
                             egui::Frame::NONE
-                                .fill(Color32::WHITE)
+                                .fill(theme::plot_bg())
                                 .stroke(egui::Stroke::new(1.0, Color32::GRAY))
                                 .show(ui, |ui| {
                                     ui.set_min_size(vec2(list_w, list_h));
@@ -377,7 +377,7 @@ impl App {
                 open = false;
             }
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(COLOR_BTNFACE).inner_margin(8.0))
+                .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(8.0))
                 .show(ui, |ui| {
                     ui.label("この順番で結合します（並べ替え可）");
                     let avail = ui.available_size();
@@ -385,7 +385,7 @@ impl App {
                         let lw = avail.x - 8.0 - 70.0;
                         let lh = avail.y - 8.0 - 28.0;
                         egui::Frame::NONE
-                            .fill(Color32::WHITE)
+                            .fill(theme::plot_bg())
                             .stroke(egui::Stroke::new(1.0, Color32::GRAY))
                             .show(ui, |ui| {
                                 ui.set_min_size(vec2(lw, lh));
@@ -482,13 +482,13 @@ impl App {
     fn display_settings_ui(&mut self, ctx: &egui::Context, s: &mut DisplaySettingsDlg) -> bool {
         let mut open = true;
         let mut cancel = false;
-        // 高さ＝中身 304px（Yu Gothic UI で実測。ボタンの下端まで）＋下の余白 10px（左右の余白と同じ）
+        // 高さ＝中身 356px（Yu Gothic UI で実測。ボタンの下端まで。明るさの選択 52px を含む）＋下の余白 10px（左右の余白と同じ）
         let builder = dialog_builder(
             ctx,
             ViewportId::from_hash_of("display_settings"),
             T_DISPLAY,
             360.0,
-            314.0,
+            366.0,
             false,
         );
         ctx.show_viewport_immediate(
@@ -500,9 +500,22 @@ impl App {
                     cancel = true;
                 }
                 egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE.fill(COLOR_BTNFACE).inner_margin(10.0))
+                    .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(10.0))
                     .show(ui, |ui| {
                         let w = ui.available_width();
+                        ui.label("画面の明るさ");
+                        ui.horizontal(|ui| {
+                            for (mode, text) in [
+                                (ThemeMode::Light, "ライト"),
+                                (ThemeMode::Dark, "ダーク"),
+                                (ThemeMode::System, "Windowsに合わせる"),
+                            ] {
+                                if ui.radio(self.settings.theme == mode, text).clicked() {
+                                    self.settings.theme = mode;
+                                }
+                            }
+                        });
+                        ui.add_space(14.0);
                         ui.label("グラフの色");
                         let mut varied = self.settings.color == ColorPreset::Varied;
                         if ui.radio(varied, "グラフ別配色").clicked() {
@@ -652,7 +665,7 @@ impl App {
                 act = Act::Close;
             }
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(Color32::WHITE).inner_margin(8.0))
+                .frame(egui::Frame::NONE.fill(theme::plot_bg()).inner_margin(8.0))
                 .show(ui, |ui| {
                     let avail = ui.available_size();
                     let rows = 2.0;
@@ -753,7 +766,7 @@ impl App {
                 open = false;
             }
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(Color32::WHITE).inner_margin(8.0))
+                .frame(egui::Frame::NONE.fill(theme::plot_bg()).inner_margin(8.0))
                 .show(ui, |ui| {
                     let avail = ui.available_size();
                     let text_h = (avail.y - 8.0 * 2.0 - 30.0).max(50.0);
@@ -816,7 +829,7 @@ impl App {
                 open = false;
             }
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(COLOR_BTNFACE).inner_margin(5.0))
+                .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(5.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         for (i, name) in ["使い方", "特徴", "基本情報"].iter().enumerate()

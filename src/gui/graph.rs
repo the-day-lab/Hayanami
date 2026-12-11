@@ -6,6 +6,7 @@
 use super::state::{
     DisplaySettings, GraphState, MAX_GRAPHS, OverlayMode, Source, graph_line_color,
 };
+use super::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use hayanami::core::data::LogData;
 use hayanami::core::numfmt::{determine_axis_decimals_for_ticks, fmt_g, format_axis_number_fixed};
@@ -21,18 +22,6 @@ pub const GRAPH_MT: f32 = 20.0;
 pub const GRAPH_MB: f32 = 30.0;
 pub const GRAPH_ROW_MIN_PX: f32 = 24.0;
 pub const GRAPH_BOUNDARY_HIT_PX: f32 = 4.0;
-
-pub const COLOR_BTNFACE: Color32 = Color32::from_rgb(240, 240, 240);
-pub const COLOR_DATA1: Color32 = Color32::from_rgb(0, 100, 210);
-pub const COLOR_GRID: Color32 = Color32::from_rgb(200, 200, 200);
-pub const COLOR_AXIS_LABEL: Color32 = Color32::from_rgb(80, 80, 80);
-pub const COLOR_GRAPH_BORDER: Color32 = Color32::from_rgb(100, 100, 100);
-pub const COLOR_SEPARATOR: Color32 = Color32::from_rgb(180, 180, 180);
-pub const COLOR_THRESHOLD: Color32 = Color32::from_rgb(220, 0, 0);
-pub const COLOR_MOVAVG: Color32 = Color32::from_rgb(0, 0, 0);
-pub const COLOR_CURSOR2: Color32 = Color32::from_rgb(0, 90, 220);
-pub const COLOR_DIFF: Color32 = Color32::from_rgb(160, 0, 190);
-pub const COLOR_LABEL: Color32 = Color32::from_rgb(60, 60, 60);
 
 /// UI の文字（Yu Gothic UI 9pt 相当＝12px）
 pub fn ui_font() -> FontId {
@@ -514,7 +503,7 @@ pub fn draw_line_series(
             push_seg(
                 cur,
                 (nx, ny),
-                if over { COLOR_THRESHOLD } else { color },
+                if over { theme::threshold() } else { color },
                 runs,
             );
             cur = (nx, ny);
@@ -623,14 +612,14 @@ pub fn diff_values(a: &LogData, ca: usize, b: &LogData, cb: usize) -> (Vec<f64>,
 
 /// グラフ 1 つを描く
 pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches: &mut DrawCaches) {
-    c.fill(rect, COLOR_BTNFACE);
+    c.fill(rect, theme::btnface());
     let Some((data, col)) = st.data_col(gi) else {
         c.text_in(
             rect,
             Align2::CENTER_CENTER,
             "データを選択してください",
             FontId::proportional(21.0),
-            Color32::BLACK,
+            theme::text(),
         );
         return;
     };
@@ -643,7 +632,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     let (v_min, v_max) = st.y_range(gi);
     let v_range = v_max - v_min;
 
-    c.fill(gr, Color32::WHITE);
+    c.fill(gr, theme::plot_bg());
     let gw = gr.width().trunc() as i32;
 
     // Y 軸の目盛り線とラベル
@@ -651,9 +640,18 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     let gh = gr.height().trunc() as i32;
     for i in 1..y_divs {
         let y = gr.bottom() - (gh * i / y_divs) as f32;
-        c.dotted((gr.left() + 1.0, y), (gr.right() - 1.0, y), COLOR_GRID);
+        c.dotted((gr.left() + 1.0, y), (gr.right() - 1.0, y), theme::grid());
     }
-    draw_y_labels(c, rect, gr, v_min, v_max, y_divs, false, COLOR_AXIS_LABEL);
+    draw_y_labels(
+        c,
+        rect,
+        gr,
+        v_min,
+        v_max,
+        y_divs,
+        false,
+        theme::axis_label(),
+    );
 
     // X 軸の目盛り線とラベル
     let x_divs = st.grid_x as i32 + 1;
@@ -661,17 +659,17 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         let x = gr.left() + (gw * i / x_divs) as f32;
         let t = t_min + t_range * f64::from(i) / f64::from(x_divs);
         if i > 0 && i < x_divs {
-            c.dotted((x, gr.top() + 1.0), (x, gr.bottom() - 1.0), COLOR_GRID);
+            c.dotted((x, gr.top() + 1.0), (x, gr.bottom() - 1.0), theme::grid());
         }
         let s = format_timestamp_axis(t, &st.settings.xaxis_format);
         let r = Rect::from_min_max(
             pos2(x - 65.0, gr.bottom() + 8.0),
             pos2(x + 65.0, rect.bottom()),
         );
-        c.text_in(r, Align2::CENTER_TOP, &s, ui_font(), COLOR_AXIS_LABEL);
+        c.text_in(r, Align2::CENTER_TOP, &s, ui_font(), theme::axis_label());
     }
 
-    c.frame(gr, COLOR_GRAPH_BORDER);
+    c.frame(gr, theme::graph_border());
 
     let (upper, lower) = st.thresholds(gi);
     draw_line_series(
@@ -709,7 +707,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
                 t_max,
                 v_min,
                 v_max,
-                COLOR_MOVAVG,
+                theme::movavg(),
                 None,
                 None,
             );
@@ -739,9 +737,19 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             {
                 let (vals, lo, hi) = (dv.values.clone(), dv.min, dv.max);
                 draw_line_series(
-                    c, gr, da, &vals, t_min, t_max, lo, hi, COLOR_DIFF, None, None,
+                    c,
+                    gr,
+                    da,
+                    &vals,
+                    t_min,
+                    t_max,
+                    lo,
+                    hi,
+                    theme::diff(),
+                    None,
+                    None,
                 );
-                draw_y_labels(c, rect, gr, lo, hi, y_divs, true, COLOR_DIFF);
+                draw_y_labels(c, rect, gr, lo, hi, y_divs, true, theme::diff());
             }
         }
     }
@@ -750,7 +758,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     for th in [upper, lower].into_iter().flatten() {
         if th >= v_min && th <= v_max && v_range > 0.0 {
             let y = to_screen_y(th, v_min, v_range, gr);
-            c.dotted((gr.left(), y), (gr.right(), y), COLOR_THRESHOLD);
+            c.dotted((gr.left(), y), (gr.right(), y), theme::threshold());
         }
     }
 
@@ -761,7 +769,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         pos2(gr.left() + 4.0, rect.top()),
         pos2(gr.right() - 4.0, gr.top() - 1.0),
     );
-    c.text_in(lr, Align2::LEFT_CENTER, &label, ui_font(), COLOR_LABEL);
+    c.text_in(lr, Align2::LEFT_CENTER, &label, ui_font(), theme::label());
 }
 
 /// グラフ ti へ他のグラフを重ねて描く
@@ -814,7 +822,7 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
                     Align2::LEFT_CENTER,
                     &format!("{pct:.0}%"),
                     ui_font(),
-                    COLOR_AXIS_LABEL,
+                    theme::axis_label(),
                 );
             }
         }
@@ -834,7 +842,7 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
                     draw_line_series(c, gr, d, &d.cols[*col], *a, *b, lo, hi, *color, None, None);
                 }
             }
-            draw_y_labels(c, rect, gr, lo, hi, y_divs, true, COLOR_AXIS_LABEL);
+            draw_y_labels(c, rect, gr, lo, hi, y_divs, true, theme::axis_label());
         }
     }
 }
@@ -892,7 +900,7 @@ pub fn draw_drop_hint(c: &mut Canvas, area: Rect) {
     let font = FontId::proportional(26.0);
     let galley = c
         .painter
-        .layout(msg.to_string(), font, Color32::BLACK, f32::INFINITY);
+        .layout(msg.to_string(), font, theme::text(), f32::INFINITY);
     // 各行を中央揃えにするため 1 行ずつ置く
     let line_h = galley.size().y / msg.lines().count().max(1) as f32;
     let total_h = line_h * msg.lines().count() as f32;
@@ -903,7 +911,7 @@ pub fn draw_drop_hint(c: &mut Canvas, area: Rect) {
             Align2::CENTER_TOP,
             line,
             FontId::proportional(26.0),
-            Color32::BLACK,
+            theme::text(),
         );
         y += line_h;
     }
@@ -911,7 +919,7 @@ pub fn draw_drop_hint(c: &mut Canvas, area: Rect) {
 
 /// グラフ全体（背景・区切り線・各グラフ・重ね表示）を描く
 pub fn draw_all_graphs(c: &mut Canvas, area: Rect, st: &DrawState, caches: &mut DrawCaches) {
-    c.fill(area, COLOR_BTNFACE);
+    c.fill(area, theme::btnface());
     if area.width() > 0.0 && area.height() > 0.0 && st.graph_count > 0 {
         if st.sources.is_empty() {
             draw_drop_hint(c, area);
@@ -927,14 +935,19 @@ pub fn draw_all_graphs(c: &mut Canvas, area: Rect, st: &DrawState, caches: &mut 
                         (row.left(), row.top()),
                         (row.right(), row.top()),
                         2.0,
-                        COLOR_GRAPH_BORDER,
+                        theme::graph_border(),
                     );
                 }
                 draw_overlay_series(c, row, st, gi);
             }
             if column_count(st.graphs, st.graph_count) == 2 {
                 let x = column_rect(area, 1, st.graphs, st.graph_count).left();
-                c.line((x, area.top()), (x, area.bottom()), 2.0, COLOR_GRAPH_BORDER);
+                c.line(
+                    (x, area.top()),
+                    (x, area.bottom()),
+                    2.0,
+                    theme::graph_border(),
+                );
             }
         }
     }
@@ -942,7 +955,7 @@ pub fn draw_all_graphs(c: &mut Canvas, area: Rect, st: &DrawState, caches: &mut 
         (area.left(), area.top()),
         (area.left(), area.bottom()),
         1.0,
-        COLOR_SEPARATOR,
+        theme::separator(),
     );
 }
 
@@ -958,7 +971,7 @@ pub fn draw_crosshair(p: &Painter, row: Rect, x: f32) {
     }
     p.extend(Shape::dashed_line(
         &[px(x.trunc(), gr.top()), px(x.trunc(), gr.bottom())],
-        Stroke::new(1.0, COLOR_GRAPH_BORDER),
+        Stroke::new(1.0, theme::graph_border()),
         2.0,
         2.0,
     ));
@@ -975,7 +988,7 @@ pub fn draw_cursor2(p: &Painter, row: Rect, x: f32) {
             pos2(x.trunc() + 0.5, gr.top()),
             pos2(x.trunc() + 0.5, gr.bottom()),
         ],
-        Stroke::new(2.0, COLOR_CURSOR2),
+        Stroke::new(2.0, theme::cursor2()),
         6.0,
         4.0,
     ));

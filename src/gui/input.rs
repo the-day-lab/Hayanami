@@ -445,7 +445,7 @@ impl App {
 
         // --- 本体（変化がなければキャッシュを使う） ---
         let key = format!(
-            "{area:?}{ppp}{:?}{:?}{:?}{:?}{}{}{}{}{}{}{}{:?}",
+            "{area:?}{ppp}{:?}{:?}{:?}{:?}{}{}{}{}{}{}{}{:?}{}",
             self.sources
                 .iter()
                 .map(|s| (s.id, s.data.is_some()))
@@ -460,7 +460,8 @@ impl App {
             self.diff_b,
             self.grid_x,
             self.grid_y,
-            ()
+            (),
+            super::theme::is_dark()
         );
         let cached = self.shape_cache.as_ref().is_some_and(|(k, _)| *k == key);
         if !cached {

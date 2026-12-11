@@ -11,5 +11,6 @@ pub mod panel;
 pub mod platform;
 pub mod state;
 pub mod subwin;
+pub mod theme;
 pub mod widgets;
 pub mod win32;
