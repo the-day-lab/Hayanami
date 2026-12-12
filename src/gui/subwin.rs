@@ -25,14 +25,37 @@ use hayanami::core::time::format_timestamp_ms;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
-/// 別窓の種類（画像の取り込み先の判別にも使う）
+/// 別窓の種類
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubKind {
     Scatter,
     Histogram,
     Fft,
-    /// 統計ダイアログ（「画像をコピー」の取り込み先）
+}
+
+/// 画像を取り込む画面
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureTarget {
+    /// メイン画面
+    Main,
+    Sub(SubKind),
+    /// 統計ダイアログ（「画像をコピー」）
     Stats,
+}
+
+/// 統計ダイアログの窓の ID
+pub fn stats_viewport_id() -> ViewportId {
+    ViewportId::from_hash_of(("subwin", 3u8))
+}
+
+impl CaptureTarget {
+    pub fn viewport_id(self) -> ViewportId {
+        match self {
+            CaptureTarget::Main => ViewportId::ROOT,
+            CaptureTarget::Sub(k) => k.viewport_id(),
+            CaptureTarget::Stats => stats_viewport_id(),
+        }
+    }
 }
 
 impl SubKind {
@@ -45,7 +68,6 @@ impl SubKind {
             SubKind::Scatter => "scatter",
             SubKind::Histogram => "histogram",
             SubKind::Fft => "fft",
-            SubKind::Stats => "stats",
         }
     }
 }
@@ -137,7 +159,7 @@ impl SubWin {
         match self.kind {
             SubKind::Scatter => "散布図（XY相関分析）",
             SubKind::Histogram => "ヒストグラム（度数分布）",
-            SubKind::Fft | SubKind::Stats => "FFT（周波数解析）",
+            SubKind::Fft => "FFT（周波数解析）",
         }
     }
 }
@@ -247,7 +269,7 @@ impl App {
                     }
                     _ => Output::Empty,
                 },
-                SubKind::Fft | SubKind::Stats => match (xd, x_col) {
+                SubKind::Fft => match (xd, x_col) {
                     (Some(d), Some(c)) if c < d.column_count() && d.count() > 0 => {
                         let (s, e) = if use_vr {
                             (d.lower_bound(range.0), d.upper_bound(range.1))
@@ -344,11 +366,12 @@ impl App {
                     let plot = ui.available_rect_before_wrap();
                     w.plot_rect = plot;
                     let painter = ui.painter_at(plot);
-                    let capturing = capture_pending.is_some_and(|c| c.target == Some(w.kind));
+                    let capturing =
+                        capture_pending.is_some_and(|c| c.target == CaptureTarget::Sub(w.kind));
                     match w.kind {
                         SubKind::Scatter => paint_scatter(ui, &painter, plot, w),
                         SubKind::Histogram => paint_histogram(&painter, plot, w),
-                        SubKind::Fft | SubKind::Stats => {
+                        SubKind::Fft => {
                             fft_input(ui, plot, w);
                             paint_fft(&painter, plot, w, !capturing);
                         }
@@ -363,7 +386,7 @@ impl App {
             if action == CaptureAction::Bmp && w.plot_rect.width() < 1.0 {
                 platform::warn("BMPファイルの保存に失敗しました。");
             } else {
-                self.request_capture(Some(w.kind), action, w.plot_rect);
+                self.request_capture(CaptureTarget::Sub(w.kind), action, w.plot_rect);
             }
         }
         open
@@ -455,7 +478,7 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
                 }
             });
         }
-        SubKind::Fft | SubKind::Stats => {
+        SubKind::Fft => {
             if pick(ui, "列:", &mut w.x_src, &mut w.x_col, "x") {
                 w.zoom = None;
             }

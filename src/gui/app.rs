@@ -7,7 +7,7 @@ use super::state::{
     DisplaySettings, GraphState, MAX_GRAPHS, MAX_SOURCES, OUTLIER_SIGMA_DEFAULT, OverlayMode,
     Source, format_elapsed,
 };
-use super::subwin::{SubKind, SubWindows};
+use super::subwin::{CaptureTarget, SubKind, SubWindows};
 use super::theme::ThemeMode;
 use super::{msgbox, platform};
 use egui::{Button, Pos2, Rect};
@@ -51,7 +51,7 @@ const CAPTURE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 pub struct CaptureRequest {
     /// 依頼した時刻
     at: std::time::Instant,
-    pub target: Option<SubKind>,
+    pub target: CaptureTarget,
     pub action: CaptureAction,
     pub rect: Rect,
     pub ppp: f32,
@@ -548,7 +548,7 @@ impl App {
     // ------------------------------------------------------------
 
     /// 画面の指定範囲を次のフレームで取り込む（重ね描き要素は消して撮る）
-    pub fn request_capture(&mut self, target: Option<SubKind>, action: CaptureAction, rect: Rect) {
+    pub fn request_capture(&mut self, target: CaptureTarget, action: CaptureAction, rect: Rect) {
         if rect.width() < 1.0 || rect.height() < 1.0 || self.capture_pending.is_some() {
             return;
         }
@@ -562,12 +562,8 @@ impl App {
         self.capture_pending = Some(req);
         let tx = self.capture_tx.clone();
         let ctx = self.ctx.clone();
-        let viewport = match target {
-            None => egui::ViewportId::ROOT,
-            Some(k) => k.viewport_id(),
-        };
         self.ctx.send_viewport_cmd_to(
-            viewport,
+            target.viewport_id(),
             egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
                 let _ = tx.send((req, img));
                 ctx.request_repaint();
@@ -607,8 +603,8 @@ impl App {
             return;
         };
         let base = match req.target {
-            None => platform::APP_NAME_EN.to_string(),
-            Some(k) => format!("{}_{}", platform::APP_NAME_EN, k.file_tag()),
+            CaptureTarget::Sub(k) => format!("{}_{}", platform::APP_NAME_EN, k.file_tag()),
+            CaptureTarget::Main | CaptureTarget::Stats => platform::APP_NAME_EN.to_string(),
         };
         let save = |ext: &str, bytes: Vec<u8>, failed: &str| {
             let path = platform::timestamped_desktop_path(&format!("{base}_{ext}"), ext);
@@ -628,7 +624,7 @@ impl App {
                 hayanami::core::image::encode_pdf(&rgb),
                 "PDFファイルの保存に失敗しました。",
             ),
-            CaptureAction::Clipboard if req.target == Some(SubKind::Stats) => {
+            CaptureAction::Clipboard if req.target == CaptureTarget::Stats => {
                 // 統計ダイアログの「画像をコピー」
                 if platform::clipboard_set_image(&rgb) {
                     platform::info_titled(
@@ -643,8 +639,8 @@ impl App {
                 if platform::clipboard_set_image(&rgb) {
                     let msg = "グラフ画像をクリップボードにコピーしました".to_string();
                     match req.target {
-                        None => self.status = msg,
-                        Some(k) => self.subs.set_status(k, msg),
+                        CaptureTarget::Sub(k) => self.subs.set_status(k, msg),
+                        CaptureTarget::Main | CaptureTarget::Stats => self.status = msg,
                     }
                 } else {
                     platform::warn(platform::CLIPBOARD_FAILED);
@@ -768,11 +764,11 @@ impl App {
                 }
                 if ui.button("BMP形式で保存(B)").clicked() {
                     ui.close();
-                    self.request_capture(None, CaptureAction::Bmp, self.graph_area);
+                    self.request_capture(CaptureTarget::Main, CaptureAction::Bmp, self.graph_area);
                 }
                 if ui.button("PDF形式で保存(P)").clicked() {
                     ui.close();
-                    self.request_capture(None, CaptureAction::Pdf, self.graph_area);
+                    self.request_capture(CaptureTarget::Main, CaptureAction::Pdf, self.graph_area);
                 }
                 ui.separator();
                 if ui.button("終了(X)").clicked() {
@@ -802,7 +798,11 @@ impl App {
                 ui.separator();
                 if ui.button("クリップボード転送").clicked() {
                     ui.close();
-                    self.request_capture(None, CaptureAction::Clipboard, self.graph_area);
+                    self.request_capture(
+                        CaptureTarget::Main,
+                        CaptureAction::Clipboard,
+                        self.graph_area,
+                    );
                 }
             });
             ui.menu_button("表示(V)", |ui| {

@@ -5,9 +5,9 @@
 //! 文字コードは CP932、改行は CRLF。
 
 use super::data::LogData;
-use super::numfmt::fmt_g;
+use super::numfmt::{fmt_g, fmt_g_into};
 use super::text::encode_cp932;
-use super::time::format_timestamp_full;
+use super::time::format_timestamp_full_into;
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -119,6 +119,17 @@ pub fn format_value(v: f64) -> String {
     }
 }
 
+/// 数値・時刻の欄を書く。中身は引用符や改行を含まない ASCII なので、文字の変換を通さない
+fn write_plain_field(out: &mut Vec<u8>, is_csv: bool, content: impl FnOnce(&mut Vec<u8>)) {
+    if is_csv {
+        out.push(b'"');
+    }
+    content(out);
+    if is_csv {
+        out.push(b'"');
+    }
+}
+
 /// ブロック群を時刻昇順にマージして書き出す
 pub fn write_blocks(
     w: &mut impl Write,
@@ -158,17 +169,22 @@ pub fn write_blocks(
         }
         let Some(min_ts) = min_ts else { break };
         line.clear();
-        write_field(&mut line, &format_timestamp_full(min_ts), is_csv);
+        write_plain_field(&mut line, is_csv, |out| {
+            format_timestamp_full_into(out, min_ts)
+        });
         for (b, blk) in blocks.iter().enumerate() {
             let matched = pos[b] < blk.len && blk.data.ts[blk.start + pos[b]] == min_ts;
             let row = blk.start + pos[b];
             for &c in &blk.cols {
                 line.push(delim);
-                if matched {
-                    write_field(&mut line, &format_value(blk.data.cols[c][row]), is_csv);
-                } else {
-                    write_field(&mut line, "", is_csv);
-                }
+                let value = matched
+                    .then(|| blk.data.cols[c][row])
+                    .filter(|v| v.is_finite());
+                write_plain_field(&mut line, is_csv, |out| {
+                    if let Some(v) = value {
+                        fmt_g_into(out, v, 6);
+                    }
+                });
             }
             if matched {
                 pos[b] += 1;

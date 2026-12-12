@@ -9,7 +9,7 @@ use super::state::{
     ColorPreset, DisplaySettings, MAX_SOURCES, PALETTE, XAXIS_AUTO, XAXIS_FORMAT_DEFAULT,
     XAXIS_PRESETS,
 };
-use super::subwin::SubKind;
+use super::subwin::{CaptureTarget, stats_viewport_id};
 use super::theme::{self, ThemeMode};
 use super::{msgbox, platform};
 use egui::{Color32, ScrollArea, TextEdit, Ui, ViewportBuilder, ViewportId, vec2};
@@ -51,7 +51,14 @@ pub struct CompareDlg {
     text_a: String,
     text_b: String,
     text_cmp: String,
-    summary: String,
+}
+
+impl CompareDlg {
+    /// 「統計をコピー」の本文（3 列を区切り線でつなぐ）
+    fn summary(&self) -> String {
+        let sep = "----------------------------------------\r\n";
+        format!("{}{sep}{}{sep}{}", self.text_a, self.text_b, self.text_cmp)
+    }
 }
 
 pub enum Modal {
@@ -679,16 +686,9 @@ impl App {
         }
         let mut act = Act::None;
         let mut image_rect = None;
-        let builder = dialog_builder(
-            ctx,
-            SubKind::Stats.viewport_id(),
-            T_STATS,
-            430.0,
-            640.0,
-            true,
-        );
+        let builder = dialog_builder(ctx, stats_viewport_id(), T_STATS, 430.0, 640.0, true);
         let has_a = self.region_a.is_some();
-        ctx.show_viewport_immediate(SubKind::Stats.viewport_id(), builder, |ui, _| {
+        ctx.show_viewport_immediate(stats_viewport_id(), builder, |ui, _| {
             if ui.input(|i| i.viewport().close_requested()) {
                 act = Act::Close;
             }
@@ -725,7 +725,7 @@ impl App {
                         if ui.add_sized([bw, 30.0], egui::Button::new("画像をコピー")).clicked()
                             && let Some(r) = image_rect
                         {
-                            self.request_capture(Some(SubKind::Stats), CaptureAction::Clipboard, r);
+                            self.request_capture(CaptureTarget::Stats, CaptureAction::Clipboard, r);
                         }
                         if ui.add_sized([ui.available_width(), 30.0], egui::Button::new("閉じる")).clicked() {
                             act = Act::Close;
@@ -766,13 +766,10 @@ impl App {
                 let text_a = build_region_column_text("区間A", &a);
                 let text_b = build_region_column_text("区間B", &b);
                 let text_cmp = build_comparison_text(&a, &b);
-                let sep = "----------------------------------------\r\n";
-                let summary = format!("{text_a}{sep}{text_b}{sep}{text_cmp}");
                 self.modal = Some(Modal::Compare(CompareDlg {
                     text_a,
                     text_b,
                     text_cmp,
-                    summary,
                 }));
                 None
             }
@@ -814,7 +811,7 @@ impl App {
                             .add_sized([bw, 30.0], egui::Button::new("統計をコピー"))
                             .clicked()
                         {
-                            if platform::clipboard_set_text(&s.summary) {
+                            if platform::clipboard_set_text(&s.summary()) {
                                 platform::info_titled(
                                     "統計情報をクリップボードにコピーしました。",
                                     "コピー完了",

@@ -5,11 +5,13 @@ use super::dialogs::Modal;
 use super::graph::{
     self, Canvas, GRAPH_BOUNDARY_HIT_PX, GRAPH_ROW_MIN_PX, column_at, column_count, column_of,
     column_rect, column_x_range, draw_all_graphs, graph_index_at, plot_rect, row_rect, row_y_range,
+    visible_in_column,
 };
 use super::state::{
     WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN, alone_beside, compact_columns, merge_graph,
     place_graph, place_in_new_column, used_columns,
 };
+use super::subwin::CaptureTarget;
 use super::{platform, win32};
 use egui::{CursorIcon, Key, PointerButton, Pos2, Rect, Sense, Ui};
 use hayanami::core::stats::{RectF, build_stats_text, calculate_selection_stats};
@@ -59,11 +61,7 @@ impl App {
         let col = column_of(&self.graphs, self.graph_count, self.graph_at(pt));
         let gh = self.graph_area.height();
         let mut prev: Option<usize> = None;
-        for i in 0..self.graph_count {
-            if !self.graphs[i].is_visible(i) || column_of(&self.graphs, self.graph_count, i) != col
-            {
-                continue;
-            }
+        for i in visible_in_column(&self.graphs, self.graph_count, col) {
             if let Some(p) = prev {
                 let (_, bottom) = row_y_range(gh, p, &self.graphs, self.graph_count);
                 let by = self.graph_area.top() + bottom;
@@ -79,10 +77,8 @@ impl App {
     /// 同じ列で次に表示されているグラフ
     fn next_visible(&self, from: usize) -> usize {
         let col = column_of(&self.graphs, self.graph_count, from);
-        (from + 1..self.graph_count)
-            .find(|&i| {
-                self.graphs[i].is_visible(i) && column_of(&self.graphs, self.graph_count, i) == col
-            })
+        visible_in_column(&self.graphs, self.graph_count, col)
+            .find(|&i| i > from)
             .unwrap_or(from)
     }
 
@@ -526,7 +522,10 @@ impl App {
         }
 
         // --- 毎フレーム重ねる要素（画像の取り込み中は描かない） ---
-        if self.capture_pending.is_some_and(|c| c.target.is_none()) {
+        if self
+            .capture_pending
+            .is_some_and(|c| c.target == CaptureTarget::Main)
+        {
             return;
         }
         self.draw_ghost(ui.ctx());

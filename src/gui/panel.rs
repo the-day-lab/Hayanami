@@ -3,7 +3,7 @@
 use super::app::{App, CaptureAction};
 use super::dialogs::Modal;
 use super::state::{GRID_LINES_MAX, GRID_LINES_MIN, MAX_GRAPHS, OverlayMode};
-use super::subwin::SubKind;
+use super::subwin::{CaptureTarget, SubKind};
 use super::theme;
 use super::widgets::{column_combo, source_combo};
 use egui::{Align2, Button, Checkbox, ComboBox, Rect, TextEdit, Ui, UiBuilder, pos2, vec2};
@@ -187,7 +187,6 @@ impl App {
                 column_combo(ui, ("col", gi), row_hw - 8.0, names, &mut g.col)
             });
             let enabled = !g.outlier;
-            let mut changed = false;
             for (x, w, text, hint, en) in [
                 (th_x, th_w, &mut g.th_upper_text, "上限", enabled),
                 (th_lo_x, th_w, &mut g.th_lower_text, "下限", enabled),
@@ -196,7 +195,7 @@ impl App {
                 (ymin_x, ym_w, &mut g.ymin_text, "最小", true),
             ] {
                 let r = at(x, y, w, BTN_H);
-                let resp = place(ui, r, |ui| {
+                place(ui, r, |ui| {
                     ui.add_enabled(
                         en,
                         TextEdit::singleline(text)
@@ -205,10 +204,6 @@ impl App {
                             .desired_width(w - 4.0),
                     )
                 });
-                changed |= resp.changed();
-            }
-            if changed {
-                g.reparse_inputs();
             }
             y += BTN_H + 4.0;
         }
@@ -440,10 +435,14 @@ impl App {
                 self.export_data(false, ExportScope::VisibleGraphs);
             }
             if button(ui, at(bmp_x, y, bmp_w, BTN_H), "BMP保存") {
-                self.request_capture(None, CaptureAction::Bmp, self.graph_area);
+                self.request_capture(CaptureTarget::Main, CaptureAction::Bmp, self.graph_area);
             }
             if button(ui, at(clip_x, y, clip_w, BTN_H), "クリップボード転送") {
-                self.request_capture(None, CaptureAction::Clipboard, self.graph_area);
+                self.request_capture(
+                    CaptureTarget::Main,
+                    CaptureAction::Clipboard,
+                    self.graph_area,
+                );
             }
         }
     }
@@ -482,11 +481,15 @@ impl App {
         }
         y += 8.0;
         if button(ui, at(y), "BMP") {
-            self.request_capture(None, CaptureAction::Bmp, self.graph_area);
+            self.request_capture(CaptureTarget::Main, CaptureAction::Bmp, self.graph_area);
         }
         y += BTN_H + 4.0;
         if button(ui, at(y), "コピー") {
-            self.request_capture(None, CaptureAction::Clipboard, self.graph_area);
+            self.request_capture(
+                CaptureTarget::Main,
+                CaptureAction::Clipboard,
+                self.graph_area,
+            );
         }
     }
 }

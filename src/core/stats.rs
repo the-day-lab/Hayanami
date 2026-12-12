@@ -27,7 +27,6 @@ pub struct SelectionStats {
     pub slope: f64,
     pub intercept: f64,
     pub r_squared: f64,
-    pub has_change: bool,
     pub start_value: f64,
     pub end_value: f64,
     pub change: f64,
@@ -36,6 +35,13 @@ pub struct SelectionStats {
     pub end_time_ms: f64,
     pub raw_ts: Vec<f64>,
     pub raw_values: Vec<f64>,
+}
+
+impl SelectionStats {
+    /// 開始点から終了点への変化量を出せるか
+    pub fn has_change(&self) -> bool {
+        self.count >= 2
+    }
 }
 
 /// 選択範囲内のデータの統計を計算する。
@@ -71,17 +77,19 @@ pub fn calculate_selection_stats(
     let (sl, sr) = (sel.left.min(sel.right), sel.left.max(sel.right));
     let (st, sb) = (sel.top.min(sel.bottom), sel.top.max(sel.bottom));
 
-    let mut vals = Vec::new();
     let mut raw_ts = Vec::new();
     let mut raw_values = Vec::new();
     let mut sum_y = 0.0;
     let (mut min_v, mut max_v) = (f64::MAX, -f64::MAX);
-    let mut t0: Option<f64> = None;
-    let (mut t_last, mut start_value, mut end_value) = (0.0, 0.0, 0.0);
 
-    let values = &data.cols[col];
-    for (i, &ts) in data.ts.iter().enumerate() {
-        let v = values[i];
+    // 選択した横幅に入りうる時刻の行だけを調べる（座標の切り捨てがあるので前後に 2px の余裕）
+    let time_at = |x: f64| t_min + (x - plot.left) * t_range / gw;
+    let start = data.lower_bound(time_at(sl.max(plot.left) - 2.0));
+    let end = data
+        .upper_bound(time_at(sr.min(plot.right) + 2.0))
+        .max(start);
+
+    for (&ts, &v) in data.ts[start..end].iter().zip(&data.cols[col][start..end]) {
         if !v.is_finite() {
             continue;
         }
@@ -93,26 +101,20 @@ pub fn calculate_selection_stats(
         if x < sl || x > sr || y < st || y > sb {
             continue;
         }
-        t0.get_or_insert_with(|| {
-            start_value = v;
-            ts
-        });
-        t_last = ts;
-        end_value = v;
         raw_ts.push(ts);
         raw_values.push(v);
-        vals.push(v);
         min_v = min_v.min(v);
         max_v = max_v.max(v);
         sum_y += v;
     }
-    let count = vals.len();
-    let t0 = t0?;
+    let count = raw_values.len();
+    let (&t0, &t_last) = (raw_ts.first()?, raw_ts.last()?);
+    let (start_value, end_value) = (raw_values[0], raw_values[count - 1]);
     let avg = sum_y / count as f64;
-    let var: f64 = vals.iter().map(|v| (v - avg) * (v - avg)).sum();
+    let var: f64 = raw_values.iter().map(|v| (v - avg) * (v - avg)).sum();
     let std_dev = (var / count as f64).sqrt();
-    // 並びが変わるので、足し算を終えてから求める
-    let median = median_in_place(&mut vals);
+    // 中央値は並びを変えるので、複製で求める
+    let median = median_in_place(&mut raw_values.clone());
 
     let mut st_out = SelectionStats {
         count,
@@ -121,7 +123,6 @@ pub fn calculate_selection_stats(
         avg,
         median,
         std_dev,
-        has_change: count >= 2,
         start_value,
         end_value,
         change: end_value - start_value,
@@ -170,7 +171,7 @@ pub fn build_stats_text(graph_no: usize, column: &str, st: &SelectionStats) -> S
     m += &format!("  平均値: {}\r\n", f4(st.avg));
     m += &format!("  中央値: {}\r\n", f4(st.median));
     m += &format!("  標準偏差: {}\r\n\r\n", f4(st.std_dev));
-    if st.has_change {
+    if st.has_change() {
         m += "変化量（開始点→終了点）\r\n";
         m += &format!("  開始点: {}\r\n", f4(st.start_value));
         m += &format!("  終了点: {}\r\n", f4(st.end_value));
@@ -249,8 +250,6 @@ pub fn build_raw_data_text(summary: &str, column: &str, st: &SelectionStats) -> 
 pub struct RegionSnapshot {
     pub graph_idx: usize,
     pub column: String,
-    pub start_time: String,
-    pub end_time: String,
     pub stats: SelectionStats,
 }
 
@@ -265,8 +264,6 @@ impl RegionSnapshot {
         Self {
             graph_idx,
             column: column.to_string(),
-            start_time: format_timestamp_ms(st.start_time_ms),
-            end_time: format_timestamp_ms(st.end_time_ms),
             stats,
         }
     }
@@ -283,13 +280,17 @@ pub fn build_region_column_text(label: &str, r: &RegionSnapshot) -> String {
         r.column,
         st.count
     );
-    s += &format!("期間：\r\n{}\r\n～{}\r\n\r\n", r.start_time, r.end_time);
+    s += &format!(
+        "期間：\r\n{}\r\n～{}\r\n\r\n",
+        format_timestamp_ms(st.start_time_ms),
+        format_timestamp_ms(st.end_time_ms)
+    );
     s += &format!("平均値：{}\r\n", f4(st.avg));
     s += &format!("最大値：{}\r\n", f4(st.max));
     s += &format!("最小値：{}\r\n", f4(st.min));
     s += &format!("中央値：{}\r\n", f4(st.median));
     s += &format!("標準偏差：{}\r\n\r\n", f4(st.std_dev));
-    if st.has_change {
+    if st.has_change() {
         s += "変化量(開始→終了)\r\n";
         s += &format!("開始点：{}\r\n", f4(st.start_value));
         s += &format!("終了点：{}\r\n", f4(st.end_value));
@@ -367,7 +368,7 @@ pub fn build_comparison_text(a: &RegionSnapshot, b: &RegionSnapshot) -> String {
         "標準偏差の差分：\r\n{}\r\n\r\n",
         f4(sb.std_dev - sa.std_dev)
     );
-    if sa.has_change && sb.has_change {
+    if sa.has_change() && sb.has_change() {
         let d = sb.change - sa.change;
         c += &format!("変化量の差分：\r\n{}\r\n", f4(d));
         if sa.change.abs() > 1e-9 {
@@ -434,6 +435,44 @@ mod tests {
             bottom: 10.0,
         };
         assert!(calculate_selection_stats(&d, 0, plot, sel2, 0.0, 10000.0, 0.0, 10.0).is_none());
+    }
+
+    #[test]
+    fn narrowed_scan_finds_the_same_points() {
+        // 表示範囲の外にも点がある並びで、座標の切り捨てで端に入る点を落とさないことを確かめる
+        let n = 3000;
+        let ts: Vec<f64> = (0..n).map(|i| f64::from(i) * 7.0).collect();
+        let v = vec![5.0; n as usize];
+        let d = LogData::new("x".into(), ts.clone(), vec![v], vec!["v".into()]);
+        let plot = RectF {
+            left: 50.0,
+            top: 0.0,
+            right: 750.0,
+            bottom: 100.0,
+        };
+        let (t_min, t_max) = (1000.0, 15_000.0);
+        for (l, r) in [
+            (0.0, 50.0),
+            (50.0, 51.0),
+            (333.0, 334.0),
+            (749.0, 900.0),
+            (0.0, 900.0),
+        ] {
+            let sel = RectF {
+                left: l,
+                top: 0.0,
+                right: r,
+                bottom: 100.0,
+            };
+            let expected = ts
+                .iter()
+                .map(|t| plot.left + ((t - t_min) / (t_max - t_min) * 700.0).trunc())
+                .filter(|&x| x >= plot.left && x <= plot.right && x >= l && x <= r)
+                .count();
+            let got = calculate_selection_stats(&d, 0, plot, sel, t_min, t_max, 0.0, 10.0)
+                .map_or(0, |s| s.count);
+            assert_eq!(got, expected, "{l} {r}");
+        }
     }
 
     #[test]

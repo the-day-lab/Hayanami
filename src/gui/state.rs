@@ -124,16 +124,12 @@ pub struct GraphState {
     pub outlier: bool,
     /// 線の色の番号。並べ替えてもグラフと一緒に移動する
     pub color: usize,
-    // 入力欄の文字列と、解釈した値
+    // 入力欄の文字列（値は使うときに解釈する）
     pub th_upper_text: String,
     pub th_lower_text: String,
     pub movavg_text: String,
     pub ymin_text: String,
     pub ymax_text: String,
-    pub th_upper: Option<f64>,
-    pub th_lower: Option<f64>,
-    pub movavg: Option<usize>,
-    pub y_fixed: Option<(f64, f64)>,
 }
 
 impl Default for GraphState {
@@ -155,10 +151,6 @@ impl Default for GraphState {
             movavg_text: String::new(),
             ymin_text: String::new(),
             ymax_text: String::new(),
-            th_upper: None,
-            th_lower: None,
-            movavg: None,
-            y_fixed: None,
         }
     }
 }
@@ -179,31 +171,33 @@ impl GraphState {
         }
     }
 
-    /// しきい値欄の文字列を解釈する（空欄は無効、strtod で 1 文字でも読めれば有効）
-    pub fn parse_threshold(s: &str) -> Option<f64> {
+    /// 数値の欄を解釈する（空欄は無効、strtod で 1 文字でも読めれば有効）
+    fn parse_number(s: &str) -> Option<f64> {
         if s.is_empty() {
             return None;
         }
         text::strtod_prefix(s.as_bytes()).map(|(v, _)| v)
     }
 
-    /// 入力欄の文字列から値を作り直す
-    pub fn reparse_inputs(&mut self) {
-        self.th_upper = Self::parse_threshold(&self.th_upper_text);
-        self.th_lower = Self::parse_threshold(&self.th_lower_text);
-        self.movavg = if self.movavg_text.is_empty() {
-            None
-        } else {
-            let w = text::atoi(self.movavg_text.as_bytes());
-            (w >= 2).then_some(w as usize)
-        };
-        self.y_fixed = match (
-            Self::parse_threshold(&self.ymin_text),
-            Self::parse_threshold(&self.ymax_text),
-        ) {
-            (Some(lo), Some(hi)) if lo < hi => Some((lo, hi)),
-            _ => None,
-        };
+    pub fn th_upper(&self) -> Option<f64> {
+        Self::parse_number(&self.th_upper_text)
+    }
+
+    pub fn th_lower(&self) -> Option<f64> {
+        Self::parse_number(&self.th_lower_text)
+    }
+
+    /// 移動平均の区間数（2 以上）
+    pub fn movavg(&self) -> Option<usize> {
+        let w = text::atoi(self.movavg_text.as_bytes());
+        (w >= 2).then_some(w as usize)
+    }
+
+    /// 固定した Y 範囲（下限と上限の両方が入っているときだけ）
+    pub fn y_fixed(&self) -> Option<(f64, f64)> {
+        let lo = Self::parse_number(&self.ymin_text)?;
+        let hi = Self::parse_number(&self.ymax_text)?;
+        (lo < hi).then_some((lo, hi))
     }
 
     /// 「グラフ 1 は常に表示」を含めた可視判定

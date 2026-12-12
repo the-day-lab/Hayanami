@@ -222,18 +222,22 @@ pub fn format_timestamp_ms(ts_ms: f64) -> String {
     }
 }
 
-/// "YYYY/MM/DD HH:MM:SS.mmm"
-pub fn format_timestamp_full(ts_ms: f64) -> String {
-    if is_row_ts(ts_ms) {
-        return ts_to_row(ts_ms).to_string();
-    }
-    match split_ms(ts_ms) {
-        Some((tm, ms)) => format!(
-            "{:04}/{:02}/{:02} {:02}:{:02}:{:02}.{:03}",
-            tm.year, tm.mon, tm.mday, tm.hour, tm.min, tm.sec, ms
-        ),
-        None => "----/--/-- --:--:--.---".to_string(),
-    }
+/// "YYYY/MM/DD HH:MM:SS.mmm"（行番号軸なら行番号）を out の末尾に足す
+pub fn format_timestamp_full_into(out: &mut Vec<u8>, ts_ms: f64) {
+    use std::io::Write as _;
+    // Vec への書き込みは失敗しない
+    let _ = if is_row_ts(ts_ms) {
+        write!(out, "{}", ts_to_row(ts_ms))
+    } else {
+        match split_ms(ts_ms) {
+            Some((tm, ms)) => write!(
+                out,
+                "{:04}/{:02}/{:02} {:02}:{:02}:{:02}.{:03}",
+                tm.year, tm.mon, tm.mday, tm.hour, tm.min, tm.sec, ms
+            ),
+            None => write!(out, "----/--/-- --:--:--.---"),
+        }
+    };
 }
 
 /// X 軸ラベル用
@@ -356,7 +360,9 @@ mod tests {
     fn datetime_round_trip() {
         let ms = parse_datetime_to_ms(b"2026/09/14 12:34:56.789");
         assert_ne!(ms, 0.0);
-        assert_eq!(format_timestamp_full(ms), "2026/09/14 12:34:56.789");
+        let mut out = Vec::new();
+        format_timestamp_full_into(&mut out, ms);
+        assert_eq!(out, b"2026/09/14 12:34:56.789");
         assert_eq!(format_timestamp_ms(ms), "09/14 12:34:56.789");
         let ms2 = parse_datetime_to_ms(b"2026-09-14 12:34:56.789");
         assert_eq!(ms, ms2);

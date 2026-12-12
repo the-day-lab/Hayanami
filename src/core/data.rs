@@ -8,8 +8,23 @@
 use super::time::{is_row_ts, row_to_ts};
 use std::sync::OnceLock;
 
+/// 描画の間引きで使う、まとめて扱う行数
+pub const BLOCK_ROWS: usize = 256;
+
+/// 列の BLOCK_ROWS 行ぶんの要約（描くたびに全行を調べ直さないため）
+#[derive(Debug, Clone, Copy)]
+pub struct Block {
+    /// 値がある行の最小・最大（1 つもなければ min > max）
+    pub min: f64,
+    pub max: f64,
+    /// 先頭・末尾の行に値がない
+    pub first_missing: bool,
+    pub last_missing: bool,
+}
+
 #[derive(Debug, Default)]
 struct ColumnCache {
+    blocks: OnceLock<Vec<Block>>,
     y_range: OnceLock<(f64, f64)>,
     raw_min_max: OnceLock<(f64, f64)>,
     mean_std: OnceLock<(f64, f64)>,
@@ -85,18 +100,50 @@ impl LogData {
 
     /// 最も近い時刻の行
     pub fn find_nearest(&self, ts: f64) -> Option<usize> {
-        if self.ts.is_empty() {
-            return None;
-        }
-        let mut lo = self.lower_bound(ts).min(self.ts.len() - 1);
-        if lo > 0 {
-            let d0 = (self.ts[lo - 1] - ts).abs();
-            let d1 = (self.ts[lo] - ts).abs();
-            if d0 < d1 {
-                lo -= 1;
+        self.nearest_from(self.lower_bound(ts), ts)
+    }
+
+    /// 昇順の時刻の並びそれぞれに最も近い行（前の位置から進めるだけなので、1 件ずつ探すより速い）
+    pub fn nearest_rows<'a>(
+        &'a self,
+        times: &'a [f64],
+    ) -> impl Iterator<Item = Option<usize>> + 'a {
+        let mut lower = 0;
+        times.iter().map(move |&ts| {
+            while self.ts.get(lower).is_some_and(|&t| t < ts) {
+                lower += 1;
             }
+            self.nearest_from(lower, ts)
+        })
+    }
+
+    /// lower（ts 以上となる最初の行）とその手前のうち、近い方
+    fn nearest_from(&self, lower: usize, ts: f64) -> Option<usize> {
+        let mut i = lower.min(self.ts.len().checked_sub(1)?);
+        if i > 0 && (self.ts[i - 1] - ts).abs() < (self.ts[i] - ts).abs() {
+            i -= 1;
         }
-        Some(lo)
+        Some(i)
+    }
+
+    /// BLOCK_ROWS 行ごとの要約（端数の行は含まない）
+    pub fn blocks(&self, col: usize) -> &[Block] {
+        self.cache[col].blocks.get_or_init(|| {
+            self.cols[col]
+                .as_chunks::<BLOCK_ROWS>()
+                .0
+                .iter()
+                .map(|rows| {
+                    let finite = rows.iter().copied().filter(|v| v.is_finite());
+                    Block {
+                        min: finite.clone().fold(f64::MAX, f64::min),
+                        max: finite.fold(-f64::MAX, f64::max),
+                        first_missing: !rows[0].is_finite(),
+                        last_missing: !rows[BLOCK_ROWS - 1].is_finite(),
+                    }
+                })
+                .collect()
+        })
     }
 
     /// グラフ単体表示用の Y 範囲
@@ -322,6 +369,14 @@ mod tests {
         assert_eq!(d.lower_bound(10.0), 1);
         assert_eq!(d.upper_bound(10.0), 2);
         assert_eq!(d.display_name(), "a_001.log");
+    }
+
+    #[test]
+    fn nearest_rows_matches_one_by_one() {
+        let d = sample();
+        let times = [-5.0, 0.0, 4.0, 5.0, 14.0, 15.0, 30.0, 99.0];
+        let one: Vec<_> = times.iter().map(|&t| d.find_nearest(t)).collect();
+        assert_eq!(d.nearest_rows(&times).collect::<Vec<_>>(), one);
     }
 
     #[test]

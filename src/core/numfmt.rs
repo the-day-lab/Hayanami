@@ -1,5 +1,8 @@
 //! printf 互換の数値書式（%g・%f・%e）と、グラフ軸ラベルの桁数決定
 
+use std::fmt::Write as _;
+use std::io::Write as _;
+
 /// 指数部を C の printf と同じ「e+05」形式（符号付き・最低 2 桁）にする
 fn fix_exponent(s: &str) -> String {
     match s.find('e') {
@@ -130,66 +133,146 @@ pub fn fmt_e(v: f64, prec: usize) -> String {
 }
 
 /// 末尾の 0 と小数点を取り除く（%g の既定動作）
-fn strip_trailing_zeros(s: &str) -> String {
+fn strip_trailing_zeros(s: &str) -> &str {
     if !s.contains('.') {
-        return s.to_string();
+        return s;
     }
-    let t = s.trim_end_matches('0');
-    t.trim_end_matches('.').to_string()
+    s.trim_end_matches('0').trim_end_matches('.')
+}
+
+/// ヒープを使わない書式化の作業場所。CSV 出力は 1 欄ごとに呼ぶので確保しない
+/// （"{}" は f64 の最大値でも 309 文字）
+struct StackText {
+    buf: [u8; 400],
+    len: usize,
+}
+
+impl StackText {
+    fn new(args: std::fmt::Arguments) -> Self {
+        let mut s = Self {
+            buf: [0; 400],
+            len: 0,
+        };
+        // 収まる長さしか渡さないので失敗しない
+        let _ = s.write_fmt(args);
+        s
+    }
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len]).unwrap_or_default()
+    }
+}
+
+impl std::fmt::Write for StackText {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let end = self.len + s.len();
+        let Some(dst) = self.buf.get_mut(self.len..end) else {
+            return Err(std::fmt::Error);
+        };
+        dst.copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+/// 指数部 "e+05"
+fn push_exponent(out: &mut Vec<u8>, exp: i32) {
+    let sign = if exp < 0 { '-' } else { '+' };
+    // Vec への書き込みは失敗しない
+    let _ = write!(out, "e{sign}{:02}", exp.unsigned_abs());
 }
 
 /// printf("%.*g", prec, v)
 pub fn fmt_g(v: f64, prec: usize) -> String {
+    let mut out = Vec::new();
+    fmt_g_into(&mut out, v, prec);
+    // 書くのは ASCII だけ
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// fmt_g の結果を out の末尾に足す
+pub fn fmt_g_into(out: &mut Vec<u8>, v: f64, prec: usize) {
     if let Some(s) = special(v) {
-        return s;
+        out.extend_from_slice(s.as_bytes());
+        return;
     }
     let p = if prec == 0 { 1 } else { prec };
+    let negative = v.is_sign_negative();
     if v == 0.0 {
-        return if v.is_sign_negative() { "-0" } else { "0" }.to_string();
+        out.extend_from_slice(if negative { b"-0" } else { b"0" });
+        return;
     }
+    // 最短表記 "d.ddde5" を、数字の並びと指数に分ける
+    let short = StackText::new(format_args!("{:e}", v.abs()));
+    let (mant, e) = short.as_str().split_once('e').unwrap_or_default();
+    let x: i32 = e.parse().unwrap_or(0);
+    let mut digits = [0u8; 24];
+    let mut n = 0;
+    for c in mant.bytes().filter(|&c| c != b'.') {
+        digits[n] = c;
+        n += 1;
+    }
+    let digits = &digits[..n];
     // 速い道：最短表記の有効数字が p 桁以内なら丸めは起きないので、その数字をそのまま並べる
     // （CSV 出力のほとんどの値はここで済む）
-    let short = format!("{:e}", v.abs());
-    if let Some((mant, e)) = short.split_once('e')
-        && let Ok(x) = e.parse::<i32>()
-    {
-        let digits: String = mant.chars().filter(|c| *c != '.').collect();
-        if digits.len() <= p {
-            let sign = if v.is_sign_negative() { "-" } else { "" };
-            if x < -4 || x >= p as i32 {
-                let m = if digits.len() > 1 {
-                    format!("{}.{}", &digits[..1], &digits[1..])
-                } else {
-                    digits
-                };
-                return fix_exponent(&format!("{sign}{m}e{x}"));
-            }
-            let s = if x < 0 {
-                format!("0.{}{}", "0".repeat((-x - 1) as usize), digits)
-            } else {
-                let int_len = x as usize + 1;
-                if digits.len() <= int_len {
-                    format!("{}{}", digits, "0".repeat(int_len - digits.len()))
-                } else {
-                    format!("{}.{}", &digits[..int_len], &digits[int_len..])
-                }
-            };
-            return format!("{sign}{s}");
+    if n <= p {
+        if negative {
+            out.push(b'-');
         }
+        if x < -4 || x >= p as i32 {
+            out.push(digits[0]);
+            if n > 1 {
+                out.push(b'.');
+                out.extend_from_slice(&digits[1..]);
+            }
+            push_exponent(out, x);
+        } else if x < 0 {
+            out.extend_from_slice(b"0.");
+            out.resize(out.len() + (-x - 1) as usize, b'0');
+            out.extend_from_slice(digits);
+        } else {
+            let int_len = x as usize + 1;
+            if n <= int_len {
+                out.extend_from_slice(digits);
+                out.resize(out.len() + int_len - n, b'0');
+            } else {
+                out.extend_from_slice(&digits[..int_len]);
+                out.push(b'.');
+                out.extend_from_slice(&digits[int_len..]);
+            }
+        }
+        return;
     }
-    // 有効数字 p 桁に丸めたときの指数
-    let e_str = exp_half_away(v, p - 1);
-    let exp: i32 = e_str
-        .split('e')
-        .nth(1)
-        .and_then(|x| x.parse().ok())
-        .unwrap_or(0);
-    if exp < -4 || exp >= p as i32 {
-        let (mant, rest) = e_str.split_at(e_str.find('e').unwrap_or(e_str.len()));
-        fix_exponent(&format!("{}{}", strip_trailing_zeros(mant), rest))
+    // 有効数字 p 桁に丸める。ちょうど中間になりうる値だけ、精密な方で丸める
+    let tie = n == p + 1 && digits.ends_with(b"5");
+    let precise;
+    let plain;
+    let e_str = if tie {
+        precise = exp_half_away(v, p - 1);
+        precise.as_str()
     } else {
-        let decimals = (p as i32 - 1 - exp).max(0) as usize;
-        strip_trailing_zeros(&fixed_half_away(v, decimals))
+        plain = StackText::new(format_args!("{v:.*e}", p - 1));
+        plain.as_str()
+    };
+    let (mant, e) = e_str.split_once('e').unwrap_or((e_str, "0"));
+    let exp: i32 = e.parse().unwrap_or(0);
+    if exp < -4 || exp >= p as i32 {
+        out.extend_from_slice(strip_trailing_zeros(mant).as_bytes());
+        push_exponent(out, exp);
+        return;
+    }
+    let decimals = (p as i32 - 1 - exp).max(0) as usize;
+    let shortest = StackText::new(format_args!("{}", v.abs()));
+    let tie = shortest
+        .as_str()
+        .find('.')
+        .is_some_and(|d| shortest.len - d - 1 == decimals + 1 && shortest.as_str().ends_with('5'));
+    if tie {
+        let s = fixed_half_away(v, decimals);
+        out.extend_from_slice(strip_trailing_zeros(&s).as_bytes());
+    } else {
+        let s = StackText::new(format_args!("{v:.decimals$}"));
+        out.extend_from_slice(strip_trailing_zeros(s.as_str()).as_bytes());
     }
 }
 

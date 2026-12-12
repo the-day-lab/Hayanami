@@ -9,7 +9,7 @@ use super::state::{
 };
 use super::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
-use hayanami::core::data::LogData;
+use hayanami::core::data::{BLOCK_ROWS, Block, LogData};
 use hayanami::core::numfmt::{determine_axis_decimals_for_ticks, fmt_g, format_axis_number_fixed};
 use hayanami::core::text;
 use hayanami::core::time::{format_timestamp_axis, format_timestamp_ms, is_row_ts};
@@ -230,6 +230,15 @@ pub fn column_at(area: Rect, x: f32, ncols: usize) -> usize {
         .unwrap_or(ncols.saturating_sub(1))
 }
 
+/// 左から col 番目の列にある、表示中のグラフ
+pub fn visible_in_column(
+    graphs: &[GraphState],
+    count: usize,
+    col: usize,
+) -> impl Iterator<Item = usize> + '_ {
+    (0..count).filter(move |&i| graphs[i].is_visible(i) && column_of(graphs, count, i) == col)
+}
+
 /// 位置 p（画面座標）にあるグラフの番号。領域外なら最も近い列の端のグラフ
 pub fn graph_index_at(area: Rect, p: Pos2, graphs: &[GraphState], count: usize) -> usize {
     if count <= 1 {
@@ -238,10 +247,7 @@ pub fn graph_index_at(area: Rect, p: Pos2, graphs: &[GraphState], count: usize) 
     let col = column_at(area, p.x, column_count(graphs, count));
     let rel_y = p.y - area.top();
     let mut last = 0;
-    for gi in 0..count {
-        if !graphs[gi].is_visible(gi) || column_of(graphs, count, gi) != col {
-            continue;
-        }
+    for gi in visible_in_column(graphs, count, col) {
         last = gi;
         let (_, bottom) = row_y_range(area.height(), gi, graphs, count);
         if rel_y < bottom {
@@ -460,7 +466,7 @@ impl DrawState<'_> {
     /// 絶対値統一で重ねる線の Y 範囲（ti は重ね先）。固定していればその範囲、
     /// なければ重ね先と重ねた線を合わせた範囲
     fn absolute_scale(&self, ti: usize) -> Option<(f64, f64)> {
-        self.graphs[ti].y_fixed.or_else(|| {
+        self.graphs[ti].y_fixed().or_else(|| {
             let lines = std::iter::once(ti)
                 .chain(self.overlays_on(ti))
                 .filter_map(|gi| self.data_col(gi));
@@ -494,7 +500,7 @@ impl DrawState<'_> {
 
     /// グラフ gi の Y 範囲（手動固定 > 重ね表示 > 中央値基準）
     pub fn y_range(&self, gi: usize) -> (f64, f64) {
-        if let Some(r) = self.graphs[gi].y_fixed {
+        if let Some(r) = self.graphs[gi].y_fixed() {
             return r;
         }
         let Some((d, c)) = self.data_col(gi) else {
@@ -528,7 +534,7 @@ impl DrawState<'_> {
                 Some(mean - self.outlier_sigma * sd),
             );
         }
-        (g.th_upper, g.th_lower)
+        (g.th_upper(), g.th_lower())
     }
 }
 
@@ -558,36 +564,89 @@ struct Columns {
     broken: Vec<bool>,
 }
 
-/// (横位置の列, 値) の並びを、列ごとの最小・最大にまとめる。
+/// 値を横位置の列ごとの最小・最大にまとめていく。
 /// break_gaps なら、値がない所をはさんで次の列へ移るときに線を切る印を付ける
 /// （同じ列の中で終わる欠けは、画面では見分けられないので切らない）
-fn bin_columns(n: usize, samples: impl Iterator<Item = (usize, f64)>, break_gaps: bool) -> Columns {
-    let mut out = Columns {
-        min: vec![f64::MAX; n],
-        max: vec![-f64::MAX; n],
-        broken: vec![false; n],
-    };
-    let mut missing = false;
-    for (p, v) in samples {
-        if !v.is_finite() {
-            missing = break_gaps;
-            continue;
-        }
-        if missing {
-            // 列の最初の値でだけ決める（同じ列の中の欠けで、付けた印を消さない）
-            if out.min[p] == f64::MAX {
-                out.broken[p] = true;
-            }
-            missing = false;
-        }
-        if v < out.min[p] {
-            out.min[p] = v;
-        }
-        if v > out.max[p] {
-            out.max[p] = v;
+struct Binner {
+    out: Columns,
+    break_gaps: bool,
+    /// 直前の行に値がなかった
+    missing: bool,
+}
+
+impl Binner {
+    fn new(n: usize, break_gaps: bool) -> Self {
+        Self {
+            out: Columns {
+                min: vec![f64::MAX; n],
+                max: vec![-f64::MAX; n],
+                broken: vec![false; n],
+            },
+            break_gaps,
+            missing: false,
         }
     }
-    out
+
+    fn add(&mut self, p: usize, v: f64) {
+        if !v.is_finite() {
+            self.missing = self.break_gaps;
+            return;
+        }
+        self.add_range(p, v, v);
+    }
+
+    /// 全部の行が列 p に入る塊を足す（1 行ずつ足したのと同じ結果になる）
+    fn add_block(&mut self, p: usize, b: &Block) {
+        self.missing |= self.break_gaps && b.first_missing;
+        if b.min > b.max {
+            return;
+        }
+        self.add_range(p, b.min, b.max);
+        self.missing = self.break_gaps && b.last_missing;
+    }
+
+    fn add_range(&mut self, p: usize, min: f64, max: f64) {
+        if self.missing {
+            // 列の最初の値でだけ決める（同じ列の中の欠けで、付けた印を消さない）
+            if self.out.min[p] == f64::MAX {
+                self.out.broken[p] = true;
+            }
+            self.missing = false;
+        }
+        if min < self.out.min[p] {
+            self.out.min[p] = min;
+        }
+        if max > self.out.max[p] {
+            self.out.max[p] = max;
+        }
+    }
+
+    /// 行 rows を足す。列をまたがない塊は要約で済ませる
+    fn add_rows(
+        &mut self,
+        rows: std::ops::Range<usize>,
+        ts: &[f64],
+        values: &[f64],
+        blocks: &[Block],
+        column: impl Fn(f64) -> usize,
+    ) {
+        let mut i = rows.start;
+        while i < rows.end {
+            if i.is_multiple_of(BLOCK_ROWS)
+                && i + BLOCK_ROWS <= rows.end
+                && let Some(b) = blocks.get(i / BLOCK_ROWS)
+            {
+                let p = column(ts[i]);
+                if column(ts[i + BLOCK_ROWS - 1]) == p {
+                    self.add_block(p, b);
+                    i += BLOCK_ROWS;
+                    continue;
+                }
+            }
+            self.add(column(ts[i]), values[i]);
+            i += 1;
+        }
+    }
 }
 
 /// 1 系列を折れ線で描く（ピクセル列ごとの最小・最大に間引く）。
@@ -598,6 +657,7 @@ pub fn draw_line_series(
     gr: Rect,
     data: &LogData,
     values: &[f64],
+    blocks: &[Block],
     t_min: f64,
     t_max: f64,
     v_min: f64,
@@ -620,15 +680,12 @@ pub fn draw_line_series(
     let n = gw as usize + 1;
     let px_per_ms = gw as f64 / t_range;
     let start = data.lower_bound(t_min);
-    let samples = data.ts[start..]
-        .iter()
-        .zip(&values[start..])
-        .take_while(|&(&ts, _)| ts <= t_max)
-        .map(|(&ts, &v)| {
-            let p = (((ts - t_min) * px_per_ms) as i64).clamp(0, gw) as usize;
-            (p, v)
-        });
-    let px_cols = bin_columns(n, samples, break_gaps);
+    let end = data.upper_bound(t_max).max(start);
+    let mut bins = Binner::new(n, break_gaps);
+    bins.add_rows(start..end, &data.ts, values, blocks, |ts| {
+        (((ts - t_min) * px_per_ms) as i64).clamp(0, gw) as usize
+    });
+    let px_cols = bins.out;
     let th_up = upper.map(|t| to_screen_y(t, v_min, v_range, gr));
     let th_lo = lower.map(|t| to_screen_y(t, v_min, v_range, gr));
     let colored = th_up.is_some() || th_lo.is_some();
@@ -779,11 +836,11 @@ pub fn diff_values(a: &LogData, ca: usize, b: &LogData, cb: usize) -> (Vec<f64>,
     let comparable = a.is_row_axis() == b.is_row_axis();
     let mut lo = f64::MAX;
     let mut hi = -f64::MAX;
-    let vals: Vec<f64> = (0..a.count())
-        .map(|i| {
-            let va = a.cols[ca][i];
-            let vb = b
-                .find_nearest(a.ts[i])
+    let vals: Vec<f64> = b
+        .nearest_rows(&a.ts)
+        .zip(&a.cols[ca])
+        .map(|(nearest, &va)| {
+            let vb = nearest
                 .filter(|_| comparable)
                 .map_or(f64::NAN, |j| b.cols[cb][j]);
             let d = if va.is_finite() && vb.is_finite() {
@@ -922,6 +979,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         gr,
         data,
         &data.cols[col],
+        data.blocks(col),
         t_min,
         t_max,
         v_min,
@@ -933,13 +991,14 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     );
 
     // 移動平均線
-    if let Some(window) = st.graphs[gi].movavg {
+    if let Some(window) = st.graphs[gi].movavg() {
         let vals = cached_movavg(&mut caches.movavg[gi], data, col, window);
         draw_line_series(
             c,
             gr,
             data,
             &vals,
+            &[],
             t_min,
             t_max,
             v_min,
@@ -973,6 +1032,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
                 gr,
                 da,
                 &dv.values,
+                &[],
                 t_min,
                 t_max,
                 dv.min,
@@ -1177,6 +1237,7 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
             gr,
             d,
             &d.cols[*col],
+            d.blocks(*col),
             *a,
             *b,
             lo,
@@ -1515,7 +1576,41 @@ mod tests {
     use super::*;
 
     fn run(samples: &[(usize, f64)], break_gaps: bool) -> Vec<bool> {
-        bin_columns(4, samples.iter().copied(), break_gaps).broken
+        let mut bins = Binner::new(4, break_gaps);
+        for &(p, v) in samples {
+            bins.add(p, v);
+        }
+        bins.out.broken
+    }
+
+    #[test]
+    fn block_summaries_give_the_same_columns() {
+        let n = 20_000;
+        // 欠けが塊の境目や中、塊全体にかかるようにする
+        let v: Vec<f64> = (0..n)
+            .map(|i| {
+                let gap = i % 1000 < 3 || (5000..6000).contains(&i) || i % 511 == 0;
+                if gap {
+                    f64::NAN
+                } else {
+                    f64::from((i * 37) % 101)
+                }
+            })
+            .collect();
+        let d = data(0.0, &v);
+        for (t_min, t_max, width) in [(0.0, 2.0e7, 7), (123_000.0, 9.0e6, 40), (0.0, 2.0e7, 900)] {
+            for break_gaps in [false, true] {
+                let bins = |blocks: &[Block]| {
+                    let mut b = Binner::new(width + 1, break_gaps);
+                    let rows = d.lower_bound(t_min)..d.upper_bound(t_max);
+                    b.add_rows(rows, &d.ts, &d.cols[0], blocks, |t| {
+                        ((t - t_min) / (t_max - t_min) * width as f64) as usize
+                    });
+                    (b.out.min, b.out.max, b.out.broken)
+                };
+                assert_eq!(bins(d.blocks(0)), bins(&[]));
+            }
+        }
     }
 
     #[test]
@@ -1727,7 +1822,8 @@ mod tests {
     fn fixed_y_range_applies_to_overlaid_lines_too() {
         let (sources, mut graphs) = merged(0.0);
         let settings = DisplaySettings::default();
-        graphs[0].y_fixed = Some((0.0, 1000.0));
+        graphs[0].ymin_text = "0".into();
+        graphs[0].ymax_text = "1000".into();
         let st = state(&sources, &graphs, &settings);
         assert_eq!(st.absolute_scale(0), Some((0.0, 1000.0)));
     }
