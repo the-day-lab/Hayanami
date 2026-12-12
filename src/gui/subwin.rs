@@ -203,17 +203,14 @@ impl App {
 
     /// そのソースを表示している先頭のグラフの表示範囲。なければソースの全範囲
     fn resolve_range(&self, src_idx: usize, d: &LogData) -> (f64, f64) {
-        let first = self
-            .graphs
-            .iter()
-            .take(self.graph_count)
-            .find(|g| g.src == Some(src_idx) && g.col.is_some());
-        if let Some(g) = first
-            && g.view_max > g.view_min
-        {
-            return (g.view_min, g.view_max);
-        }
-        (d.first_ts().unwrap_or(0.0), d.last_ts().unwrap_or(0.0))
+        let st = self.draw_state();
+        let first = (0..self.graph_count).find(|&gi| {
+            let g = &self.graphs[gi];
+            g.src == Some(src_idx) && g.col.is_some() && st.is_drawn(gi)
+        });
+        first
+            .and_then(|gi| st.effective_range(gi))
+            .unwrap_or_else(|| (d.first_ts().unwrap_or(0.0), d.last_ts().unwrap_or(0.0)))
     }
 
     pub fn show_sub_windows(&mut self, ctx: &egui::Context) {
@@ -850,7 +847,13 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
     let (aw, ah) = (area.width().trunc(), area.height().trunc());
     if r.points.len() > 3000 {
         // 点が多いときは 3×3 の点を画像に打ってまとめて描く
-        let key = format!("{:?}{}{}", area, r.points.len(), w.generation);
+        let key = format!(
+            "{:?}{}{}{}",
+            area,
+            r.points.len(),
+            w.generation,
+            theme::is_dark()
+        );
         if w.dense_tex.as_ref().is_none_or(|(k, _)| *k != key) {
             let (iw, ih) = (aw as usize, ah as usize);
             let mut img = egui::ColorImage::filled([iw, ih], Color32::TRANSPARENT);

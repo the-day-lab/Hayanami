@@ -226,6 +226,8 @@ impl App {
             diff_enabled: self.diff_enabled,
             diff_a: self.diff_a,
             diff_b: self.diff_b,
+            sync_time: self.sync_time,
+            sync_timescale: self.sync_timescale,
             grid_x: self.grid_x,
             grid_y: self.grid_y,
         }
@@ -266,10 +268,16 @@ impl App {
             platform::warn("ソースの最大数（32）に達しました。");
             return;
         }
-        for group in group_files(files) {
-            if self.sources.len() >= MAX_SOURCES {
-                break;
-            }
+        let mut groups = group_files(files);
+        let room = MAX_SOURCES - self.sources.len();
+        if groups.len() > room {
+            platform::warn(&format!(
+                "ソースの最大数（{MAX_SOURCES}）を超えるため、{}件は読み込みませんでした。",
+                groups.len() - room
+            ));
+            groups.truncate(room);
+        }
+        for group in groups {
             let id = self.next_source_id;
             self.next_source_id += 1;
             self.sources.push(Source { id, data: None });
@@ -405,7 +413,7 @@ impl App {
             platform::info("読み込み済みのデータがありません。");
             return false;
         }
-        if self.import.is_busy() {
+        if self.import.is_busy() || self.import.zip_info().is_some() {
             platform::warn(
                 "データ読み込み中はデータ整理を開けません。\n読み込み完了後に再度お試しください。",
             );
@@ -429,7 +437,7 @@ impl App {
         let st = self.draw_state();
         (0..self.graph_count).find_map(|gi| {
             let g = &self.graphs[gi];
-            if g.src.is_none() || g.col.is_none() {
+            if !g.is_visible(gi) || g.src.is_none() || g.col.is_none() {
                 return None;
             }
             Some(
@@ -483,15 +491,13 @@ impl App {
             ExportScope::VisibleGraphs => {
                 let st = self.draw_state();
                 for (gi, g) in self.graphs.iter().take(self.graph_count).enumerate() {
-                    let Some((d, col)) = st.data_col(gi) else {
+                    let Some((d, col)) = st.data_col(gi).filter(|_| st.is_drawn(gi)) else {
                         continue;
                     };
                     if d.count() == 0 {
                         continue;
                     }
-                    let range = st
-                        .range_with_fallback(gi)
-                        .unwrap_or((g.view_min, g.view_max));
+                    let range = st.effective_range(gi).unwrap_or((g.view_min, g.view_max));
                     let blk = ExportBlock::new(d.clone(), vec![col], Some(range));
                     if blk.len > 0 {
                         blocks.push(blk);

@@ -139,18 +139,17 @@ pub fn parse_datetime_to_ms(s: &[u8]) -> f64 {
             *c = b' ';
         }
     }
-    // 書式 "%d %d %d %d:%d:%d.%d"
+    // 書式 "%d %d %d %d:%d:%d"
     let mut p = 0;
-    let mut vals = [0i64; 7];
+    let mut vals = [0i64; 6];
     let mut n = 0;
-    let seps: [Option<u8>; 7] = [
+    let seps: [Option<u8>; 6] = [
         None,
         Some(b' '),
         Some(b' '),
         Some(b' '),
         Some(b':'),
         Some(b':'),
-        Some(b'.'),
     ];
     for (i, sep) in seps.iter().enumerate() {
         match sep {
@@ -176,9 +175,22 @@ pub fn parse_datetime_to_ms(s: &[u8]) -> f64 {
         return 0.0;
     }
     match civil_to_secs(vals[0], vals[1], vals[2], vals[3], vals[4], vals[5]) {
-        Some(secs) => secs as f64 * 1000.0 + vals[6] as f64,
+        Some(secs) => secs as f64 * 1000.0 + fraction_ms(&tmp[p..]),
         None => 0.0,
     }
+}
+
+/// 秒の後ろの ".ddd" をミリ秒にする。桁数は問わない（".5" は 500、".123456" は 123.456）
+fn fraction_ms(rest: &[u8]) -> f64 {
+    let Some(digits) = rest.strip_prefix(b".") else {
+        return 0.0;
+    };
+    let (mut value, mut scale) = (0u64, 1u64);
+    for &c in digits.iter().take_while(|c| c.is_ascii_digit()).take(9) {
+        value = value * 10 + u64::from(c - b'0');
+        scale *= 10;
+    }
+    (value * 1000) as f64 / scale as f64
 }
 
 /// ミリ秒 → (秒の Tm, ミリ秒部分 0〜999)。C の (time_t)(ms / 1000.0) と同じく 0 方向へ切り捨てる
@@ -373,5 +385,19 @@ mod tests {
         assert_eq!(strftime("%Y/%#m/%#d %#H:%M:%S", &tm), "2026/9/4 3:05:07");
         assert_eq!(strftime("%M:%S", &tm), "05:07");
         assert_eq!(strftime("%a %b %j %%", &tm), "Fri Sep 247 %");
+    }
+
+    #[test]
+    fn fraction_digits_are_decimals_of_a_second() {
+        let base = parse_datetime_to_ms(b"2026/01/01 00:00:00");
+        for (s, ms) in [
+            (".5", 500.0),
+            (".05", 50.0),
+            (".123", 123.0),
+            (".123456", 123.456),
+        ] {
+            let t = parse_datetime_to_ms(format!("2026/01/01 00:00:00{s}").as_bytes());
+            assert!((t - base - ms).abs() < 0.001, "{s}: {}", t - base);
+        }
     }
 }

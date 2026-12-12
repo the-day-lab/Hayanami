@@ -251,6 +251,7 @@ impl App {
             return;
         };
         self.set_view_same_axis(0, a, b);
+        self.view_changed = true;
     }
 
     /// 基準グラフと横軸の種類が同じ全グラフの表示範囲をそろえる
@@ -279,6 +280,7 @@ impl App {
                 self.graphs[gi].view_max = c + span / 2.0;
             }
         }
+        self.view_changed = true;
     }
 
     /// 指定位置（グラフ幅に対する割合）を中心に factor 倍ズームする
@@ -360,38 +362,10 @@ impl App {
             win32::beep();
             return;
         }
-        let g = &self.graphs[gi];
-        if g.th_upper.is_none() && g.th_lower.is_none() {
-            win32::beep();
-            return;
-        }
-        let (upper, lower) = (g.th_upper, g.th_lower);
-        let st = self.draw_state();
-        let Some((d, col)) = st.data_col(gi) else {
+        let Some((ts, span)) = self.draw_state().next_breach(gi, forward) else {
             win32::beep();
             return;
         };
-        let Some((a, b)) = st.range_with_fallback(gi) else {
-            win32::beep();
-            return;
-        };
-        let span = b - a;
-        let breach = |v: f64| upper.is_some_and(|u| v > u) || lower.is_some_and(|l| v < l);
-        let vals = &d.cols[col];
-        let found = if forward {
-            let from = d.upper_bound(b);
-            (from..d.count()).find(|&i| vals[i].is_finite() && breach(vals[i]))
-        } else {
-            let from = d.lower_bound(a);
-            (0..from)
-                .rev()
-                .find(|&i| vals[i].is_finite() && breach(vals[i]))
-        };
-        let Some(i) = found else {
-            win32::beep();
-            return;
-        };
-        let ts = d.ts[i];
         let (nmin, nmax) = (ts - span / 2.0, ts + span / 2.0);
         if self.sync_time {
             self.set_view_same_axis(gi, nmin, nmax);
@@ -523,7 +497,7 @@ impl App {
 
         // --- 本体（変化がなければキャッシュを使う） ---
         let key = format!(
-            "{area:?}{ppp}{:?}{:?}{:?}{:?}{}{}{}{}{}{}{}{:?}{}",
+            "{area:?}{ppp}{:?}{:?}{:?}{:?}{}{}{}{}{}{}{}{}{}{}",
             self.sources
                 .iter()
                 .map(|s| (s.id, s.data.is_some()))
@@ -538,7 +512,8 @@ impl App {
             self.diff_b,
             self.grid_x,
             self.grid_y,
-            (),
+            self.sync_time,
+            self.sync_timescale,
             super::theme::is_dark()
         );
         let cached = self.shape_cache.as_ref().is_some_and(|(k, _)| *k == key);
@@ -705,7 +680,8 @@ impl App {
                 .min(rz.bottom - GRAPH_ROW_MIN_PX);
             let pair = self.graphs[rz.i].height_ratio + self.graphs[rz.j].height_ratio;
             let total = rz.bottom - rz.top;
-            if total > 0.0 {
+            // 2 行分の最小の高さがないときは動かさない（配分が負になる）
+            if total >= GRAPH_ROW_MIN_PX * 2.0 {
                 let frac = f64::from((nb - rz.top) / total);
                 let (i, j) = (rz.i, rz.j);
                 self.graphs[i].height_ratio = pair * frac;
@@ -722,7 +698,9 @@ impl App {
                     if let Some(Some((a, b))) = dr.start.get(dr.gi) {
                         let dt = (b - a) * (-dx) / pw;
                         for gi in 0..self.graph_count {
-                            updates.push((gi, a + dt, b + dt));
+                            if self.same_axis(dr.gi, gi) {
+                                updates.push((gi, a + dt, b + dt));
+                            }
                         }
                     }
                 } else {

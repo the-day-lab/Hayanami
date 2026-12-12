@@ -73,7 +73,7 @@ pub fn calculate_selection_stats(
     let mut vals = Vec::new();
     let mut raw_ts = Vec::new();
     let mut raw_values = Vec::new();
-    let (mut sum_x, mut sum_y, mut sum_xy, mut sum_xx, mut sum_yy) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut sum_x, mut sum_y) = (0.0, 0.0);
     let (mut min_v, mut max_v) = (f64::MAX, -f64::MAX);
     let mut t0: Option<f64> = None;
     let (mut t_last, mut start_value, mut end_value) = (0.0, 0.0, 0.0);
@@ -106,9 +106,6 @@ pub fn calculate_selection_stats(
         max_v = max_v.max(v);
         sum_x += ex;
         sum_y += v;
-        sum_xy += ex * v;
-        sum_xx += ex * ex;
-        sum_yy += v * v;
     }
     let count = vals.len();
     let t0 = t0?;
@@ -141,15 +138,23 @@ pub fn calculate_selection_stats(
         ..Default::default()
     };
     if count >= 2 {
-        let n = count as f64;
-        let denom = n * sum_xx - sum_x * sum_x;
-        if denom.abs() > 1e-12 {
-            st_out.slope = (n * sum_xy - sum_x * sum_y) / denom;
-            st_out.intercept = (sum_y - st_out.slope * sum_x) / n;
-            let denom_r = (n * sum_xx - sum_x * sum_x) * (n * sum_yy - sum_y * sum_y);
-            if denom_r > 1e-12 {
-                let r = (n * sum_xy - sum_x * sum_y) / denom_r.sqrt();
-                st_out.r_squared = r * r;
+        // 平均との差で計算する（2 乗の合計どうしを引くと、値が大きく変化が小さい列で桁落ちする）
+        let mean_x = sum_x / count as f64;
+        let (mut sxx, mut sxy, mut syy) = (0.0, 0.0, 0.0);
+        for (&ts, &v) in st_out.raw_ts.iter().zip(&st_out.raw_values) {
+            let (dx, dy) = ((ts - t0) / 1000.0 - mean_x, v - avg);
+            sxx += dx * dx;
+            sxy += dx * dy;
+            syy += dy * dy;
+        }
+        if sxx > 1e-12 {
+            // 値がすべて同じときは、丸め誤差を傾きや R^2 にしない
+            if max_v > min_v {
+                st_out.slope = sxy / sxx;
+                st_out.intercept = avg - st_out.slope * mean_x;
+                st_out.r_squared = sxy * sxy / (sxx * syy);
+            } else {
+                st_out.intercept = min_v;
             }
             st_out.has_regression = true;
         }
@@ -439,5 +444,22 @@ mod tests {
             bottom: 10.0,
         };
         assert!(calculate_selection_stats(&d, 0, plot, sel2, 0.0, 10000.0, 0.0, 10.0).is_none());
+    }
+
+    #[test]
+    fn r_squared_survives_a_large_offset() {
+        let ts: Vec<f64> = (0..100).map(|i| f64::from(i) * 1000.0).collect();
+        let v: Vec<f64> = (0..100).map(|i| 1.0e9 + f64::from(i) * 0.001).collect();
+        let d = LogData::new("x".into(), ts, vec![v], vec!["v".into()]);
+        let r = RectF {
+            left: 0.0,
+            top: 0.0,
+            right: 1000.0,
+            bottom: 1000.0,
+        };
+        let (lo, hi) = (1.0e9, 1.0e9 + 0.1);
+        let st = calculate_selection_stats(&d, 0, r, r, 0.0, 99_000.0, lo, hi).unwrap();
+        assert!((st.slope - 0.001).abs() < 1e-6, "{}", st.slope);
+        assert!((st.r_squared - 1.0).abs() < 1e-6, "{}", st.r_squared);
     }
 }

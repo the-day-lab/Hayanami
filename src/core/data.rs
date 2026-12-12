@@ -235,7 +235,20 @@ pub fn columns_match(a: &LogData, b: &LogData) -> bool {
     a.names == b.names && a.is_row_axis() == b.is_row_axis()
 }
 
-/// 指定の順にレコードを連結した新しいデータ
+/// 時刻が昇順でなければ、行ごと並べ替える（同じ時刻の行は元の順。描画・検索は昇順が前提）
+pub fn sort_by_time(ts: &mut Vec<f64>, cols: &mut [Vec<f64>]) {
+    if ts.is_sorted() {
+        return;
+    }
+    let mut order: Vec<usize> = (0..ts.len()).collect();
+    order.sort_by(|&a, &b| ts[a].total_cmp(&ts[b]));
+    *ts = order.iter().map(|&i| ts[i]).collect();
+    for col in cols {
+        *col = order.iter().map(|&i| col[i]).collect();
+    }
+}
+
+/// 指定の順にレコードを連結し、時刻の昇順にした新しいデータ
 pub fn merge_sources(parts: &[&LogData]) -> Option<LogData> {
     let first = parts.first()?;
     let total: usize = parts.iter().map(|p| p.count()).sum();
@@ -249,11 +262,13 @@ pub fn merge_sources(parts: &[&LogData]) -> Option<LogData> {
             col.extend_from_slice(&p.cols[c]);
         }
     }
-    // 行番号軸は連結すると番号が戻るため、通し番号に振り直す（時刻は昇順が前提）
+    // 行番号軸は連結すると番号が戻るため、指定の順のまま通し番号に振り直す
     if first.is_row_axis() {
         for (i, t) in ts.iter_mut().enumerate() {
             *t = row_to_ts(i + 1);
         }
+    } else {
+        sort_by_time(&mut ts, &mut cols);
     }
     Some(LogData::new(
         union_filepath(&first.filepath),
@@ -314,5 +329,22 @@ mod tests {
         assert_eq!(d.raw_min_max(0), (1.0, 100.0));
         let (m, s) = compute_mean_std([1.0, 3.0].into_iter());
         assert_eq!((m, s), (2.0, 1.0));
+    }
+
+    #[test]
+    fn merged_data_is_in_time_order() {
+        let part = |t0: f64| {
+            LogData::new(
+                "a".into(),
+                vec![t0, t0 + 10.0],
+                vec![vec![t0, t0 + 10.0]],
+                vec!["v".into()],
+            )
+        };
+        let (old, new) = (part(100.0), part(200.0));
+        // 新しい方を先に指定しても、時刻は昇順になる
+        let m = merge_sources(&[&new, &old]).unwrap();
+        assert_eq!(m.ts, vec![100.0, 110.0, 200.0, 210.0]);
+        assert_eq!(m.cols[0], m.ts);
     }
 }

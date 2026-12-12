@@ -271,9 +271,12 @@ pub fn compute_fft(
     }
     let fs = (n - 1) as f64 / duration;
     let mut interp = Vec::with_capacity(n);
-    let (mut mean, mut last) = (0.0, 0.0);
-    for i in 0..n {
-        let mut v = d.cols[col][start + i];
+    let section = &d.cols[col][start..start + n];
+    // 先頭の欠損には直前の値がないため、区間で最初の値を使う（0 にすると段差ができる）
+    let first = section.iter().copied().find(|v| v.is_finite());
+    let (mut mean, mut last) = (0.0, first.unwrap_or(0.0));
+    for &value in section {
+        let mut v = value;
         if !v.is_finite() {
             v = last;
         } else {
@@ -369,5 +372,16 @@ mod tests {
         assert_eq!(s.points.len(), 10);
         assert!((s.slope - 2.0).abs() < 1e-12);
         assert!((s.intercept - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn leading_gap_does_not_add_a_step_to_fft() {
+        let ts: Vec<f64> = (0..64).map(|i| f64::from(i) * 10.0).collect();
+        let v: Vec<f64> = (0..64)
+            .map(|i| if i < 5 { f64::NAN } else { 1000.0 })
+            .collect();
+        let d = LogData::new("x".into(), ts, vec![v], vec!["v".into()]);
+        let r = compute_fft(&d, 0, 0, 64, FftWindow::Rect).unwrap();
+        assert!(r.max_amp < 1e-6, "{}", r.max_amp);
     }
 }

@@ -13,7 +13,7 @@ use hayanami::core::data::LogData;
 use hayanami::core::numfmt::{determine_axis_decimals_for_ticks, fmt_g, format_axis_number_fixed};
 use hayanami::core::text;
 use hayanami::core::time::{format_timestamp_axis, format_timestamp_ms, is_row_ts};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 // グラフの余白
 /// 並べ替えのつまみと挿入位置の色
@@ -304,7 +304,7 @@ pub fn plot_rect(row: Rect) -> Rect {
 
 /// 差分(A-B)の値（A の各行の時刻で B の最近傍との差）
 pub struct DiffValues {
-    pub key: (usize, usize, usize, usize),
+    pub key: (CacheKey, CacheKey),
     pub values: Arc<Vec<f64>>,
     pub min: f64,
     pub max: f64,
@@ -312,8 +312,21 @@ pub struct DiffValues {
 
 /// 移動平均（グラフごと）
 pub struct MovAvgValues {
-    pub key: (usize, usize, usize),
+    pub key: (CacheKey, usize),
     pub values: Arc<Vec<f64>>,
+}
+
+/// どのデータのどの列から計算したか。弱参照を持つ間はそのアドレスが別のデータに使われないため、
+/// データを消して読み直したあとに前の値を返すことがない
+pub struct CacheKey(Weak<LogData>, usize);
+
+impl CacheKey {
+    fn new(data: &Arc<LogData>, col: usize) -> Self {
+        Self(Arc::downgrade(data), col)
+    }
+    fn is(&self, data: &Arc<LogData>, col: usize) -> bool {
+        std::ptr::eq(self.0.as_ptr(), Arc::as_ptr(data)) && self.1 == col
+    }
 }
 
 /// 描画で使う計算結果のキャッシュ（ソース・列・区間が変わるまで使い回す）
@@ -334,6 +347,8 @@ pub struct DrawState<'a> {
     pub diff_enabled: bool,
     pub diff_a: usize,
     pub diff_b: usize,
+    pub sync_time: bool,
+    pub sync_timescale: bool,
     pub grid_x: usize,
     pub grid_y: usize,
 }
@@ -360,6 +375,73 @@ impl DrawState<'_> {
         let d = self.data_of(gi)?;
         let (a, b) = (d.first_ts()?, d.last_ts()?);
         (b > a).then_some((a, b))
+    }
+
+    /// 描画・出力で使うグラフ gi の表示範囲
+    ///
+    /// 非表示にして重ねたグラフは直接操作できないので、重ね先のズーム・パンに合わせる。
+    /// 日時同期中は同じ日時、時間スケール同期中は同じ幅、それ以外はデータ内の同じ割合の区間
+    pub fn effective_range(&self, gi: usize) -> Option<(f64, f64)> {
+        let g = &self.graphs[gi];
+        let to = g.overlay_to;
+        if g.is_visible(gi) || !g.overlay || to == gi || to >= self.graph_count {
+            return self.range_with_fallback(gi);
+        }
+        let full = |i: usize| {
+            let d = self.data_of(i)?;
+            let (a, b) = (d.first_ts()?, d.last_ts()?);
+            (b > a).then_some((a, b, d.is_row_axis()))
+        };
+        let (Some((a, b, rows)), Some((ta, tb, target_rows))) = (full(gi), full(to)) else {
+            return self.range_with_fallback(gi);
+        };
+        let target = &self.graphs[to];
+        let (min, max) = (target.view_min, target.view_max);
+        if max <= min {
+            return Some((a, b));
+        }
+        Some(if self.sync_time && rows == target_rows {
+            (min, max)
+        } else if self.sync_timescale {
+            (a + (min - ta), a + (min - ta) + (max - min))
+        } else {
+            let k = (b - a) / (tb - ta);
+            (a + (min - ta) * k, a + (max - ta) * k)
+        })
+    }
+
+    /// グラフ gi の線が画面に出ているか
+    pub fn is_drawn(&self, gi: usize) -> bool {
+        let g = &self.graphs[gi];
+        let to = g.overlay_to;
+        g.is_visible(gi)
+            || (g.overlay && to != gi && to < self.graph_count && self.graphs[to].is_visible(to))
+    }
+
+    /// 絶対値統一で重ねる線の Y 範囲（ti は重ね先）
+    fn absolute_scale(&self, ti: usize) -> Option<(f64, f64)> {
+        self.graphs[ti]
+            .y_fixed
+            .or_else(|| self.absolute_overlay_range(ti, self.data_col(ti)))
+    }
+
+    /// 表示範囲の先（forward）か手前で、しきい値を超える最初の点。戻り値は（時刻, 表示幅）
+    pub fn next_breach(&self, gi: usize, forward: bool) -> Option<(f64, f64)> {
+        let (upper, lower) = self.thresholds(gi);
+        if upper.is_none() && lower.is_none() {
+            return None;
+        }
+        let (d, col) = self.data_col(gi)?;
+        let (a, b) = self.range_with_fallback(gi)?;
+        let breach = |v: f64| upper.is_some_and(|u| v > u) || lower.is_some_and(|l| v < l);
+        let vals = &d.cols[col];
+        let hit = |i: &usize| vals[*i].is_finite() && breach(vals[*i]);
+        let found = if forward {
+            (d.upper_bound(b)..d.count()).find(hit)
+        } else {
+            (0..d.lower_bound(a)).rev().find(hit)
+        };
+        Some((d.ts[found?], b - a))
     }
 
     /// グラフ ti へ重ねているグラフの番号
@@ -709,10 +791,33 @@ pub fn diff_values(a: &LogData, ca: usize, b: &LogData, cb: usize) -> (Vec<f64>,
             d
         })
         .collect();
-    if lo <= hi {
+    if lo < hi {
         (vals, lo, hi)
+    } else if lo == hi {
+        // 差がどこも同じ（同じデータなら 0）でも、中央に線が出るように幅を持たせる
+        (vals, lo - 1.0, hi + 1.0)
     } else {
         (vals, -1.0, 1.0)
+    }
+}
+
+/// 移動平均の値（同じデータ・列・区間なら使い回す）
+fn cached_movavg(
+    slot: &mut Option<MovAvgValues>,
+    data: &Arc<LogData>,
+    col: usize,
+    window: usize,
+) -> Arc<Vec<f64>> {
+    match slot {
+        Some(m) if m.key.0.is(data, col) && m.key.1 == window => m.values.clone(),
+        _ => {
+            let values = Arc::new(moving_average(&data.cols[col], window));
+            *slot = Some(MovAvgValues {
+                key: (CacheKey::new(data, col), window),
+                values: values.clone(),
+            });
+            values
+        }
     }
 }
 
@@ -825,31 +930,21 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
 
     // 移動平均線
     if let Some(window) = st.graphs[gi].movavg {
-        let key = (Arc::as_ptr(data) as usize, col, window);
-        let slot = &mut caches.movavg[gi];
-        if slot.as_ref().is_none_or(|m| m.key != key) {
-            *slot = Some(MovAvgValues {
-                key,
-                values: Arc::new(moving_average(&data.cols[col], window)),
-            });
-        }
-        if let Some(m) = slot {
-            let vals = m.values.clone();
-            draw_line_series(
-                c,
-                gr,
-                data,
-                &vals,
-                t_min,
-                t_max,
-                v_min,
-                v_max,
-                theme::movavg(),
-                None,
-                None,
-                st.settings.break_gaps,
-            );
-        }
+        let vals = cached_movavg(&mut caches.movavg[gi], data, col, window);
+        draw_line_series(
+            c,
+            gr,
+            data,
+            &vals,
+            t_min,
+            t_max,
+            v_min,
+            v_max,
+            theme::movavg(),
+            None,
+            None,
+            st.settings.break_gaps,
+        );
     }
 
     // 差分(A-B)：グラフ 1 にだけ、差分自身の範囲を専用の右軸にして紫で描く
@@ -860,11 +955,11 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         && let (Some((da, ca)), Some((db, cb))) = (st.data_col(st.diff_a), st.data_col(st.diff_b))
     {
         {
-            let key = (Arc::as_ptr(da) as usize, ca, Arc::as_ptr(db) as usize, cb);
-            if caches.diff.as_ref().is_none_or(|d| d.key != key) {
+            let fresh = |d: &DiffValues| d.key.0.is(da, ca) && d.key.1.is(db, cb);
+            if !caches.diff.as_ref().is_some_and(fresh) {
                 let (values, min, max) = diff_values(da, ca, db, cb);
                 caches.diff = Some(DiffValues {
-                    key,
+                    key: (CacheKey::new(da, ca), CacheKey::new(db, cb)),
                     values: Arc::new(values),
                     min,
                     max,
@@ -949,7 +1044,7 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
         .overlays_on(ti)
         .filter_map(|oi| {
             let (d, col) = st.data_col(oi)?;
-            let (a, b) = st.range_with_fallback(oi)?;
+            let (a, b) = st.effective_range(oi)?;
             let color = graph_line_color(st.settings, st.graphs[oi].color);
             Some((d.clone(), col, a, b, color))
         })
@@ -965,7 +1060,7 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
     let gaps = st.settings.break_gaps;
     match st.overlay_mode {
         OverlayMode::Absolute => {
-            let Some((lo, hi)) = st.absolute_overlay_range(ti, st.data_col(ti)) else {
+            let Some((lo, hi)) = st.absolute_scale(ti) else {
                 return;
             };
             for (d, col, a, b, color) in &overlays {
@@ -1241,23 +1336,21 @@ pub fn tooltip_text(
         return None;
     }
     let rel_x = (mouse.x - plot_left).trunc();
-    let g = &st.graphs[gi];
-    let (mut vmin, mut vmax) = (g.view_min, g.view_max);
-    if vmax <= vmin {
-        // 日時と行番号が混ざらないよう、指しているグラフと同じ種類だけで範囲を決める
-        let row_axis = st.data_of(gi).is_some_and(|d| d.is_row_axis());
-        // 行番号軸の値は負なので、0 を初期値にせず最初のデータの範囲から広げる
-        let range = st
-            .sources
-            .iter()
-            .filter_map(|s| s.data.as_ref())
-            .filter(|d| d.is_row_axis() == row_axis)
-            .filter_map(|d| Some((d.first_ts()?, d.last_ts()?)))
-            .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)));
-        if let Some(range) = range {
-            (vmin, vmax) = range;
+    // 指しているグラフと同じ範囲。データがないグラフの上では、全ソースの範囲
+    let (vmin, vmax) = match st.effective_range(gi) {
+        Some(range) => range,
+        None => {
+            // 日時と行番号が混ざらないよう、指しているグラフと同じ種類だけで範囲を決める
+            let row_axis = st.data_of(gi).is_some_and(|d| d.is_row_axis());
+            // 行番号軸の値は負なので、0 を初期値にせず最初のデータの範囲から広げる
+            st.sources
+                .iter()
+                .filter_map(|s| s.data.as_ref())
+                .filter(|d| d.is_row_axis() == row_axis)
+                .filter_map(|d| Some((d.first_ts()?, d.last_ts()?)))
+                .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))?
         }
-    }
+    };
     if vmax <= vmin {
         return None;
     }
@@ -1279,12 +1372,7 @@ pub fn tooltip_text(
         match st.data_col(gi) {
             None => tip += &format!("G{}: ---\n", gi + 1),
             Some((d, col)) => {
-                let g = &st.graphs[gi];
-                let (a, b) = if g.view_max > g.view_min {
-                    (g.view_min, g.view_max)
-                } else {
-                    (vmin, vmax)
-                };
+                let (a, b) = st.effective_range(gi).unwrap_or((vmin, vmax));
                 let idx = d.find_nearest(to_ts(a, b));
                 let val = idx.map_or("---".to_string(), |i| fmt_g(d.cols[col][i], 4));
                 let delta = match (cursor2, idx) {
@@ -1393,5 +1481,164 @@ mod tests {
         // 列の終わりの欠けは、次の列の手前で切る
         let tail = [(0, 1.0), (0, nan), (1, 2.0)];
         assert_eq!(run(&tail, true), [false, true, false, false]);
+    }
+
+    fn data(t0: f64, v: &[f64]) -> Arc<LogData> {
+        let ts = (0..v.len()).map(|i| t0 + i as f64 * 1000.0).collect();
+        Arc::new(LogData::new(
+            "a.csv".into(),
+            ts,
+            vec![v.to_vec()],
+            vec!["v".into()],
+        ))
+    }
+
+    #[test]
+    fn flat_difference_still_has_a_drawable_range() {
+        let a = data(0.0, &[5.0, 5.0]);
+        let (_, lo, hi) = diff_values(&a, 0, &a, 0);
+        assert!(lo < 0.0 && hi > 0.0, "{lo} {hi}");
+    }
+
+    #[test]
+    fn tooltip_time_follows_the_graph_under_the_mouse() {
+        let t0 = 1_700_000_000_000.0;
+        let hour = 3_600_000.0;
+        let pair = |t: f64| {
+            Arc::new(LogData::new(
+                "a.csv".into(),
+                vec![t, t + hour],
+                vec![vec![1.0, 2.0]],
+                vec!["v".into()],
+            ))
+        };
+        let sources = [
+            Source {
+                id: 1,
+                data: Some(pair(t0)),
+            },
+            Source {
+                id: 2,
+                data: Some(pair(t0 + 2.0 * hour)),
+            },
+        ];
+        let mut graphs = vec![GraphState::default(); 1];
+        graphs[0].src = Some(0);
+        graphs[0].col = Some(0);
+        let settings = DisplaySettings::default();
+        let st = state(&sources, &graphs, &settings);
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 400.0));
+        let mouse = plot_rect(row_rect(area, 0, &graphs, 1)).center();
+        let tip = tooltip_text(&st, area, mouse, None).unwrap();
+        let want = format!("時刻: {}", format_timestamp_ms(t0 + hour / 2.0));
+        assert!(tip.starts_with(&want), "{tip}");
+    }
+
+    fn state<'a>(
+        sources: &'a [Source],
+        graphs: &'a [GraphState],
+        settings: &'a DisplaySettings,
+    ) -> DrawState<'a> {
+        DrawState {
+            sources,
+            graphs,
+            graph_count: graphs.len(),
+            settings,
+            overlay_mode: OverlayMode::Absolute,
+            outlier_sigma: 1.0,
+            diff_enabled: false,
+            diff_a: 0,
+            diff_b: 1,
+            sync_time: false,
+            sync_timescale: false,
+            grid_x: 4,
+            grid_y: 3,
+        }
+    }
+
+    /// 0〜100 秒のグラフ 1 に、非表示にして重ねたグラフ 2（t0 から同じ長さ）
+    fn merged(t0: f64) -> (Vec<Source>, Vec<GraphState>) {
+        let values: Vec<f64> = (0..101).map(f64::from).collect();
+        let sources = [0.0, t0]
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| Source {
+                id: i as u64,
+                data: Some(data(t, &values)),
+            })
+            .collect();
+        let mut graphs = vec![GraphState::default(); 2];
+        for (i, g) in graphs.iter_mut().enumerate() {
+            g.src = Some(i);
+            g.col = Some(0);
+        }
+        assert!(super::super::state::merge_graph(&mut graphs, 1, 0));
+        (sources, graphs)
+    }
+
+    #[test]
+    fn merged_graph_follows_the_zoom_of_its_target() {
+        let (sources, mut graphs) = merged(1_000_000.0);
+        let settings = DisplaySettings::default();
+        (graphs[0].view_min, graphs[0].view_max) = (20_000.0, 40_000.0);
+        // 期間が違えば、それぞれのデータの中の同じ割合の区間
+        let st = state(&sources, &graphs, &settings);
+        assert_eq!(st.effective_range(1), Some((1_020_000.0, 1_040_000.0)));
+        // 日時同期中は同じ日時
+        let mut st = state(&sources, &graphs, &settings);
+        st.sync_time = true;
+        assert_eq!(st.effective_range(1), Some((20_000.0, 40_000.0)));
+        // 重ね先が全体表示なら、全体
+        (graphs[0].view_min, graphs[0].view_max) = (0.0, 0.0);
+        (graphs[1].view_min, graphs[1].view_max) = (1_010_000.0, 1_030_000.0);
+        let st = state(&sources, &graphs, &settings);
+        assert_eq!(st.effective_range(1), Some((1_000_000.0, 1_100_000.0)));
+    }
+
+    #[test]
+    fn hidden_graph_is_drawn_only_when_overlaid_on_a_visible_one() {
+        let (sources, mut graphs) = merged(0.0);
+        let settings = DisplaySettings::default();
+        assert!(state(&sources, &graphs, &settings).is_drawn(1));
+        graphs[1].overlay = false;
+        assert!(!state(&sources, &graphs, &settings).is_drawn(1));
+    }
+
+    #[test]
+    fn fixed_y_range_applies_to_overlaid_lines_too() {
+        let (sources, mut graphs) = merged(0.0);
+        let settings = DisplaySettings::default();
+        graphs[0].y_fixed = Some((0.0, 1000.0));
+        let st = state(&sources, &graphs, &settings);
+        assert_eq!(st.absolute_scale(0), Some((0.0, 1000.0)));
+    }
+
+    #[test]
+    fn jump_uses_the_outlier_thresholds() {
+        let mut values = vec![0.0; 100];
+        values[80] = 50.0;
+        let sources = [Source {
+            id: 1,
+            data: Some(data(0.0, &values)),
+        }];
+        let mut graphs = vec![GraphState::default(); 1];
+        graphs[0].src = Some(0);
+        graphs[0].col = Some(0);
+        graphs[0].outlier = true;
+        (graphs[0].view_min, graphs[0].view_max) = (0.0, 10_000.0);
+        let settings = DisplaySettings::default();
+        let st = state(&sources, &graphs, &settings);
+        assert_eq!(st.next_breach(0, true), Some((80_000.0, 10_000.0)));
+    }
+
+    #[test]
+    fn cached_values_are_not_reused_for_new_data() {
+        let mut slot = None;
+        // 解放した場所に次のデータが置かれても、前の値を返さない
+        for i in 0..100 {
+            let v = f64::from(i);
+            let new = data(0.0, &[v, v, v]);
+            assert_eq!(cached_movavg(&mut slot, &new, 0, 2)[2], v, "{i} 回目");
+        }
     }
 }

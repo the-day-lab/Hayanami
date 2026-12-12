@@ -1,7 +1,8 @@
 //! ドロップされたパスの展開（フォルダの再帰探索・ZIP の解凍）
 
 use super::parser::{EXTENSIONS, is_loadable};
-use std::path::{Path, PathBuf};
+use super::text::decode;
+use std::path::{Component, Path, PathBuf};
 
 /// フォルダ/ZIP の探索深さ（直下＋2 階層下まで）
 pub const FOLDER_RECURSE_DEPTH: usize = 2;
@@ -71,12 +72,13 @@ pub fn extract_zip(zip_path: &Path) -> Option<(PathBuf, Vec<String>)> {
         let Ok(mut entry) = archive.by_index(i) else {
             continue;
         };
-        // 一時フォルダの外へ書き出す名前（../ 等）は無視する
-        let Some(rel) = entry.enclosed_name() else {
+        // UTF-8 でない名前は CP932（Windows で作った ZIP の日本語名）
+        let name = decode(entry.name_raw());
+        let Some(rel) = inside_path(&name) else {
             continue;
         };
-        let out = temp.join(&rel);
-        if entry.is_dir() {
+        let out = temp.join(rel);
+        if name.ends_with(['/', '\\']) {
             let _ = std::fs::create_dir_all(&out);
             continue;
         }
@@ -91,6 +93,15 @@ pub fn extract_zip(zip_path: &Path) -> Option<(PathBuf, Vec<String>)> {
     let mut files = Vec::new();
     collect_zip_logs(&temp, FOLDER_RECURSE_DEPTH, &mut files);
     Some((temp, files))
+}
+
+/// 解凍先の中に収まる名前だけをパスにする（../ や絶対パスは、一時フォルダの外へ書き出すので除く）
+fn inside_path(name: &str) -> Option<&Path> {
+    let path = Path::new(name);
+    let inside = path
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    (inside && !name.contains('\0')).then_some(path)
 }
 
 /// 解凍先から 対象の拡張子のファイルを集める
@@ -140,6 +151,7 @@ fn unique_temp_dir() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::text::{base_name, encode_cp932};
     use std::io::Write;
 
     #[test]
@@ -171,6 +183,41 @@ mod tests {
             .map(|f| f.replace(&*temp.to_string_lossy(), "").replace('\\', "/"))
             .collect();
         assert_eq!(names, vec!["/a.tsv", "/sub/b.csv", "/sub/sub2/c.tsv"]);
+        let _ = std::fs::remove_dir_all(&temp);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zip_names_in_cp932() {
+        let dir = std::env::temp_dir().join(format!("波形ビューア_zip名_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // UTF-8 の印がない CP932 の名前は、同じ長さの仮の名前で作ってから差し替える。
+        // 「表」の 2 バイト目は '\\' と同じ値
+        let real = encode_cp932("表.csv");
+        let dummy = vec![b'Q'; real.len()];
+        let zp = dir.join("a.zip");
+        {
+            let f = std::fs::File::create(&zp).unwrap();
+            let mut z = zip::ZipWriter::new(f);
+            z.start_file(
+                String::from_utf8(dummy.clone()).unwrap(),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            z.write_all(b"x").unwrap();
+            z.finish().unwrap();
+        }
+        let mut bytes = std::fs::read(&zp).unwrap();
+        for i in 0..=bytes.len() - dummy.len() {
+            if bytes[i..i + dummy.len()] == dummy[..] {
+                bytes[i..i + real.len()].copy_from_slice(&real);
+            }
+        }
+        std::fs::write(&zp, bytes).unwrap();
+        let (temp, files) = extract_zip(&zp).unwrap();
+        let names: Vec<&str> = files.iter().map(|f| base_name(f)).collect();
+        assert_eq!(names, vec!["表.csv"]);
         let _ = std::fs::remove_dir_all(&temp);
         let _ = std::fs::remove_dir_all(&dir);
     }

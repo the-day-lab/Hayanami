@@ -2,7 +2,7 @@
 //! 表の開始位置（前置きの行は読み飛ばす）と見出し行は自動で判定する。
 //! 左の列から見て最初の日付の列を横軸にする。日付の列がなければ、横軸は行番号になる。
 
-use super::data::LogData;
+use super::data::{LogData, sort_by_time};
 use super::memory::{self, MemoryShortage};
 use super::text::{
     self, decode, eq_ignore_case, lines, split_csv, split_csv_into, split_tsv, split_tsv_into,
@@ -257,11 +257,16 @@ fn start_table(rows: &[&[u8]], layout: &Layout, tab: bool, t: &mut Table) -> Opt
     } else if t.row_axis != time_column.is_none() {
         return None; // 横軸の種類が違うファイルは続きとして扱えない
     }
-    // 2 本目以降は列名で対応づける
+    // 2 本目以降は列名で対応づける（同じ名前の列は、左から何番目かで対応づける）
     let source: Vec<Option<usize>> = t
         .names
         .iter()
-        .map(|n| names.iter().position(|x| x == n).map(|p| keep[p]))
+        .enumerate()
+        .map(|(k, n)| {
+            let nth = t.names[..k].iter().filter(|x| *x == n).count();
+            let mut same = names.iter().zip(&keep).filter(|(x, _)| *x == n);
+            same.nth(nth).map(|(_, &i)| i)
+        })
         .collect();
     Some(Columns {
         tab,
@@ -407,19 +412,6 @@ fn trim(t: &mut Table) {
     }
 }
 
-/// 時刻が昇順でなければ並べ替える（描画・検索は昇順が前提）
-fn sort_by_time(t: &mut Table) {
-    if t.ts.is_sorted() {
-        return;
-    }
-    let mut order: Vec<usize> = (0..t.ts.len()).collect();
-    order.sort_by(|&a, &b| t.ts[a].total_cmp(&t.ts[b]));
-    t.ts = order.iter().map(|&i| t.ts[i]).collect();
-    for col in &mut t.cols {
-        *col = order.iter().map(|&i| col[i]).collect();
-    }
-}
-
 /// 同じシリーズのファイルをまとめて読む。1 行も読めなければ Ok(None)。
 /// 空きメモリに収まらない見込みなら、確保する前に中止して Err を返す
 pub fn parse_files(
@@ -457,7 +449,7 @@ fn parse_blocks(
     if t.ts.is_empty() || t.names.is_empty() {
         return Ok(None);
     }
-    sort_by_time(&mut t);
+    sort_by_time(&mut t.ts, &mut t.cols);
     Ok(Some(LogData::new(first.clone(), t.ts, t.cols, t.names)))
 }
 
@@ -611,5 +603,11 @@ mod tests {
         .unwrap();
         assert_eq!(d.names, vec!["n"]);
         assert_eq!(d.ts[1] - d.ts[0], 86_400_000.0);
+    }
+
+    #[test]
+    fn same_column_names_keep_their_own_values() {
+        let d = load("j.csv", "v,v\n1,2\n3,4\n").unwrap();
+        assert_eq!(d.cols, vec![vec![1.0, 3.0], vec![2.0, 4.0]]);
     }
 }
