@@ -3,6 +3,7 @@
 //! 集計は別スレッドで行い、世代番号で古い結果を捨てる（実行中に来た要求は完了後に最新の選択でやり直す）。
 
 use super::app::{App, CaptureAction};
+use super::dialogs::T_STATS;
 use super::graph::ui_font;
 use super::platform;
 use super::state::{GRID_LINES_MAX, GRID_LINES_MIN, Source, format_elapsed};
@@ -49,16 +50,25 @@ pub fn stats_viewport_id() -> ViewportId {
 }
 
 impl CaptureTarget {
-    pub fn viewport_id(self) -> ViewportId {
+    /// 別窓の題名（メイン画面は None）
+    pub fn window_title(self) -> Option<&'static str> {
         match self {
-            CaptureTarget::Main => ViewportId::ROOT,
-            CaptureTarget::Sub(k) => k.viewport_id(),
-            CaptureTarget::Stats => stats_viewport_id(),
+            CaptureTarget::Main => None,
+            CaptureTarget::Sub(k) => Some(k.title()),
+            CaptureTarget::Stats => Some(T_STATS),
         }
     }
 }
 
 impl SubKind {
+    fn title(self) -> &'static str {
+        match self {
+            SubKind::Scatter => "散布図（XY相関分析）",
+            SubKind::Histogram => "ヒストグラム（度数分布）",
+            SubKind::Fft => "FFT（周波数解析）",
+        }
+    }
+
     pub fn viewport_id(self) -> ViewportId {
         ViewportId::from_hash_of(("subwin", self as u8))
     }
@@ -152,14 +162,6 @@ impl SubWin {
             status_msg: None,
             plot_rect: Rect::NOTHING,
             dense_tex: None,
-        }
-    }
-
-    fn title(&self) -> &'static str {
-        match self.kind {
-            SubKind::Scatter => "散布図（XY相関分析）",
-            SubKind::Histogram => "ヒストグラム（度数分布）",
-            SubKind::Fft => "FFT（周波数解析）",
         }
     }
 }
@@ -343,12 +345,11 @@ impl App {
         let mut open = true;
         let builder = super::icon::with_app_icon(
             ViewportBuilder::default()
-                .with_title(w.title())
+                .with_title(w.kind.title())
                 .with_inner_size([620.0, 560.0])
                 .with_visible(super::dialogs::viewport_exists(ctx, w.kind.viewport_id())),
         );
         let sources = &self.sources;
-        let capture_pending = self.capture_pending;
         let mut capture: Option<CaptureAction> = None;
         ctx.show_viewport_immediate(w.kind.viewport_id(), builder, |ui, _| {
             if ui.input(|i| i.viewport().close_requested()) {
@@ -366,14 +367,12 @@ impl App {
                     let plot = ui.available_rect_before_wrap();
                     w.plot_rect = plot;
                     let painter = ui.painter_at(plot);
-                    let capturing =
-                        capture_pending.is_some_and(|c| c.target == CaptureTarget::Sub(w.kind));
                     match w.kind {
                         SubKind::Scatter => paint_scatter(ui, &painter, plot, w),
                         SubKind::Histogram => paint_histogram(&painter, plot, w),
                         SubKind::Fft => {
                             fft_input(ui, plot, w);
-                            paint_fft(&painter, plot, w, !capturing);
+                            paint_fft(&painter, plot, w);
                         }
                     }
                 });
@@ -1031,7 +1030,7 @@ fn fft_input(ui: &Ui, plot: Rect, w: &mut SubWin) {
     }
 }
 
-fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
+fn paint_fft(p: &Painter, plot: Rect, w: &SubWin) {
     let r = match &w.out {
         Output::Fft(Ok(r)) if !r.freq.is_empty() => r,
         Output::Fft(Err(e)) => {
@@ -1093,7 +1092,7 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
         &r.label,
     );
     // クロスヘア＋ツールチップ
-    if let Some(m) = w.hover.filter(|m| overlays && area.contains(*m)) {
+    if let Some(m) = w.hover.filter(|m| area.contains(*m)) {
         p.line_segment(
             [
                 pos2(m.x.trunc() + 0.5, area.top()),

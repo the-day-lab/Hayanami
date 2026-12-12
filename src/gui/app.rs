@@ -560,10 +560,15 @@ impl App {
             ppp: self.ctx.pixels_per_point(),
         };
         self.capture_pending = Some(req);
+        // 別窓は poll_events で取り込む（eframe は別窓の取り込み依頼に返事をしない）
+        if target != CaptureTarget::Main {
+            self.ctx.request_repaint();
+            return;
+        }
         let tx = self.capture_tx.clone();
         let ctx = self.ctx.clone();
         self.ctx.send_viewport_cmd_to(
-            target.viewport_id(),
+            egui::ViewportId::ROOT,
             egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
                 let _ = tx.send((req, img));
                 ctx.request_repaint();
@@ -685,7 +690,18 @@ impl App {
         while let Ok((req, img)) = self.capture_rx.try_recv() {
             self.finish_capture(req, &img);
         }
-        // 取り込みの返事が来ないまま（窓を閉じた等）だと、次の保存を受け付けなくなる
+        if let Some(req) = self.capture_pending
+            && let Some(title) = req.target.window_title()
+        {
+            match super::win32::capture_window(title) {
+                Some(img) => self.finish_capture(req, &img),
+                None => {
+                    self.capture_pending = None;
+                    platform::warn("画像の取り込みに失敗しました。");
+                }
+            }
+        }
+        // 取り込みの返事が来ないまま（窓を隠した等）だと、次の保存を受け付けなくなる
         if self
             .capture_pending
             .is_some_and(|c| c.at.elapsed() >= CAPTURE_TIMEOUT)

@@ -1,16 +1,19 @@
-//! クレートに無い Win32 API だけの包み（操作できないときの警告音・別窓の持ち主と無効化）。
+//! クレートに無い Win32 API だけの包み（操作できないときの警告音・別窓の持ち主と無効化・別窓の画像）。
 //! メッセージ・ファイル選択・クリップボード等は platform.rs（クレート）で行う
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ReleaseDC, SelectObject,
 };
+use windows_sys::Win32::Storage::Xps::{PW_CLIENTONLY, PrintWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumThreadWindows, GW_OWNER, GWLP_HWNDPARENT, GetClassNameW, GetWindow, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW,
-    SetWindowPos,
+    EnumThreadWindows, FindWindowExW, GW_OWNER, GWLP_HWNDPARENT, GetClassNameW, GetClientRect,
+    GetWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SWP_NOACTIVATE,
+    SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
 };
 
 /// 操作できないときの警告音
@@ -55,6 +58,84 @@ pub fn center_in_work_area(h: HWND) {
             height,
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
+    }
+}
+
+/// このアプリの、題名が title の窓の中身（枠を除く）を画像にする。
+/// eframe は別窓の画面の取り込み依頼に返事をしないので、Windows の機能で取り込む
+pub fn capture_window(title: &str) -> Option<egui::ColorImage> {
+    let h = find_own_window(title)?;
+    /// DirectX で描いた中身も写す指定（windows-sys に定義がない）
+    const PW_RENDERFULLCONTENT: u32 = 2;
+    // SAFETY: h は自分の窓。作った GDI の物は同じ所で解放し、pixels は w×h×4 バイトある
+    unsafe {
+        let mut rect: RECT = std::mem::zeroed();
+        if GetClientRect(h, &mut rect) == 0 {
+            return None;
+        }
+        let (w, height) = (rect.right, rect.bottom);
+        if w <= 0 || height <= 0 {
+            return None;
+        }
+        let screen = GetDC(h);
+        let memory = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, w, height);
+        let old = SelectObject(memory, bitmap);
+        let printed = PrintWindow(h, memory, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != 0;
+        SelectObject(memory, old);
+
+        let mut info: BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        info.bmiHeader.biWidth = w;
+        // 負の高さは、上の行から順に並べる指定
+        info.bmiHeader.biHeight = -height;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        let mut pixels = vec![0u8; w as usize * height as usize * 4];
+        let rows = GetDIBits(
+            memory,
+            bitmap,
+            0,
+            height as u32,
+            pixels.as_mut_ptr().cast(),
+            &mut info,
+            DIB_RGB_COLORS,
+        );
+        DeleteObject(bitmap);
+        DeleteDC(memory);
+        ReleaseDC(h, screen);
+        if !printed || rows != height {
+            return None;
+        }
+        // 並びは BGRA
+        for p in pixels.as_chunks_mut::<4>().0 {
+            p.swap(0, 2);
+            p[3] = 255;
+        }
+        Some(egui::ColorImage::from_rgba_unmultiplied(
+            [w as usize, height as usize],
+            &pixels,
+        ))
+    }
+}
+
+/// 同じ題名の窓のうち、このアプリのもの（別に起動した Hayanami の窓は除く）
+fn find_own_window(title: &str) -> Option<HWND> {
+    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    let mut h: HWND = std::ptr::null_mut();
+    loop {
+        // SAFETY: title は 0 で終わる。親と種類は指定しない
+        h = unsafe { FindWindowExW(std::ptr::null_mut(), h, std::ptr::null(), title.as_ptr()) };
+        if h.is_null() {
+            return None;
+        }
+        let mut process = 0;
+        // SAFETY: process は書き込める
+        unsafe { GetWindowThreadProcessId(h, &mut process) };
+        if process == std::process::id() {
+            return Some(h);
+        }
     }
 }
 

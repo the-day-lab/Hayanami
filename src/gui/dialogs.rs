@@ -76,7 +76,7 @@ pub enum Modal {
 const T_DATA_MANAGE: &str = "データ整理";
 const T_REORDER: &str = "結合順の確認";
 const T_DISPLAY: &str = "表示設定";
-const T_STATS: &str = "統計情報";
+pub(super) const T_STATS: &str = "統計情報";
 const T_COMPARE: &str = "区間A/B比較統計";
 
 impl DataManage {
