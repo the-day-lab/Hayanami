@@ -1016,8 +1016,8 @@ pub fn draw_merge_frame(p: &egui::Painter, row: Rect) {
 /// データ未読込時の案内
 pub fn draw_drop_hint(c: &mut Canvas, area: Rect) {
     let msg = "CSV / TSV ファイルをドロップしてください。\n\n\
-               （ファイル単体・フォルダ・ZIPに対応。\n\
-               連番ファイルは自動的に連結されます）";
+               ファイル単体・フォルダ・ZIPに対応。\n\
+               連番ファイルは自動的に連結されます。";
     let font = FontId::proportional(26.0);
     let galley = c
         .painter
