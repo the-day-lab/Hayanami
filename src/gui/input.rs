@@ -184,6 +184,53 @@ impl App {
         self.view_changed = true;
     }
 
+    /// つまんでいるグラフを、半透明の小窓にしてマウスに付ける。
+    /// 図形はつまんだ時に 1 回だけ作り、以後は位置をずらして使う（大きいデータでも重くしない）
+    fn draw_ghost(&mut self, ctx: &egui::Context) {
+        let (Some(from), Some(m)) = (self.reorder, self.mouse) else {
+            if self.reorder.is_none() {
+                self.ghost = None;
+            }
+            return;
+        };
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            egui::Id::unique("drag_ghost"),
+        ));
+        if self.ghost.as_ref().is_none_or(|g| g.0 != from) {
+            let row = self.row_of(from);
+            let size = egui::vec2(row.width().min(360.0), row.height().clamp(80.0, 220.0));
+            let rect = Rect::from_min_size(Pos2::ZERO, size);
+            let mut caches = std::mem::take(&mut self.draw_caches);
+            let shapes = {
+                let st = self.draw_state();
+                let mut c = Canvas::new(&painter);
+                graph::draw_graph(&mut c, rect, &st, from, &mut caches);
+                graph::draw_overlay_series(&mut c, rect, &st, from);
+                c.frame(rect, super::theme::graph_border());
+                c.shapes
+            };
+            self.draw_caches = caches;
+            self.ghost = Some((from, size, shapes));
+        }
+        let Some((_, size, shapes)) = &self.ghost else {
+            return;
+        };
+        // つまみを持っている位置に合わせ、グラフ領域の右と下からははみ出さない
+        let a = self.graph_area;
+        let pos = egui::pos2(
+            (m.x - 10.0).min(a.right() - size.x),
+            (m.y - 14.0).min(a.bottom() - size.y),
+        );
+        let mut painter = painter.with_clip_rect(Rect::from_min_size(pos, *size));
+        painter.set_opacity(0.65);
+        painter.extend(shapes.iter().map(|shape| {
+            let mut shape = shape.clone();
+            shape.translate(pos.to_vec2());
+            shape
+        }));
+    }
+
     /// 2 つのグラフの横軸が同じ種類（日時どうし・行番号どうし）か。データがなければ同じ扱い
     fn same_axis(&self, a: usize, b: usize) -> bool {
         let st = self.draw_state();
@@ -509,6 +556,7 @@ impl App {
         if self.capture_pending.is_some_and(|c| c.target.is_none()) {
             return;
         }
+        self.draw_ghost(ui.ctx());
         let st = self.draw_state();
         // 並べ替えのつまみと挿入位置
         for gi in self.handle_graphs() {

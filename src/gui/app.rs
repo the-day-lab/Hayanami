@@ -96,6 +96,8 @@ pub struct App {
     pub resize: Option<ResizeDrag>,
     /// 並べ替えでドラッグ中のグラフ番号
     pub reorder: Option<usize>,
+    /// つまんでいるグラフの半透明の写し（番号, 大きさ, 左上を原点にした図形）
+    pub ghost: Option<(usize, egui::Vec2, Vec<egui::Shape>)>,
     pub right_drag: Option<(usize, Pos2, Pos2)>,
     pub cursor2: Option<f64>,
     pub graph_focused: bool,
@@ -163,6 +165,7 @@ impl App {
             drag: None,
             resize: None,
             reorder: None,
+            ghost: None,
             right_drag: None,
             cursor2: None,
             graph_focused: false,
