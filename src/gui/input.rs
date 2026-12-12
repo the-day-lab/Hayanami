@@ -3,10 +3,13 @@
 use super::app::{App, PanDrag, ResizeDrag};
 use super::dialogs::Modal;
 use super::graph::{
-    self, Canvas, GRAPH_BOUNDARY_HIT_PX, GRAPH_ML, GRAPH_MR, GRAPH_ROW_MIN_PX, column_count,
-    column_of, column_rect, draw_all_graphs, graph_index_at, plot_rect, row_rect, row_y_range,
+    self, Canvas, GRAPH_BOUNDARY_HIT_PX, GRAPH_ROW_MIN_PX, column_count, column_of, column_rect,
+    column_x_range, draw_all_graphs, graph_index_at, plot_rect, row_rect, row_y_range,
 };
-use super::state::{WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN, merge_graph, place_graph};
+use super::state::{
+    WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN, compact_columns, merge_graph, place_graph,
+    used_columns,
+};
 use super::{platform, win32};
 use egui::{CursorIcon, Key, PointerButton, Pos2, Rect, Sense, Ui};
 use hayanami::core::stats::{RectF, build_stats_text, calculate_selection_stats};
@@ -18,7 +21,7 @@ impl App {
     /// グラフ gi のプロット領域の幅
     fn plot_width(&self, gi: usize) -> f32 {
         let row = self.row_of(gi);
-        (row.right() - GRAPH_MR - (row.left() + GRAPH_ML)).trunc()
+        plot_rect(row).width().trunc()
     }
 
     /// 位置 p にあるグラフの番号
@@ -31,11 +34,12 @@ impl App {
         if self.graph_count < 2 || !self.graph_area.contains(pt) {
             return None;
         }
-        let col = column_of(&self.graphs, self.graph_at(pt));
+        let col = column_of(&self.graphs, self.graph_count, self.graph_at(pt));
         let gh = self.graph_area.height();
         let mut prev: Option<usize> = None;
         for i in 0..self.graph_count {
-            if !self.graphs[i].is_visible(i) || column_of(&self.graphs, i) != col {
+            if !self.graphs[i].is_visible(i) || column_of(&self.graphs, self.graph_count, i) != col
+            {
                 continue;
             }
             if let Some(p) = prev {
@@ -52,9 +56,11 @@ impl App {
 
     /// 同じ列で次に表示されているグラフ
     fn next_visible(&self, from: usize) -> usize {
-        let col = column_of(&self.graphs, from);
+        let col = column_of(&self.graphs, self.graph_count, from);
         (from + 1..self.graph_count)
-            .find(|&i| self.graphs[i].is_visible(i) && column_of(&self.graphs, i) == col)
+            .find(|&i| {
+                self.graphs[i].is_visible(i) && column_of(&self.graphs, self.graph_count, i) == col
+            })
             .unwrap_or(from)
     }
 
@@ -80,18 +86,30 @@ impl App {
             .find(|&gi| graph::handle_rect(self.row_of(gi)).contains(p))
     }
 
-    /// 落とした位置の列。列が 1 つのときは右端の 20% が「新しい右の列」。
+    /// 右端の列にグラフ from しかないか（さらに右へ列を作っても変わらない）
+    fn alone_in_last_column(&self, from: usize) -> bool {
+        let count = self.graph_count;
+        let last = column_count(&self.graphs, count) - 1;
+        self.handle_graphs()
+            .into_iter()
+            .filter(|&i| column_of(&self.graphs, count, i) == last)
+            .eq([from])
+    }
+
+    /// 落とした位置の列。右端の列の右 20% は「新しい右の列」（戻り値は現在の列数）。
     /// 先頭のグラフは常に左の列
     fn drop_column(&self, from: usize, p: Pos2) -> usize {
         if from == 0 {
             return 0;
         }
         let a = self.graph_area;
-        if column_count(&self.graphs, self.graph_count) == 2 {
-            usize::from(p.x >= a.center().x)
-        } else {
-            usize::from(p.x >= a.right() - a.width() * 0.2)
+        let n = column_count(&self.graphs, self.graph_count);
+        if p.x >= a.right() - a.width() / n as f32 * 0.2 && !self.alone_in_last_column(from) {
+            return n;
         }
+        (0..n)
+            .find(|&c| p.x < a.left() + column_x_range(a.width(), c, n).1)
+            .unwrap_or(n - 1)
     }
 
     /// 列 col の y の位置へ落とすと、表示中の何番目の前に入るか。
@@ -101,7 +119,7 @@ impl App {
         let mut line = self.graph_area.top();
         let mut last_in_col: Option<usize> = None;
         for (k, &gi) in v.iter().enumerate() {
-            if column_of(&self.graphs, gi) != col {
+            if column_of(&self.graphs, self.graph_count, gi) != col {
                 continue;
             }
             let row = self.row_of(gi);
@@ -121,13 +139,13 @@ impl App {
             return None;
         }
         let col = self.drop_column(from, p);
-        if col == 1 && column_count(&self.graphs, self.graph_count) == 1 {
+        if col >= column_count(&self.graphs, self.graph_count) {
             return None;
         }
         self.handle_graphs().into_iter().find(|&gi| {
             let row = self.row_of(gi);
             gi != from
-                && column_of(&self.graphs, gi) == col
+                && column_of(&self.graphs, self.graph_count, gi) == col
                 && (p.y - row.center().y).abs() < row.height() / 4.0
         })
     }
@@ -140,15 +158,23 @@ impl App {
         let count = self.graph_count;
         if let Some(to) = self.merge_target(from, p) {
             if merge_graph(&mut self.graphs[..count], from, to) {
+                compact_columns(&mut self.graphs[..count]);
                 self.view_changed = true;
             }
             return;
         }
         let col = self.drop_column(from, p);
         let (to, _) = self.drop_target(col, p.y);
-        let Some(moved) = place_graph(&mut self.graphs[..count], from, to, col) else {
+        // 画面上の列の番号を、グラフが持つ列の値にする（新しい列は右端の次）
+        let used = used_columns(&self.graphs[..count]);
+        let column = used
+            .get(col)
+            .copied()
+            .unwrap_or_else(|| used.last().map_or(0, |c| c + 1));
+        let Some(moved) = place_graph(&mut self.graphs[..count], from, to, column) else {
             return;
         };
+        compact_columns(&mut self.graphs[..count]);
         // 差分の指定は移動先のグラフを追う
         for d in [&mut self.diff_a, &mut self.diff_b] {
             if let Some(&n) = moved.get(*d) {
@@ -264,7 +290,7 @@ impl App {
                 let gi = self.graph_at(m);
                 let pw = self.plot_width(gi);
                 let ratio = if pw > 0.0 {
-                    (f64::from(m.x - self.row_of(gi).left() - GRAPH_ML) / f64::from(pw))
+                    (f64::from(m.x - plot_rect(self.row_of(gi)).left()) / f64::from(pw))
                         .clamp(0.0, 1.0)
                 } else {
                     0.5
@@ -502,10 +528,11 @@ impl App {
                 return;
             }
             let col = self.drop_column(from, m);
-            if col == 1 && column_count(&self.graphs, self.graph_count) == 1 {
+            let n = column_count(&self.graphs, self.graph_count);
+            if col >= n {
                 // 新しい右の列になる範囲
                 let band = Rect::from_min_max(
-                    egui::pos2(area.right() - area.width() * 0.2, area.top()),
+                    egui::pos2(area.right() - area.width() / n as f32 * 0.2, area.top()),
                     area.right_bottom(),
                 );
                 graph::draw_merge_frame(&painter, band);
@@ -514,10 +541,9 @@ impl App {
             let (to, y) = self.drop_target(col, m.y);
             let v = self.handle_graphs();
             // 動かしても並びも列も変わらない位置には線を出さない
-            if v.iter()
-                .position(|&i| i == from)
-                .is_some_and(|k| column_of(&self.graphs, from) != col || (to != k && to != k + 1))
-            {
+            if v.iter().position(|&i| i == from).is_some_and(|k| {
+                column_of(&self.graphs, self.graph_count, from) != col || (to != k && to != k + 1)
+            }) {
                 let cr = column_rect(area, col, &self.graphs, self.graph_count);
                 graph::draw_insert_line(&painter, cr, y);
             }
@@ -537,8 +563,7 @@ impl App {
                     if let Some((a, b)) = st.range_with_fallback(gi) {
                         let row = row_rect(area, gi, &self.graphs, self.graph_count);
                         let pw = self.plot_width(gi);
-                        let cx = row.left()
-                            + GRAPH_ML
+                        let cx = plot_rect(row).left()
                             + ((c2 - a) / (b - a) * f64::from(pw)).trunc() as f32;
                         graph::draw_cursor2(&painter, row, cx);
                     }
@@ -711,7 +736,7 @@ impl App {
                 if let Some((a, b)) = self.draw_state().range_with_fallback(gi)
                     && pw > 0.0
                 {
-                    let rel = (p.x - self.row_of(gi).left() - GRAPH_ML).trunc();
+                    let rel = (p.x - plot_rect(self.row_of(gi)).left()).trunc();
                     self.cursor2 = Some(a + f64::from(rel) / f64::from(pw) * (b - a));
                 }
             }
@@ -729,7 +754,7 @@ impl App {
                 if pw <= 0.0 {
                     continue;
                 }
-                let ratio = (f64::from(m.x - self.row_of(gi).left() - GRAPH_ML) / f64::from(pw))
+                let ratio = (f64::from(m.x - plot_rect(self.row_of(gi)).left()) / f64::from(pw))
                     .clamp(0.0, 1.0);
                 let f = self.zoom_factor(dz > 0.0, shift);
                 self.apply_zoom(gi, ratio, f);

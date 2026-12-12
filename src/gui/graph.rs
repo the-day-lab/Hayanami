@@ -4,7 +4,7 @@
 //! ピクセルの中心（+0.5）に引いてにじまないようにする。
 
 use super::state::{
-    DisplaySettings, GraphState, MAX_GRAPHS, OverlayMode, Source, graph_line_color,
+    DisplaySettings, GraphState, MAX_GRAPHS, OverlayMode, Source, graph_line_color, used_columns,
 };
 use super::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
@@ -16,8 +16,9 @@ use std::sync::Arc;
 // グラフの余白
 /// 並べ替えのつまみと挿入位置の色
 const COLOR_DROP: Color32 = Color32::from_rgb(0, 120, 215);
-pub const GRAPH_ML: f32 = 70.0;
-pub const GRAPH_MR: f32 = 70.0;
+/// プロットの左右の余白の上限と下限
+const GRAPH_SIDE_MAX: f32 = 70.0;
+const GRAPH_SIDE_MIN: f32 = 48.0;
 pub const GRAPH_MT: f32 = 20.0;
 pub const GRAPH_MB: f32 = 30.0;
 pub const GRAPH_ROW_MIN_PX: f32 = 24.0;
@@ -129,15 +130,22 @@ fn effective_ratio(graphs: &[GraphState], i: usize) -> f64 {
     if r > 0.0 { r } else { 1.0 }
 }
 
-/// 表示している列の数（右の列に表示中のグラフがあれば 2）
+/// 表示している列の数
 pub fn column_count(graphs: &[GraphState], count: usize) -> usize {
-    let right = (1..count).any(|i| graphs[i].is_visible(i) && graphs[i].column == 1);
-    if right { 2 } else { 1 }
+    used_columns(&graphs[..count.min(graphs.len())])
+        .len()
+        .max(1)
 }
 
-/// グラフ gi が属する列（0 = 左、1 = 右）
-pub fn column_of(graphs: &[GraphState], gi: usize) -> usize {
-    if gi == 0 { 0 } else { graphs[gi].column.min(1) }
+/// グラフ gi が左から何番目の列にあるか
+pub fn column_of(graphs: &[GraphState], count: usize, gi: usize) -> usize {
+    if gi == 0 {
+        return 0;
+    }
+    used_columns(&graphs[..count.min(graphs.len())])
+        .iter()
+        .filter(|&&c| c < graphs[gi].column)
+        .count()
 }
 
 /// 列 col の横の範囲 [left, right)（グラフ領域の左端からの相対）
@@ -169,8 +177,8 @@ fn column_ratios(
     count: usize,
     gi: usize,
 ) -> impl Iterator<Item = usize> + '_ {
-    let col = column_of(graphs, gi);
-    (0..count).filter(move |&i| column_of(graphs, i) == col)
+    let col = column_of(graphs, count, gi);
+    (0..count).filter(move |&i| column_of(graphs, count, i) == col)
 }
 
 /// グラフ gi の縦の範囲 [top, bottom)（グラフ領域の上端からの相対。列の中だけで配分する）
@@ -217,7 +225,7 @@ pub fn graph_index_at(area: Rect, p: Pos2, graphs: &[GraphState], count: usize) 
     let rel_y = p.y - area.top();
     let mut last = 0;
     for gi in 0..count {
-        if !graphs[gi].is_visible(gi) || column_of(graphs, gi) != col {
+        if !graphs[gi].is_visible(gi) || column_of(graphs, count, gi) != col {
             continue;
         }
         last = gi;
@@ -233,18 +241,24 @@ pub fn graph_index_at(area: Rect, p: Pos2, graphs: &[GraphState], count: usize) 
 pub fn row_rect(area: Rect, gi: usize, graphs: &[GraphState], count: usize) -> Rect {
     let (t, b) = row_y_range(area.height(), gi, graphs, count);
     let ncols = column_count(graphs, count);
-    let (l, r) = column_x_range(area.width(), column_of(graphs, gi), ncols);
+    let (l, r) = column_x_range(area.width(), column_of(graphs, count, gi), ncols);
     Rect::from_min_max(
         pos2(area.left() + l, area.top() + t),
         pos2(area.left() + r, area.top() + b),
     )
 }
 
+/// 左右の余白。列が増えて行が狭いときは、目盛りの数字が入る幅まで詰める
+fn side_margin(row_w: f32) -> f32 {
+    (row_w * 0.2).clamp(GRAPH_SIDE_MIN, GRAPH_SIDE_MAX).trunc()
+}
+
 /// 行の矩形からプロット領域（余白を除く）
 pub fn plot_rect(row: Rect) -> Rect {
+    let side = side_margin(row.width());
     Rect::from_min_max(
-        pos2(row.left() + GRAPH_ML, row.top() + GRAPH_MT),
-        pos2(row.right() - GRAPH_MR, row.bottom() - GRAPH_MB),
+        pos2(row.left() + side, row.top() + GRAPH_MT),
+        pos2(row.right() - side, row.bottom() - GRAPH_MB),
     )
 }
 
@@ -662,6 +676,12 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             c.dotted((x, gr.top() + 1.0), (x, gr.bottom() - 1.0), theme::grid());
         }
         let s = format_timestamp_axis(t, &st.settings.xaxis_format);
+        // 狭い列では時刻が重ならないように間引く（幅は 1 文字 7px で見積もる）
+        let label_w = s.len() as i32 * 7 + 8;
+        let step = (label_w * x_divs / gw.max(1) + 1).max(1);
+        if i % step != 0 {
+            continue;
+        }
         let r = Rect::from_min_max(
             pos2(x - 65.0, gr.bottom() + 8.0),
             pos2(x + 65.0, rect.bottom()),
@@ -848,11 +868,14 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
 }
 
 /// 並べ替え用のつまみの範囲（行の左上）
+/// 列が狭いときは、上端の目盛りの数字に重ならないように横長にして上へ寄せる
 pub fn handle_rect(row: Rect) -> Rect {
-    Rect::from_min_size(
-        pos2(row.left() + 3.0, row.top() + 7.0),
-        egui::vec2(14.0, 18.0),
-    )
+    let (top, size) = if side_margin(row.width()) < GRAPH_SIDE_MAX {
+        (1.0, egui::vec2(18.0, 11.0))
+    } else {
+        (7.0, egui::vec2(14.0, 18.0))
+    };
+    Rect::from_min_size(pos2(row.left() + 3.0, row.top() + top), size)
 }
 
 /// つまみ（点を 2 列 × 3 段）
@@ -864,9 +887,15 @@ pub fn draw_handle(p: &egui::Painter, row: Rect, active: bool) {
         (Color32::WHITE, Color32::DARK_GRAY)
     };
     p.rect_filled(r, 3.0, back);
-    for x in [-3.0, 3.0] {
-        for y in [-5.0, 0.0, 5.0] {
-            p.circle_filled(r.center() + egui::vec2(x, y), 1.5, dot);
+    let wide = r.width() > r.height();
+    for a in [-3.0, 3.0] {
+        for b in [-5.0, 0.0, 5.0] {
+            let d = if wide {
+                egui::vec2(b, a)
+            } else {
+                egui::vec2(a, b)
+            };
+            p.circle_filled(r.center() + d, 1.5, dot);
         }
     }
 }
@@ -940,8 +969,8 @@ pub fn draw_all_graphs(c: &mut Canvas, area: Rect, st: &DrawState, caches: &mut 
                 }
                 draw_overlay_series(c, row, st, gi);
             }
-            if column_count(st.graphs, st.graph_count) == 2 {
-                let x = column_rect(area, 1, st.graphs, st.graph_count).left();
+            for col in 1..column_count(st.graphs, st.graph_count) {
+                let x = column_rect(area, col, st.graphs, st.graph_count).left();
                 c.line(
                     (x, area.top()),
                     (x, area.bottom()),
@@ -1015,8 +1044,8 @@ pub fn tooltip_text(
 ) -> Option<String> {
     let gi = graph_index_at(area, mouse, st.graphs, st.graph_count);
     let row = row_rect(area, gi, st.graphs, st.graph_count);
-    let plot_left = row.left() + GRAPH_ML;
-    let plot_w = (row.right() - GRAPH_MR - plot_left).trunc();
+    let plot_left = plot_rect(row).left();
+    let plot_w = plot_rect(row).width().trunc();
     if plot_w <= 0.0 || area.height() <= 0.0 {
         return None;
     }

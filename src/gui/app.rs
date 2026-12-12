@@ -1,15 +1,16 @@
 //! メイン画面
 
 use super::dialogs::Modal;
-use super::graph::{DrawCaches, DrawState};
+use super::graph::{DrawCaches, DrawState, column_count};
 use super::import::{ImportEvent, ImportManager};
 use super::state::{
     DisplaySettings, GraphState, MAX_GRAPHS, MAX_SOURCES, OUTLIER_SIGMA_DEFAULT, OverlayMode,
     Source, format_elapsed,
 };
 use super::subwin::{SubKind, SubWindows};
+use super::theme::ThemeMode;
 use super::{msgbox, platform};
-use egui::{Pos2, Rect};
+use egui::{Button, Pos2, Rect};
 use hayanami::core::export::{ExportBlock, ExportProgress, ExportScope, write_blocks};
 use hayanami::core::grouping::group_files;
 use hayanami::core::image::RgbImage;
@@ -756,7 +757,44 @@ impl App {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
+            ui.menu_button("操作(O)", |ui| {
+                if ui.button("データ整理").clicked() {
+                    ui.close();
+                    if self.check_can_manage() {
+                        self.modal = Some(Modal::data_manage());
+                    }
+                }
+                if ui.button("データクリア").clicked() {
+                    ui.close();
+                    self.clear_data();
+                }
+                ui.separator();
+                for (label, forward) in [("前の超過区間", false), ("次の超過区間", true)]
+                {
+                    if ui.button(label).clicked() {
+                        ui.close();
+                        self.jump_threshold(forward);
+                    }
+                }
+                ui.separator();
+                if ui.button("クリップボード転送").clicked() {
+                    ui.close();
+                    self.request_capture(None, CaptureAction::Clipboard, self.graph_area);
+                }
+            });
             ui.menu_button("表示(V)", |ui| {
+                ui.menu_button("画面の明るさ", |ui| {
+                    for (mode, text) in [
+                        (ThemeMode::Light, "ライト"),
+                        (ThemeMode::Dark, "ダーク"),
+                        (ThemeMode::System, "Windowsに合わせる"),
+                    ] {
+                        if ui.radio(self.settings.theme == mode, text).clicked() {
+                            ui.close();
+                            self.settings.theme = mode;
+                        }
+                    }
+                });
                 let label = if self.panel_open {
                     "操作パネルを閉じる (Ctrl+B)"
                 } else {
@@ -765,6 +803,40 @@ impl App {
                 if ui.button(label).clicked() {
                     ui.close();
                     self.panel_open = !self.panel_open;
+                }
+                if ui.button("表示設定").clicked() {
+                    ui.close();
+                    self.modal = Some(Modal::display_settings(&self.settings));
+                }
+                ui.separator();
+                if ui.button("スケールリセット").clicked() {
+                    ui.close();
+                    self.reset_view();
+                }
+                if ui.button("グラフ高さリセット").clicked() {
+                    ui.close();
+                    for g in &mut self.graphs {
+                        g.height_ratio = 1.0;
+                    }
+                }
+                let many = column_count(&self.graphs, self.graph_count) > 1;
+                if ui.add_enabled(many, Button::new("1列に戻す")).clicked() {
+                    ui.close();
+                    for g in &mut self.graphs {
+                        g.column = 0;
+                    }
+                    self.view_changed = true;
+                }
+                ui.separator();
+                for (label, kind) in [
+                    ("散布図", SubKind::Scatter),
+                    ("ヒストグラム", SubKind::Histogram),
+                    ("FFT", SubKind::Fft),
+                ] {
+                    if ui.button(label).clicked() {
+                        ui.close();
+                        self.open_sub(kind);
+                    }
                 }
             });
             if ui.button("ヘルプ(H)").clicked() {

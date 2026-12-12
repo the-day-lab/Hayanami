@@ -207,6 +207,14 @@ pub fn reorder_graphs(graphs: &mut [GraphState], from: usize, to: usize) -> Opti
     let mut order = slots.clone();
     order.remove(at);
     order.insert(to, from);
+    // 先頭の番号は常に左の列。別の列のグラフが先頭へ来ないよう、左の列の先頭を前へ出す
+    if let Some(p) = order.iter().position(|&i| graphs[i].column == 0) {
+        let head = order.remove(p);
+        order.insert(0, head);
+    }
+    if order == slots {
+        return None;
+    }
     let old = graphs.to_vec();
     let mut moved: Vec<usize> = (0..graphs.len()).collect();
     for (&slot, &src) in slots.iter().zip(&order) {
@@ -234,13 +242,34 @@ pub fn place_graph(
     to: usize,
     column: usize,
 ) -> Option<Vec<usize>> {
-    let column = if from == 0 { 0 } else { column.min(1) };
+    let column = if from == 0 { 0 } else { column };
     let changed = graphs.get(from)?.column != column;
     graphs[from].column = column;
     match reorder_graphs(graphs, from, to) {
         Some(moved) => Some(moved),
         None if changed => Some((0..graphs.len()).collect()),
         None => None,
+    }
+}
+
+/// 表示中のグラフが使っている列の値（昇順・重複なし）。先頭のグラフは常に左端
+pub fn used_columns(graphs: &[GraphState]) -> Vec<usize> {
+    let mut used: Vec<usize> = graphs
+        .iter()
+        .enumerate()
+        .filter(|(i, g)| g.is_visible(*i))
+        .map(|(i, g)| if i == 0 { 0 } else { g.column })
+        .collect();
+    used.sort_unstable();
+    used.dedup();
+    used
+}
+
+/// 列の値を左から 0, 1, 2… に詰め直す（移動で空いた列をなくす）
+pub fn compact_columns(graphs: &mut [GraphState]) {
+    let used = used_columns(graphs);
+    for g in graphs.iter_mut() {
+        g.column = used.iter().filter(|&&c| c < g.column).count();
     }
 }
 
@@ -360,6 +389,28 @@ mod tests {
         // 先頭は常に左の列
         place_graph(&mut g, 2, 0, 1);
         assert_eq!(g[0].column, 0);
+    }
+
+    #[test]
+    fn columns_are_added_and_packed() {
+        let mut g = graphs(4);
+        place_graph(&mut g, 2, 4, 1);
+        place_graph(&mut g, 2, 4, 2);
+        assert_eq!(used_columns(&g), vec![0, 1, 2]);
+        // 中の列を空にすると、右の列が左へ詰まる
+        place_graph(&mut g, 2, 1, 0);
+        compact_columns(&mut g);
+        assert_eq!(used_columns(&g), vec![0, 1]);
+    }
+
+    #[test]
+    fn other_column_never_takes_the_first_slot() {
+        let mut g = graphs(4);
+        g[1].column = 1;
+        // 左の列の先頭を左の列の末尾へ動かす。先頭の番号には左の列の次のグラフが来る
+        reorder_graphs(&mut g, 0, 4);
+        assert_eq!(colors(&g), vec![2, 1, 3, 0]);
+        assert_eq!(g[1].column, 1);
     }
 
     #[test]
