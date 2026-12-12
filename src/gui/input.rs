@@ -19,10 +19,13 @@ const KEY_PAN_STEP_RATIO: f64 = 0.10;
 /// 列の右端のこの割合へ落とすと、すぐ右に新しい列を作る
 const NEW_COLUMN_ZONE: f32 = 0.2;
 
+/// これより狭くは拡大しない（時刻はミリ秒の実数。狭すぎると両端が同じ値になり、全体表示に戻る）
+const MIN_VIEW_SPAN_MS: f64 = 0.01;
+
 /// 範囲 (a, b) を、左から ratio の位置を動かさずに factor 倍にする
 fn zoomed((a, b): (f64, f64), ratio: f64, factor: f64) -> (f64, f64) {
     let anchor = a + ratio * (b - a);
-    let span = (b - a) * factor;
+    let span = ((b - a) * factor).max(MIN_VIEW_SPAN_MS);
     let min = anchor - ratio * span;
     (min, min + span)
 }
@@ -298,8 +301,8 @@ impl App {
             }
         } else if self.sync_timescale {
             if let Some(r) = range(self, zoom_gi) {
-                let span = (r.1 - r.0) * factor;
                 let (a, b) = zoomed(r, ratio, factor);
+                let span = b - a;
                 self.graphs[zoom_gi].set_view(a, b);
                 for gi in (0..self.graph_count).filter(|&gi| gi != zoom_gi) {
                     self.set_span_keep_center(gi, span);
@@ -766,6 +769,23 @@ impl App {
                 };
                 let f = self.zoom_factor(dz > 0.0, shift);
                 self.apply_zoom(gi, ratio, f);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::zoomed;
+
+    #[test]
+    fn deep_zoom_keeps_a_range() {
+        // ホイールの刻み幅（設定で変えられる）のどれでも、幅がゼロにならない
+        for factor in [0.1, 0.5, 0.8, 0.95] {
+            let mut r = (1_700_000_000_000.0, 1_700_003_600_000.0);
+            for _ in 0..500 {
+                r = zoomed(r, 0.3, factor);
+                assert!(r.1 > r.0, "{factor} {r:?}");
             }
         }
     }

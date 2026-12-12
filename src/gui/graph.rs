@@ -544,7 +544,10 @@ fn bin_columns(n: usize, samples: impl Iterator<Item = (usize, f64)>, break_gaps
             continue;
         }
         if missing {
-            out.broken[p] = out.min[p] == f64::MAX;
+            // 列の最初の値でだけ決める（同じ列の中の欠けで、付けた印を消さない）
+            if out.min[p] == f64::MAX {
+                out.broken[p] = true;
+            }
             missing = false;
         }
         if v < out.min[p] {
@@ -1407,6 +1410,13 @@ mod tests {
         // 列の終わりの欠けは、次の列の手前で切る
         let tail = [(0, 1.0), (0, nan), (1, 2.0)];
         assert_eq!(run(&tail, true), [false, true, false, false]);
+    }
+
+    #[test]
+    fn line_stays_broken_when_the_column_has_another_gap() {
+        let nan = f64::NAN;
+        let s = [(0, 1.0), (1, nan), (2, 2.0), (2, nan), (2, 3.0)];
+        assert_eq!(run(&s, true), [false, false, true, false]);
     }
 
     fn data(t0: f64, v: &[f64]) -> Arc<LogData> {

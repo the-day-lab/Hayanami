@@ -263,7 +263,8 @@ fn start_table(rows: &[&[u8]], layout: &Layout, tab: bool, t: &mut Table) -> Opt
         .collect();
     if t.names.is_empty() {
         t.names = names.clone();
-        t.cols = vec![Vec::new(); names.len()];
+        // 先に読んだファイルに値の列がなかったときは、その行を欠損にする
+        t.cols = vec![vec![f64::NAN; t.rows]; names.len()];
         t.row_axis = time_column.is_none();
     } else if t.row_axis != time_column.is_none() {
         return None; // 横軸の種類が違うファイルは続きとして扱えない
@@ -478,6 +479,22 @@ mod tests {
         let data = parse_files(&[p], &AtomicBool::new(false)).unwrap();
         assert_eq!(loadable, data.is_some(), "{name}");
         data
+    }
+
+    #[test]
+    fn first_file_without_values_leaves_blanks() {
+        let d = std::env::temp_dir().join(format!("波形ビューア_欠損_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (p1, p2) = (d.join("s_1.csv"), d.join("s_2.csv"));
+        std::fs::write(&p1, "time,state\n2026/01/01 00:00:00,abc\n").unwrap();
+        std::fs::write(&p2, "time,v\n2026/01/01 00:00:01,5\n").unwrap();
+        let paths = [p1, p2].map(|p| p.to_string_lossy().into_owned());
+        let got = parse_files(&paths, &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.count(), 2);
+        assert!(got.cols[0][0].is_nan(), "{}", got.cols[0][0]);
+        assert_eq!(got.cols[0][1], 5.0);
     }
 
     #[test]

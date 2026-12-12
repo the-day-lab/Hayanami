@@ -43,9 +43,14 @@ pub enum CaptureAction {
     Clipboard,
 }
 
+/// 画像の取り込みの返事を待つ時間
+const CAPTURE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// 画像取り込みの依頼（どの画面のどこを、何に使うか）
 #[derive(Debug, Clone, Copy)]
 pub struct CaptureRequest {
+    /// 依頼した時刻
+    at: std::time::Instant,
     pub target: Option<SubKind>,
     pub action: CaptureAction,
     pub rect: Rect,
@@ -548,6 +553,7 @@ impl App {
             return;
         }
         let req = CaptureRequest {
+            at: std::time::Instant::now(),
             target,
             action,
             rect,
@@ -568,6 +574,7 @@ impl App {
             })),
         );
         self.ctx.request_repaint();
+        self.ctx.request_repaint_after(CAPTURE_TIMEOUT);
     }
 
     fn crop(img: &egui::ColorImage, rect: Rect, ppp: f32) -> Option<RgbImage> {
@@ -681,6 +688,13 @@ impl App {
         }
         while let Ok((req, img)) = self.capture_rx.try_recv() {
             self.finish_capture(req, &img);
+        }
+        // 取り込みの返事が来ないまま（窓を閉じた等）だと、次の保存を受け付けなくなる
+        if self
+            .capture_pending
+            .is_some_and(|c| c.at.elapsed() >= CAPTURE_TIMEOUT)
+        {
+            self.capture_pending = None;
         }
     }
 
