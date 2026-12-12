@@ -259,6 +259,50 @@ pub fn place_graph(
     }
 }
 
+/// グラフ from が列に 1 つだけで、左から at 番目の新しい列がそのすぐ左右になるか（動かしても変わらない）
+pub fn alone_beside(graphs: &[GraphState], from: usize, at: usize) -> bool {
+    let column = graphs[from].column;
+    let alone = graphs
+        .iter()
+        .enumerate()
+        .all(|(i, g)| i == from || !g.is_visible(i) || g.column != column);
+    let rank = used_columns(graphs).iter().filter(|&&c| c < column).count();
+    alone && (at == rank || at == rank + 1)
+}
+
+/// グラフ from を、左から at 番目（0 から。列の数なら右端の次）の新しい列へ移す。
+/// 番号は右の列のグラフより前になる。何も変わらなければ None
+pub fn place_in_new_column(
+    graphs: &mut [GraphState],
+    from: usize,
+    at: usize,
+) -> Option<Vec<usize>> {
+    if from >= graphs.len() || alone_beside(graphs, from, at) {
+        return None;
+    }
+    let used = used_columns(graphs);
+    let column = match used.get(at) {
+        // 挿し込む位置から右の列を 1 つずつずらして空ける
+        Some(&c) => {
+            for (i, g) in graphs.iter_mut().enumerate() {
+                if i != from && g.column >= c {
+                    g.column += 1;
+                }
+            }
+            c
+        }
+        None => used.last().map_or(0, |c| c + 1),
+    };
+    let visible = (0..graphs.len()).filter(|&i| graphs[i].is_visible(i));
+    let to = visible
+        .clone()
+        .position(|i| i != from && graphs[i].column > column)
+        .unwrap_or_else(|| visible.count());
+    let count = graphs.len();
+    // 並びも from の列の値も同じまま、他の列だけがずれる場合がある
+    Some(place_graph(graphs, from, to, column).unwrap_or_else(|| (0..count).collect()))
+}
+
 /// 表示中のグラフが使っている列の値（昇順・重複なし）。先頭のグラフは常に左端の列にある
 pub fn used_columns(graphs: &[GraphState]) -> Vec<usize> {
     let mut used: Vec<usize> = graphs
@@ -426,6 +470,28 @@ mod tests {
         place_graph(&mut g, 2, 1, 0);
         compact_columns(&mut g);
         assert_eq!(used_columns(&g), vec![0, 1]);
+    }
+
+    #[test]
+    fn new_column_goes_between_columns() {
+        let mut g = graphs(4);
+        place_graph(&mut g, 2, 4, 1); // 列 0: 0,1,3 ／ 列 1: 2
+        assert_eq!(colors(&g), vec![0, 1, 3, 2]);
+        // 左の列の 1 番を、2 つの列の間へ
+        assert!(place_in_new_column(&mut g, 1, 1).is_some());
+        compact_columns(&mut g);
+        assert_eq!(used_columns(&g), vec![0, 1, 2]);
+        // 色 1 のグラフが中の列、色 2 は右の列のまま。番号は右の列より前
+        let at = |g: &[GraphState], color| g.iter().find(|x| x.color == color).unwrap().column;
+        assert_eq!((at(&g, 1), at(&g, 2)), (1, 2));
+        assert_eq!(colors(&g), vec![0, 3, 1, 2]);
+        // 列に 1 つだけのグラフは、自分のすぐ左右へ落としても変わらない
+        assert_eq!(place_in_new_column(&mut g, 2, 1), None);
+        assert_eq!(place_in_new_column(&mut g, 2, 2), None);
+        // 右端の列のグラフを中の列の左へ
+        assert!(place_in_new_column(&mut g, 3, 1).is_some());
+        compact_columns(&mut g);
+        assert_eq!((at(&g, 2), at(&g, 1)), (1, 2));
     }
 
     #[test]

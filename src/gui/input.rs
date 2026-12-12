@@ -7,8 +7,8 @@ use super::graph::{
     column_x_range, draw_all_graphs, graph_index_at, plot_rect, row_rect, row_y_range,
 };
 use super::state::{
-    WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN, compact_columns, merge_graph, place_graph,
-    used_columns,
+    WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN, alone_beside, compact_columns, merge_graph,
+    place_graph, place_in_new_column, used_columns,
 };
 use super::{platform, win32};
 use egui::{CursorIcon, Key, PointerButton, Pos2, Rect, Sense, Ui};
@@ -16,6 +16,17 @@ use hayanami::core::stats::{RectF, build_stats_text, calculate_selection_stats};
 
 /// キーボードの矢印 1 回で動かす表示幅の割合
 const KEY_PAN_STEP_RATIO: f64 = 0.10;
+/// 列の右端のこの割合へ落とすと、すぐ右に新しい列を作る
+const NEW_COLUMN_ZONE: f32 = 0.2;
+
+/// つまんだグラフを落とす先の列（左から何番目か）
+#[derive(Clone, Copy)]
+enum DropColumn {
+    /// 今ある列へ入れる
+    Into(usize),
+    /// この番号の新しい列を作る
+    New(usize),
+}
 
 impl App {
     /// グラフ gi のプロット領域の幅
@@ -86,26 +97,21 @@ impl App {
             .find(|&gi| graph::handle_rect(self.row_of(gi)).contains(p))
     }
 
-    /// 右端の列にグラフ from しかないか（さらに右へ列を作っても変わらない）
-    fn alone_in_last_column(&self, from: usize) -> bool {
-        let count = self.graph_count;
-        let last = column_count(&self.graphs, count) - 1;
-        self.handle_graphs()
-            .into_iter()
-            .filter(|&i| column_of(&self.graphs, count, i) == last)
-            .eq([from])
-    }
-
-    /// 落とした位置の列。右端の列の右 20% は「新しい右の列」（戻り値は現在の列数）。
-    fn drop_column(&self, from: usize, p: Pos2) -> usize {
+    /// 落とした位置の列。各列の右端は「すぐ右の新しい列」
+    fn drop_column(&self, from: usize, p: Pos2) -> DropColumn {
         let a = self.graph_area;
         let n = column_count(&self.graphs, self.graph_count);
-        if p.x >= a.right() - a.width() / n as f32 * 0.2 && !self.alone_in_last_column(from) {
-            return n;
-        }
-        (0..n)
+        let col = (0..n)
             .find(|&c| p.x < a.left() + column_x_range(a.width(), c, n).1)
-            .unwrap_or(n - 1)
+            .unwrap_or(n - 1);
+        let (l, r) = column_x_range(a.width(), col, n);
+        if p.x >= a.left() + r - (r - l) * NEW_COLUMN_ZONE
+            && !alone_beside(&self.graphs[..self.graph_count], from, col + 1)
+        {
+            DropColumn::New(col + 1)
+        } else {
+            DropColumn::Into(col)
+        }
     }
 
     /// 列 col の y の位置へ落とすと、表示中の何番目の前に入るか。
@@ -134,10 +140,9 @@ impl App {
         if from == 0 {
             return None;
         }
-        let col = self.drop_column(from, p);
-        if col >= column_count(&self.graphs, self.graph_count) {
+        let DropColumn::Into(col) = self.drop_column(from, p) else {
             return None;
-        }
+        };
         self.handle_graphs().into_iter().find(|&gi| {
             let row = self.row_of(gi);
             gi != from
@@ -159,15 +164,19 @@ impl App {
             }
             return;
         }
-        let col = self.drop_column(from, p);
-        let (to, _) = self.drop_target(col, p.y);
-        // 画面上の列の番号を、グラフが持つ列の値にする（新しい列は右端の次）
-        let used = used_columns(&self.graphs[..count]);
-        let column = used
-            .get(col)
-            .copied()
-            .unwrap_or_else(|| used.last().map_or(0, |c| c + 1));
-        let Some(moved) = place_graph(&mut self.graphs[..count], from, to, column) else {
+        let moved = match self.drop_column(from, p) {
+            DropColumn::New(at) => place_in_new_column(&mut self.graphs[..count], from, at),
+            DropColumn::Into(col) => {
+                let (to, _) = self.drop_target(col, p.y);
+                // 画面上の列の番号を、グラフが持つ列の値にする
+                let column = used_columns(&self.graphs[..count])
+                    .get(col)
+                    .copied()
+                    .unwrap_or(0);
+                place_graph(&mut self.graphs[..count], from, to, column)
+            }
+        };
+        let Some(moved) = moved else {
             return;
         };
         compact_columns(&mut self.graphs[..count]);
@@ -571,17 +580,16 @@ impl App {
                 graph::draw_merge_frame(&painter, self.row_of(to));
                 return;
             }
-            let col = self.drop_column(from, m);
-            let n = column_count(&self.graphs, self.graph_count);
-            if col >= n {
-                // 新しい右の列になる範囲
-                let band = Rect::from_min_max(
-                    egui::pos2(area.right() - area.width() / n as f32 * 0.2, area.top()),
-                    area.right_bottom(),
-                );
-                graph::draw_merge_frame(&painter, band);
-                return;
-            }
+            let col = match self.drop_column(from, m) {
+                DropColumn::Into(col) => col,
+                DropColumn::New(at) => {
+                    // 新しい列になる範囲（左隣の列の右端）
+                    let mut band = column_rect(area, at - 1, &self.graphs, self.graph_count);
+                    band.min.x = band.max.x - band.width() * NEW_COLUMN_ZONE;
+                    graph::draw_merge_frame(&painter, band);
+                    return;
+                }
+            };
             let (to, y) = self.drop_target(col, m.y);
             let v = self.handle_graphs();
             // 動かしても並びも列も変わらない位置には線を出さない
