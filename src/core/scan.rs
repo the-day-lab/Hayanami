@@ -1,6 +1,6 @@
 //! ドロップされたパスの展開（フォルダの再帰探索・ZIP の解凍）
 
-use super::parser::{EXTENSIONS, is_loadable};
+use super::parser::{is_loadable, table_extension};
 use super::text::decode;
 use std::path::{Component, Path, PathBuf};
 
@@ -13,34 +13,24 @@ pub fn is_zip(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
 }
 
-/// フォルダ内のファイルを集める（名前が '.' で始まるものは飛ばす）。
-/// 読み込めるファイルは logs へ、ZIP は zips へ入れる
-pub fn collect_dir(dir: &Path, depth: usize, logs: &mut Vec<String>, zips: &mut Vec<PathBuf>) {
+/// フォルダ内のファイルを名前順にたどる（名前が '.' で始まるものは飛ばす）。
+/// フォルダは depth 階層下まで
+fn walk(dir: &Path, depth: usize, found: &mut impl FnMut(PathBuf)) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
     let mut entries: Vec<_> = rd.flatten().collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
-        let name = e.file_name();
-        if name.to_string_lossy().starts_with('.') {
+        if e.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
-        let path = e.path();
-        let is_dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
-        if is_dir {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
             if depth > 0 {
-                collect_dir(&path, depth - 1, logs, zips);
+                walk(&e.path(), depth - 1, found);
             }
-            continue;
-        }
-        if is_zip(&path) {
-            zips.push(path);
-            continue;
-        }
-        let s = path.to_string_lossy().into_owned();
-        if is_loadable(&s) {
-            logs.push(s);
+        } else {
+            found(e.path());
         }
     }
 }
@@ -52,7 +42,17 @@ pub fn expand_paths(paths: &[PathBuf]) -> (Vec<String>, Vec<PathBuf>) {
     let mut zips = Vec::new();
     for p in paths {
         if p.is_dir() {
-            collect_dir(p, FOLDER_RECURSE_DEPTH, &mut logs, &mut zips);
+            // フォルダ内は、読み込めるファイルと ZIP を集める
+            walk(p, FOLDER_RECURSE_DEPTH, &mut |path| {
+                if is_zip(&path) {
+                    zips.push(path);
+                    return;
+                }
+                let s = path.to_string_lossy().into_owned();
+                if is_loadable(&s) {
+                    logs.push(s);
+                }
+            });
         } else if is_zip(p) {
             zips.push(p.clone());
         } else {
@@ -91,7 +91,18 @@ pub fn extract_zip(zip_path: &Path) -> Option<(PathBuf, Vec<String>)> {
         let _ = std::io::copy(&mut entry, &mut w);
     }
     let mut files = Vec::new();
-    collect_zip_logs(&temp, FOLDER_RECURSE_DEPTH, &mut files);
+    walk(&temp, FOLDER_RECURSE_DEPTH, &mut |path| {
+        if table_extension(&path).is_some() {
+            files.push(path.to_string_lossy().into_owned());
+        }
+    });
+    Some((temp, files))
+}
+
+/// extract_zip のうち、表として読み込めるファイルだけを返す
+pub fn extract_zip_loadable(zip_path: &Path) -> Option<(PathBuf, Vec<String>)> {
+    let (temp, mut files) = extract_zip(zip_path)?;
+    files.retain(|f| is_loadable(f));
     Some((temp, files))
 }
 
@@ -102,33 +113,6 @@ fn inside_path(name: &str) -> Option<&Path> {
         .components()
         .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
     (inside && !name.contains('\0')).then_some(path)
-}
-
-/// 解凍先から 対象の拡張子のファイルを集める
-fn collect_zip_logs(dir: &Path, depth: usize, out: &mut Vec<String>) {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut entries: Vec<_> = rd.flatten().collect();
-    entries.sort_by_key(|e| e.file_name());
-    for e in entries {
-        if e.file_name().to_string_lossy().starts_with('.') {
-            continue;
-        }
-        let path = e.path();
-        if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-            if depth > 0 {
-                collect_zip_logs(&path, depth - 1, out);
-            }
-            continue;
-        }
-        let ok = path
-            .extension()
-            .is_some_and(|x| EXTENSIONS.iter().any(|e| x.eq_ignore_ascii_case(e)));
-        if ok {
-            out.push(path.to_string_lossy().into_owned());
-        }
-    }
 }
 
 /// %TEMP%\Hayanami_XXXXXXXX の一時フォルダを作る

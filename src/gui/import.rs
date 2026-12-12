@@ -4,8 +4,8 @@
 //! ZIP の解凍は別スレッドで並行して行い、終わったら通常の取り込みの流れへ合流させる。
 
 use hayanami::core::data::LogData;
-use hayanami::core::parser::{is_loadable, parse_files};
-use hayanami::core::scan::extract_zip;
+use hayanami::core::parser::parse_files;
+use hayanami::core::scan::extract_zip_loadable;
 use hayanami::core::text::base_name;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -33,9 +33,10 @@ pub struct ImportManager {
     running: Option<(u64, Instant)>,
     tx: Sender<ImportEvent>,
     pub rx: Receiver<ImportEvent>,
-    zip_active: Arc<Mutex<(usize, Option<Instant>)>>,
+    /// 展開中の ZIP の件数と、最初に始めた時刻
+    zip: Option<(usize, Instant)>,
     temp_dirs: Arc<Mutex<Vec<PathBuf>>>,
-    pub cancel: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
     ctx: egui::Context,
 }
 
@@ -47,7 +48,7 @@ impl ImportManager {
             running: None,
             tx,
             rx,
-            zip_active: Arc::new(Mutex::new((0, None))),
+            zip: None,
             temp_dirs: Arc::new(Mutex::new(Vec::new())),
             cancel: Arc::new(AtomicBool::new(false)),
             ctx,
@@ -66,11 +67,7 @@ impl ImportManager {
 
     /// ZIP 展開中の件数と開始時刻
     pub fn zip_info(&self) -> Option<(usize, Instant)> {
-        let g = self.zip_active.lock().ok()?;
-        match *g {
-            (n, Some(t)) if n > 0 => Some((n, t)),
-            _ => None,
-        }
+        self.zip
     }
 
     /// 待機中＋実行中の件数（完了表示の「残り N 件」用）
@@ -96,12 +93,9 @@ impl ImportManager {
         let cancel = self.cancel.clone();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
-            let data = if job.files.is_empty() {
-                Ok(None)
-            } else {
-                parse_files(&job.files, &cancel)
-                    .map_err(|e| format!("{}\n{e}", base_name(&job.files[0])))
-            };
+            // 中止の理由が出るのは、ファイルがあるときだけ
+            let data = parse_files(&job.files, &cancel)
+                .map_err(|e| format!("{}\n{e}", base_name(&job.files[0])));
             let _ = tx.send(ImportEvent::Parsed(
                 job.id,
                 data,
@@ -127,34 +121,30 @@ impl ImportManager {
     }
 
     /// ZIP を別スレッドで解凍する
-    pub fn start_zip(&self, zip: PathBuf) {
-        if let Ok(mut g) = self.zip_active.lock() {
-            if g.0 == 0 {
-                g.1 = Some(Instant::now());
-            }
-            g.0 += 1;
+    pub fn start_zip(&mut self, zip: PathBuf) {
+        match &mut self.zip {
+            Some((n, _)) => *n += 1,
+            None => self.zip = Some((1, Instant::now())),
         }
         let tx = self.tx.clone();
-        let active = self.zip_active.clone();
         let temps = self.temp_dirs.clone();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
             let mut files = Vec::new();
-            if let Some((temp, list)) = extract_zip(&zip) {
+            if let Some((temp, list)) = extract_zip_loadable(&zip) {
                 if let Ok(mut t) = temps.lock() {
                     t.push(temp);
                 }
-                files = list.into_iter().filter(|f| is_loadable(f)).collect();
-            }
-            if let Ok(mut g) = active.lock() {
-                g.0 = g.0.saturating_sub(1);
-                if g.0 == 0 {
-                    g.1 = None;
-                }
+                files = list;
             }
             let _ = tx.send(ImportEvent::ZipExpanded(files));
             ctx.request_repaint();
         });
+    }
+
+    /// 解凍の完了を受け取ったら呼ぶ
+    pub fn zip_finished(&mut self) {
+        self.zip = self.zip.and_then(|(n, t)| (n > 1).then(|| (n - 1, t)));
     }
 
     /// 終了時：処理中のパースに中止を伝え、ZIP の一時フォルダを消す

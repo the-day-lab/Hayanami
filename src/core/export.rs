@@ -47,6 +47,12 @@ pub struct ExportBlock {
 }
 
 impl ExportBlock {
+    /// 全列を出力するブロック
+    pub fn all_columns(data: Arc<LogData>, range: Option<(f64, f64)>) -> Self {
+        let cols = (0..data.column_count()).collect();
+        Self::new(data, cols, range)
+    }
+
     /// 範囲 [range_min, range_max] で絞り込んだブロック（range が None なら全件）
     pub fn new(data: Arc<LogData>, cols: Vec<usize>, range: Option<(f64, f64)>) -> Self {
         let (start, end) = match range {
@@ -85,7 +91,7 @@ pub fn write_field(out: &mut Vec<u8>, text: &str, is_csv: bool) {
     let bytes = encode_cp932(text);
     if is_csv {
         out.push(b'"');
-        for &c in &bytes {
+        for &c in bytes.iter() {
             match c {
                 b'\r' | b'\n' => out.push(b' '),
                 b'"' => out.extend_from_slice(b"\"\""),
@@ -94,7 +100,7 @@ pub fn write_field(out: &mut Vec<u8>, text: &str, is_csv: bool) {
         }
         out.push(b'"');
     } else {
-        for &c in &bytes {
+        for &c in bytes.iter() {
             out.push(if matches!(c, b'\t' | b'\r' | b'\n') {
                 b' '
             } else {

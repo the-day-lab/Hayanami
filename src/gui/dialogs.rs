@@ -127,7 +127,7 @@ pub(super) fn viewport_exists(ctx: &egui::Context, id: ViewportId) -> bool {
     exists
 }
 
-/// ダイアログ用のビューポート（開くときメイン画面の中央に置く）
+/// ダイアログ用のビューポート（画面に収まる大きさで、開くときメイン画面の中央に置く）
 fn dialog_builder(
     ctx: &egui::Context,
     id: ViewportId,
@@ -137,17 +137,28 @@ fn dialog_builder(
     resizable: bool,
 ) -> ViewportBuilder {
     let (w, h) = clamp_to_monitor(ctx, w, h);
+    centered_builder(ctx, id, title, w, h, resizable)
+}
+
+/// 開くときメイン画面の中央に置く別窓の設定（メッセージの窓と共用）
+pub(super) fn centered_builder(
+    ctx: &egui::Context,
+    id: ViewportId,
+    title: &str,
+    w: f32,
+    h: f32,
+    resizable: bool,
+) -> ViewportBuilder {
     let exists = viewport_exists(ctx, id);
-    let mut b = ViewportBuilder::default()
-        .with_title(title)
-        .with_inner_size([w, h])
-        .with_visible(exists)
-        .with_resizable(resizable)
-        .with_minimize_button(false)
-        .with_maximize_button(resizable);
-    if let Some(icon) = super::icon::app_icon() {
-        b = b.with_icon(icon);
-    }
+    let mut b = super::icon::with_app_icon(
+        ViewportBuilder::default()
+            .with_title(title)
+            .with_inner_size([w, h])
+            .with_visible(exists)
+            .with_resizable(resizable)
+            .with_minimize_button(false)
+            .with_maximize_button(resizable),
+    );
     // 位置は作るときだけ決める。毎回渡すと egui が差分を移動命令として送り、
     // メイン画面を動かすと別窓までついてきてしまう
     if !exists && let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
@@ -354,7 +365,7 @@ impl App {
             self.sources[i]
                 .data
                 .as_ref()
-                .map(|d| encode_cp932(base_name(&d.filepath)))
+                .map(|d| encode_cp932(base_name(&d.filepath)).into_owned())
                 .unwrap_or_default()
         });
         s.reorder = Some((order, None));
@@ -508,11 +519,7 @@ impl App {
                         let w = ui.available_width();
                         ui.label("画面の明るさ");
                         ui.horizontal(|ui| {
-                            for (mode, text) in [
-                                (ThemeMode::Light, "ライト"),
-                                (ThemeMode::Dark, "ダーク"),
-                                (ThemeMode::System, "Windowsに合わせる"),
-                            ] {
+                            for (mode, text) in ThemeMode::CHOICES {
                                 if ui.radio(self.settings.theme == mode, text).clicked() {
                                     self.settings.theme = mode;
                                 }
@@ -520,12 +527,10 @@ impl App {
                         });
                         ui.add_space(14.0);
                         ui.label("グラフの色");
-                        let mut varied = self.settings.color == ColorPreset::Varied;
+                        let varied = self.settings.color == ColorPreset::Varied;
                         if ui.radio(varied, "グラフ別配色").clicked() {
-                            varied = true;
                             self.settings.color = ColorPreset::Varied;
                         }
-                        let _ = varied;
                         // 色 1〜10（5 列 × 2 行）
                         let sw_gap = 3.0;
                         let sw_w = ((w - sw_gap * 4.0) / 5.0).trunc();
@@ -840,13 +845,12 @@ impl App {
         };
         let mut open = true;
         let id = ViewportId::from_hash_of("help");
-        let mut builder = ViewportBuilder::default()
-            .with_title("ヘルプ")
-            .with_inner_size([600.0, 500.0])
-            .with_visible(viewport_exists(ctx, id));
-        if let Some(icon) = super::icon::app_icon() {
-            builder = builder.with_icon(icon);
-        }
+        let builder = super::icon::with_app_icon(
+            ViewportBuilder::default()
+                .with_title("ヘルプ")
+                .with_inner_size([600.0, 500.0])
+                .with_visible(viewport_exists(ctx, id)),
+        );
         ctx.show_viewport_immediate(id, builder, |ui, _| {
             if ui.input(|i| i.viewport().close_requested()) {
                 open = false;

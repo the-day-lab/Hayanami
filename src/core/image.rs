@@ -33,8 +33,8 @@ pub fn encode_bmp(img: &RgbImage) -> Vec<u8> {
     out
 }
 
-/// BITMAPINFOHEADER の後ろに続く画素部分（クリップボードの CF_DIB でも使う）
-pub fn dib_pixels(img: &RgbImage) -> Vec<u8> {
+/// BMP の画素部分（BITMAPINFOHEADER の後ろに続く）
+fn dib_pixels(img: &RgbImage) -> Vec<u8> {
     let row = (img.width * 3).div_ceil(4) * 4;
     let mut out = vec![0u8; row * img.height];
     for y in 0..img.height {

@@ -5,14 +5,13 @@
 //! 答えを使う問い合わせ（はい・いいえ等）は `ask` に名札を付けて積み、答えが出たフレーム以降に
 //! `take_answer` で受け取って続きを行う。
 //!
-#![allow(dead_code)]
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard};
 
 use egui::{
     Align2, Button, Color32, FontId, Frame, Key, Painter, Rect, Shape, Stroke, TextStyle,
-    ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2,
+    ViewportCommand, ViewportId, pos2, vec2,
 };
 
 /// アイコン（MessageBox の MB_ICON* と同じ意味）
@@ -24,21 +23,19 @@ pub enum Icon {
     Question,
 }
 
-/// ボタンの組（MB_OK・MB_YESNO・MB_YESNOCANCEL）
+/// ボタンの組（MB_OK・MB_YESNO）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Buttons {
     Ok,
     YesNo,
-    YesNoCancel,
 }
 
-/// 押されたボタン（IDOK・IDYES・IDNO・IDCANCEL）
+/// 押されたボタン（IDOK・IDYES・IDNO）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
     Ok,
     Yes,
     No,
-    Cancel,
 }
 
 struct Msg {
@@ -96,11 +93,6 @@ pub fn take_answer(tag: &'static str) -> Option<Answer> {
     Some(s.answers.remove(i).1)
 }
 
-/// tag の問い合わせが答え待ちか（同じ問い合わせを重ねて積まないため）
-pub fn is_asking(tag: &'static str) -> bool {
-    lock().queue.iter().any(|m| m.tag == Some(tag))
-}
-
 /// メッセージを表示中か（表示中はメイン画面を操作できなくする）
 pub fn is_open() -> bool {
     !lock().queue.is_empty()
@@ -133,7 +125,7 @@ const BTN_H: f32 = 26.0;
 const BAR_COLOR: Color32 = Color32::from_rgb(0xF0, 0xF0, 0xF0);
 
 /// 先頭のメッセージを別窓で出す（毎フレーム、メイン画面を描いた最後に呼ぶ）。
-/// 開くときはメイン画面の中央。Enter は OK／はい、Esc・閉じるボタンは OK／いいえ／キャンセル
+/// 開くときはメイン画面の中央。Enter は OK／はい、Esc・閉じるボタンは OK／いいえ
 pub fn show(ctx: &egui::Context) {
     let (title, text, icon, buttons, focus) = {
         let s = lock();
@@ -149,7 +141,6 @@ pub fn show(ctx: &egui::Context) {
     let n_btn = match buttons {
         Buttons::Ok => 1.0,
         Buttons::YesNo => 2.0,
-        Buttons::YesNoCancel => 3.0,
     };
     let w = (PAD_LEFT + ICON + ICON_GAP + tsize.x + PAD_RIGHT)
         .max(260.0)
@@ -163,18 +154,10 @@ pub fn show(ctx: &egui::Context) {
     if focus {
         lock().focus = false;
     }
-    let builder = builder(ctx, exists, &title, w, h);
+    let builder = super::dialogs::centered_builder(ctx, id, &title, w, h, false);
     let (esc, ids): (Answer, &[(&str, Answer)]) = match buttons {
         Buttons::Ok => (Answer::Ok, &[("OK", Answer::Ok)]),
         Buttons::YesNo => (Answer::No, &[("はい", Answer::Yes), ("いいえ", Answer::No)]),
-        Buttons::YesNoCancel => (
-            Answer::Cancel,
-            &[
-                ("はい", Answer::Yes),
-                ("いいえ", Answer::No),
-                ("キャンセル", Answer::Cancel),
-            ],
-        ),
     };
     let enter = ids[0].1;
     let mut answer: Option<Answer> = None;
@@ -232,30 +215,6 @@ pub fn show(ctx: &egui::Context) {
     // 次のメッセージがあれば、それも前面に出す
     s.focus = !s.queue.is_empty();
     ctx.request_repaint();
-}
-
-/// 別窓の設定（アイコン付き・大きさ固定・開くときメイン画面の中央）。
-/// 開いた最初の 1 回は隠したまま描き、次の回で見せる（中身を描く前の窓が一瞬出てちらつくため）。
-/// 位置は作るときだけ渡す（毎回渡すと、メイン画面を動かしたとき別窓までついてくる）
-fn builder(ctx: &egui::Context, exists: bool, title: &str, w: f32, h: f32) -> ViewportBuilder {
-    if !exists {
-        ctx.request_repaint();
-    }
-    let mut b = ViewportBuilder::default()
-        .with_title(title)
-        .with_inner_size([w, h])
-        .with_visible(exists)
-        .with_resizable(false)
-        .with_minimize_button(false)
-        .with_maximize_button(false);
-    if let Some(icon) = super::icon::app_icon() {
-        b = b.with_icon(icon);
-    }
-    if !exists && let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
-        let c = outer.center();
-        b = b.with_position([(c.x - w / 2.0).max(0.0), (c.y - h / 2.0).max(0.0)]);
-    }
-    b
 }
 
 /// MessageBox と同じ意味のアイコン（情報＝青い丸に i、警告＝黄色の三角に !、エラー＝赤い丸に ×、問い合わせ＝青い丸に ?）

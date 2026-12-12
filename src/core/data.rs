@@ -62,6 +62,12 @@ impl LogData {
         self.ts.last().copied()
     }
 
+    /// 先頭と末尾の時刻（幅がないときは None）
+    pub fn time_span(&self) -> Option<(f64, f64)> {
+        let (a, b) = (self.first_ts()?, self.last_ts()?);
+        (b > a).then_some((a, b))
+    }
+
     /// 日時の列がなく、行番号を横軸にしているデータか
     pub fn is_row_axis(&self) -> bool {
         self.first_ts().is_some_and(is_row_ts)
@@ -91,11 +97,6 @@ impl LogData {
             }
         }
         Some(lo)
-    }
-
-    /// 列名から列番号
-    pub fn column_index(&self, name: &str) -> Option<usize> {
-        self.names.iter().position(|n| n == name)
     }
 
     /// グラフ単体表示用の Y 範囲
@@ -149,13 +150,7 @@ pub fn compute_y_range(values: &[f64]) -> (f64, f64) {
         return (0.0, 2.0);
     }
     let raw_max = v_max;
-    finite.sort_unstable_by(|a, b| a.total_cmp(b));
-    let n = finite.len();
-    let median = if n.is_multiple_of(2) {
-        (finite[n / 2 - 1] + finite[n / 2]) / 2.0
-    } else {
-        finite[n / 2]
-    };
+    let median = median_in_place(&mut finite);
     let calc_max = 2.0 * median - v_min;
     if calc_max < raw_max {
         (v_min, raw_max)
@@ -164,6 +159,21 @@ pub fn compute_y_range(values: &[f64]) -> (f64, f64) {
     } else {
         (v_min, calc_max)
     }
+}
+
+/// 中央値（偶数件は中央 2 つの平均）。全体は並べ替えず、values の順は変わる。空では呼べない
+pub fn median_in_place(values: &mut [f64]) -> f64 {
+    let n = values.len();
+    let (lower, &mut upper, _) = values.select_nth_unstable_by(n / 2, f64::total_cmp);
+    if !n.is_multiple_of(2) {
+        return upper;
+    }
+    let below = lower
+        .iter()
+        .copied()
+        .max_by(f64::total_cmp)
+        .unwrap_or(upper);
+    (below + upper) / 2.0
 }
 
 /// 実データの最小・最大の計算部分（データなしは -1〜1、全件同値は MIN〜MIN+1）

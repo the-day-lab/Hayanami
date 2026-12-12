@@ -3,6 +3,7 @@
 
 use super::msgbox::{self, Answer, Buttons, Icon};
 use hayanami::core::image::RgbImage;
+use hayanami::core::parser::EXTENSIONS;
 use std::path::PathBuf;
 
 /// アプリの英語名（メッセージボックスの題名・出力ファイル名に使う）
@@ -95,9 +96,10 @@ pub fn saved_message(path: &std::path::Path) -> String {
 /// ファイルを開くダイアログ（Windows 標準の「開く」画面。複数選択可）。
 /// parent はメイン画面で、閉じるまでメイン画面は操作できない。キャンセル時は空
 pub fn open_file_dialog(parent: &eframe::Frame) -> Vec<PathBuf> {
+    let tables: Vec<&str> = EXTENSIONS.iter().copied().chain(["zip"]).collect();
     rfd::FileDialog::new()
         .set_parent(parent)
-        .add_filter("CSV/TSV/ZIPファイル", &["csv", "tsv", "zip"])
+        .add_filter("CSV/TSV/ZIPファイル", &tables)
         .add_filter("すべてのファイル", &["*"])
         .pick_files()
         .unwrap_or_default()

@@ -14,8 +14,8 @@ use egui::{
 };
 
 use hayanami::core::analysis::{
-    FftResult, FftWindow, HG_BINS_MAX, HG_BINS_MIN, HistogramResult, ScatterResult, auto_bin_count,
-    compute_fft, compute_histogram, compute_scatter,
+    FftResult, FftWindow, HG_BINS_DEFAULT, HG_BINS_MAX, HG_BINS_MIN, HistogramResult,
+    ScatterResult, auto_bin_count, compute_fft, compute_histogram, compute_scatter,
 };
 use hayanami::core::data::LogData;
 use hayanami::core::export::write_table;
@@ -65,7 +65,6 @@ enum Output {
 }
 
 struct Rebuilt {
-    generation: u64,
     use_view_range: bool,
     range: (f64, f64),
     out: Output,
@@ -88,11 +87,12 @@ pub struct SubWin {
     bins_text: String,
     window: FftWindow,
     // 集計
-    generation: u64,
-    running: Option<Instant>,
+    /// 実行中の集計（開始時刻と結果の受け口）
+    job: Option<(Instant, Receiver<Rebuilt>)>,
+    /// 実行中に選択が変わったので、終わったらやり直す
     pending: bool,
+    /// 最後に集計を頼んだ内容（None なら次に必ず集計し直す）
     last_req: Option<String>,
-    rx: Option<Receiver<Rebuilt>>,
     result_range: Option<(bool, (f64, f64))>,
     out: Output,
     // FFT のズーム・パン・ホバー
@@ -102,7 +102,6 @@ pub struct SubWin {
     status_msg: Option<(String, Instant)>,
     plot_rect: Rect,
     dense_tex: Option<(String, egui::TextureHandle)>,
-    force: bool,
 }
 
 impl SubWin {
@@ -117,14 +116,12 @@ impl SubWin {
             grid_on: true,
             grid_lines: 3,
             grid_color: None,
-            bins: 10,
-            bins_text: "10".into(),
+            bins: HG_BINS_DEFAULT,
+            bins_text: HG_BINS_DEFAULT.to_string(),
             window: FftWindow::Rect,
-            generation: 0,
-            running: None,
+            job: None,
             pending: false,
             last_req: None,
-            rx: None,
             result_range: None,
             out: Output::Empty,
             zoom: None,
@@ -133,7 +130,6 @@ impl SubWin {
             status_msg: None,
             plot_rect: Rect::NOTHING,
             dense_tex: None,
-            force: true,
         }
     }
 
@@ -160,7 +156,7 @@ impl SubWindows {
     /// ソースの追加・削除（選択中のソースが消えたら未選択に戻すのは描画時に行う）
     pub fn sources_changed(&mut self) {
         for w in &mut self.wins {
-            w.force = true;
+            w.last_req = None;
         }
     }
 
@@ -168,7 +164,7 @@ impl SubWindows {
     pub fn view_range_changed(&mut self) {
         for w in &mut self.wins {
             if w.use_view_range {
-                w.force = true;
+                w.last_req = None;
             }
         }
     }
@@ -189,7 +185,7 @@ impl App {
     /// 別窓を開く（開いていれば前面へ出して集計し直す）
     pub fn open_sub(&mut self, kind: SubKind) {
         if let Some(w) = self.subs.get_mut(kind) {
-            w.force = true;
+            w.last_req = None;
             self.ctx
                 .send_viewport_cmd_to(kind.viewport_id(), egui::ViewportCommand::Focus);
             return;
@@ -223,11 +219,10 @@ impl App {
 
     /// 集計を始める（実行中なら完了後にやり直す）
     fn launch(&self, w: &mut SubWin) {
-        if w.running.is_some() {
+        if w.job.is_some() {
             w.pending = true;
             return;
         }
-        let gen_ = w.generation;
         let use_vr = w.use_view_range;
         let xi = index_of(&self.sources, w.x_src);
         let yi = index_of(&self.sources, w.y_src);
@@ -274,15 +269,13 @@ impl App {
                 },
             };
             let _ = tx.send(Rebuilt {
-                generation: gen_,
                 use_view_range: use_vr,
                 range,
                 out,
             });
             ctx.request_repaint();
         });
-        w.rx = Some(rx);
-        w.running = Some(Instant::now());
+        w.job = Some((Instant::now(), rx));
     }
 
     /// 選択が変わっていれば（または強制なら）集計し直す
@@ -297,29 +290,25 @@ impl App {
             w.bins,
             w.window
         );
-        if !w.force && w.last_req.as_deref() == Some(key.as_str()) {
+        if w.last_req.as_deref() == Some(key.as_str()) {
             return;
         }
-        w.force = false;
         w.last_req = Some(key);
-        w.generation += 1;
         self.launch(w);
     }
 
     fn poll(&self, w: &mut SubWin) {
-        let Some(rx) = &w.rx else { return };
+        let Some((_, rx)) = &w.job else { return };
         let Ok(r) = rx.try_recv() else { return };
-        w.rx = None;
-        w.running = None;
-        if r.generation == w.generation {
-            w.result_range = Some((r.use_view_range, r.range));
-            w.out = r.out;
-            w.dense_tex = None;
-        }
-        if w.pending {
-            w.pending = false;
+        w.job = None;
+        // 実行中に選択が変わっていたら、古い結果は捨ててやり直す
+        if std::mem::take(&mut w.pending) {
             self.launch(w);
+            return;
         }
+        w.result_range = Some((r.use_view_range, r.range));
+        w.out = r.out;
+        w.dense_tex = None;
     }
 
     fn sub_window_ui(&mut self, ctx: &egui::Context, w: &mut SubWin) -> bool {
@@ -333,15 +322,15 @@ impl App {
         self.poll(w);
         self.refresh(w);
         let mut open = true;
-        let mut builder = ViewportBuilder::default()
-            .with_title(w.title())
-            .with_inner_size([620.0, 560.0])
-            .with_visible(super::dialogs::viewport_exists(ctx, w.kind.viewport_id()));
-        if let Some(icon) = super::icon::app_icon() {
-            builder = builder.with_icon(icon);
-        }
-        let sources = self.sources.clone();
-        let mut capture: Option<(CaptureAction, Rect)> = None;
+        let builder = super::icon::with_app_icon(
+            ViewportBuilder::default()
+                .with_title(w.title())
+                .with_inner_size([620.0, 560.0])
+                .with_visible(super::dialogs::viewport_exists(ctx, w.kind.viewport_id())),
+        );
+        let sources = &self.sources;
+        let capture_pending = self.capture_pending;
+        let mut capture: Option<CaptureAction> = None;
         ctx.show_viewport_immediate(w.kind.viewport_id(), builder, |ui, _| {
             if ui.input(|i| i.viewport().close_requested()) {
                 open = false;
@@ -354,13 +343,11 @@ impl App {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(8.0))
                 .show(ui, |ui| {
-                    controls(ui, w, &sources, &mut capture);
+                    controls(ui, w, sources, &mut capture);
                     let plot = ui.available_rect_before_wrap();
                     w.plot_rect = plot;
                     let painter = ui.painter_at(plot);
-                    let capturing = self
-                        .capture_pending
-                        .is_some_and(|c| c.target == Some(w.kind));
+                    let capturing = capture_pending.is_some_and(|c| c.target == Some(w.kind));
                     match w.kind {
                         SubKind::Scatter => paint_scatter(ui, &painter, plot, w),
                         SubKind::Histogram => paint_histogram(&painter, plot, w),
@@ -370,13 +357,13 @@ impl App {
                         }
                     }
                 });
-            if w.running.is_some() {
+            if w.job.is_some() {
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(300));
             }
         });
-        if let Some((action, rect)) = capture {
-            if action == CaptureAction::Bmp && rect.width() < 1.0 {
+        if let Some(action) = capture {
+            if action == CaptureAction::Bmp && w.plot_rect.width() < 1.0 {
                 platform::warn("BMPファイルの保存に失敗しました。");
             } else {
                 self.request_capture(Some(w.kind), action, w.plot_rect);
@@ -392,7 +379,7 @@ fn status_text(w: &SubWin) -> String {
     {
         return m.clone();
     }
-    if let Some(t) = w.running {
+    if let Some((t, _)) = &w.job {
         let verb = if matches!(w.kind, SubKind::Fft) {
             "計算中"
         } else {
@@ -417,12 +404,7 @@ fn status_text(w: &SubWin) -> String {
 }
 
 /// 上部のコントロール（ソース・列の選択、目盛り線、集計範囲、情報、出力ボタン）
-fn controls(
-    ui: &mut Ui,
-    w: &mut SubWin,
-    sources: &[Source],
-    capture: &mut Option<(CaptureAction, Rect)>,
-) {
+fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Option<CaptureAction>) {
     let width = ui.available_width();
     let col_w = ((width - 36.0 - 8.0) / 2.0).trunc();
     let pick = |ui: &mut Ui,
@@ -442,8 +424,8 @@ fn controls(
             }
             let names = idx
                 .and_then(|i| sources[i].data.as_ref())
-                .map(|d| d.names.clone());
-            if column_combo(ui, (id, "col"), col_w - 12.0, names.as_deref(), col) {
+                .map(|d| d.names.as_slice());
+            if column_combo(ui, (id, "col"), col_w - 12.0, names, col) {
                 changed = true;
             }
         });
@@ -516,14 +498,11 @@ fn controls(
             w.grid_color = Some(gc);
         }
     });
-    let before = w.use_view_range;
+    // 切り替えは refresh のキーの違いで集計し直される
     ui.checkbox(
         &mut w.use_view_range,
         "表示中の区間のみ（メイン画面のズーム範囲に連動）",
     );
-    if before != w.use_view_range {
-        w.force = true;
-    }
     ui.label(range_label(w));
     ui.label(info_label(w));
     ui.horizontal(|ui| {
@@ -545,13 +524,13 @@ fn controls(
             .add_sized([bw, 24.0], egui::Button::new("BMP保存"))
             .clicked()
         {
-            *capture = Some((CaptureAction::Bmp, w.plot_rect));
+            *capture = Some(CaptureAction::Bmp);
         }
         if ui
             .add_sized([bw, 24.0], egui::Button::new("クリップボード転送"))
             .clicked()
         {
-            *capture = Some((CaptureAction::Clipboard, w.plot_rect));
+            *capture = Some(CaptureAction::Clipboard);
         }
     });
     ui.add_space(4.0);
@@ -565,19 +544,9 @@ fn window_label(k: FftWindow) -> &'static str {
     }
 }
 
-fn result_label(w: &SubWin) -> Option<&str> {
-    match &w.out {
-        Output::Scatter(r) => Some(&r.x_label),
-        Output::Histogram(r) => Some(&r.label),
-        Output::Fft(Ok(r)) => Some(&r.label),
-        Output::Fft(Err(_)) => Some("err"),
-        Output::Empty => None,
-    }
-}
-
 fn range_label(w: &SubWin) -> String {
-    match (result_label(w), w.result_range) {
-        (Some(_), Some((vr, (a, b)))) => format!(
+    match w.result_range.filter(|_| !matches!(w.out, Output::Empty)) {
+        Some((vr, (a, b))) => format!(
             "集計範囲: {} ({} 〜 {})",
             if vr {
                 "表示中の区間（メイン画面のズーム範囲）"
@@ -729,7 +698,6 @@ fn frame_and_grid(p: &Painter, area: Rect, w: &SubWin) {
 #[allow(clippy::too_many_arguments)]
 fn axis_labels(
     p: &Painter,
-    plot: Rect,
     area: Rect,
     w: &SubWin,
     x_lo: &str,
@@ -789,7 +757,6 @@ fn axis_labels(
         f,
         theme::text(),
     );
-    let _ = plot;
 }
 
 fn empty_message(p: &Painter, plot: Rect, msg: &str) {
@@ -803,22 +770,17 @@ fn empty_message(p: &Painter, plot: Rect, msg: &str) {
 }
 
 fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
-    let Output::Scatter(r) = &w.out else {
-        empty_message(
-            p,
-            plot,
-            "X軸・Y軸の列を選択してください（表示区間内にデータ点がありません）",
-        );
-        return;
+    let r = match &w.out {
+        Output::Scatter(r) if !r.points.is_empty() => r,
+        _ => {
+            empty_message(
+                p,
+                plot,
+                "X軸・Y軸の列を選択してください（表示区間内にデータ点がありません）",
+            );
+            return;
+        }
     };
-    if r.points.is_empty() {
-        empty_message(
-            p,
-            plot,
-            "X軸・Y軸の列を選択してください（表示区間内にデータ点がありません）",
-        );
-        return;
-    }
     let area = plot_area(plot);
     if area.width() <= 0.0 || area.height() <= 0.0 {
         return;
@@ -847,13 +809,7 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
     let (aw, ah) = (area.width().trunc(), area.height().trunc());
     if r.points.len() > 3000 {
         // 点が多いときは 3×3 の点を画像に打ってまとめて描く
-        let key = format!(
-            "{:?}{}{}{}",
-            area,
-            r.points.len(),
-            w.generation,
-            theme::is_dark()
-        );
+        let key = format!("{:?}{}", area, theme::is_dark());
         if w.dense_tex.as_ref().is_none_or(|(k, _)| *k != key) {
             let (iw, ih) = (aw as usize, ah as usize);
             let mut img = egui::ColorImage::filled([iw, ih], Color32::TRANSPARENT);
@@ -907,7 +863,6 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
     let g = |v: f64| fmt_g(v, 6);
     axis_labels(
         p,
-        plot,
         area,
         w,
         &g(r.x_min),
@@ -966,7 +921,6 @@ fn paint_histogram(p: &Painter, plot: Rect, w: &SubWin) {
     let max_count = r.max_count;
     axis_labels(
         p,
-        plot,
         area,
         w,
         &g(r.v_min),
@@ -1108,7 +1062,6 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
     }
     axis_labels(
         p,
-        plot,
         area,
         w,
         &format!("{} {}", fmt_g(dmin, 3), freq_unit(r)),

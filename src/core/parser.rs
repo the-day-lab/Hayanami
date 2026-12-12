@@ -9,8 +9,10 @@ use super::text::{
     strip_bom,
 };
 use super::time::{parse_datetime_to_ms, row_to_ts};
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{self, Read};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// 読み込みの対象にする拡張子
@@ -53,18 +55,20 @@ fn number(field: &[u8]) -> Option<f64> {
 /// 日付として読めるか。「年/月/日」「年-月-日」に、時刻（時:分 か 時:分:秒.ミリ秒）が続いてもよい。
 /// 日付と時刻の間は空白か T
 fn datetime(field: &[u8]) -> Option<f64> {
-    let mut f = std::str::from_utf8(field).ok()?.trim().to_string();
-    if f.get(10..11) == Some("T") {
-        f.replace_range(10..11, " ");
-    }
+    let text = std::str::from_utf8(field).ok()?.trim();
     // 4 桁の年で始まらないものは日付とみなさない（ただの数値や型番を拾わないため）
-    let b = f.as_bytes();
+    let b = text.as_bytes();
     if b.len() < 8 || !b[..4].iter().all(u8::is_ascii_digit) || !matches!(b[4], b'/' | b'-') {
         return None;
     }
+    // 行ごとに呼ぶので、書き換えが要るときだけ複製する
+    let mut f = Cow::Borrowed(text);
+    if f.get(10..11) == Some("T") {
+        f.to_mut().replace_range(10..11, " ");
+    }
     match f.matches(':').count() {
-        0 if !f.contains(' ') => f += " 00:00:00",
-        1 => f += ":00",
+        0 if !f.contains(' ') => f.to_mut().push_str(" 00:00:00"),
+        1 => f.to_mut().push_str(":00"),
         _ => {}
     }
     let ms = parse_datetime_to_ms(f.as_bytes());
@@ -98,11 +102,18 @@ fn detect_layout(rows: &[&[u8]], tab: bool) -> Option<Layout> {
     Some(Layout { header, data })
 }
 
+/// 対象の拡張子なら、その拡張子（小文字）
+pub fn table_extension(path: &Path) -> Option<&'static str> {
+    let ext = path.extension()?;
+    EXTENSIONS
+        .iter()
+        .copied()
+        .find(|x| ext.eq_ignore_ascii_case(x))
+}
+
 /// 拡張子から区切りを決める（TSV ならタブ＝true）。対象外の拡張子は None
 fn delimiter_is_tab(path: &str) -> Option<bool> {
-    let ext = std::path::Path::new(path).extension()?.to_str()?;
-    let found = EXTENSIONS.iter().find(|x| ext.eq_ignore_ascii_case(x))?;
-    Some(*found == "tsv")
+    table_extension(Path::new(path)).map(|ext| ext == "tsv")
 }
 
 /// 読み込める表のファイルか（拡張子と先頭 64KB で判定）
@@ -236,7 +247,7 @@ fn start_table(rows: &[&[u8]], layout: &Layout, tab: bool, t: &mut Table) -> Opt
     // 本アプリが行番号軸のデータを出力したファイルは、1 列目が行番号
     let row_column = header
         .first()
-        .is_some_and(|h| eq_ignore_case(h, "行番号") || *h == text::encode_cp932("行番号"));
+        .is_some_and(|h| eq_ignore_case(h, "行番号") || **h == *text::encode_cp932("行番号"));
     let time_column = (0..sample.len()).find(|&i| datetime(sample[i]).is_some());
     // 値の列：日付以外で、最初のデータが数値か空欄のもの
     let keep: Vec<usize> = (0..sample.len())

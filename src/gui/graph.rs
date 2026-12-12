@@ -223,15 +223,19 @@ pub fn row_y_range(area_h: f32, gi: usize, graphs: &[GraphState], count: usize) 
     (top, bottom)
 }
 
+/// 横位置 x（画面座標）にある列。領域外なら端の列
+pub fn column_at(area: Rect, x: f32, ncols: usize) -> usize {
+    (0..ncols)
+        .find(|&c| x < area.left() + column_x_range(area.width(), c, ncols).1)
+        .unwrap_or(ncols.saturating_sub(1))
+}
+
 /// 位置 p（画面座標）にあるグラフの番号。領域外なら最も近い列の端のグラフ
 pub fn graph_index_at(area: Rect, p: Pos2, graphs: &[GraphState], count: usize) -> usize {
     if count <= 1 {
         return 0;
     }
-    let ncols = column_count(graphs, count);
-    let col = (0..ncols)
-        .find(|&c| p.x < area.left() + column_x_range(area.width(), c, ncols).1)
-        .unwrap_or(ncols - 1);
+    let col = column_at(area, p.x, column_count(graphs, count));
     let rel_y = p.y - area.top();
     let mut last = 0;
     for gi in 0..count {
@@ -305,7 +309,7 @@ pub fn plot_rect(row: Rect) -> Rect {
 /// 差分(A-B)の値（A の各行の時刻で B の最近傍との差）
 pub struct DiffValues {
     pub key: (CacheKey, CacheKey),
-    pub values: Arc<Vec<f64>>,
+    pub values: Vec<f64>,
     pub min: f64,
     pub max: f64,
 }
@@ -372,9 +376,13 @@ impl DrawState<'_> {
         if g.view_max > g.view_min {
             return Some((g.view_min, g.view_max));
         }
-        let d = self.data_of(gi)?;
-        let (a, b) = (d.first_ts()?, d.last_ts()?);
-        (b > a).then_some((a, b))
+        self.data_of(gi)?.time_span()
+    }
+
+    /// グラフ gi が重ねている先
+    fn overlay_target(&self, gi: usize) -> Option<usize> {
+        let g = &self.graphs[gi];
+        (g.overlay && g.overlay_to != gi && g.overlay_to < self.graph_count).then_some(g.overlay_to)
     }
 
     /// 描画・出力で使うグラフ gi の表示範囲
@@ -382,15 +390,16 @@ impl DrawState<'_> {
     /// 非表示にして重ねたグラフは直接操作できないので、重ね先のズーム・パンに合わせる。
     /// 日時同期中は同じ日時、時間スケール同期中は同じ幅、それ以外はデータ内の同じ割合の区間
     pub fn effective_range(&self, gi: usize) -> Option<(f64, f64)> {
-        let g = &self.graphs[gi];
-        let to = g.overlay_to;
-        if g.is_visible(gi) || !g.overlay || to == gi || to >= self.graph_count {
+        let hidden_on = self
+            .overlay_target(gi)
+            .filter(|_| !self.graphs[gi].is_visible(gi));
+        let Some(to) = hidden_on else {
             return self.range_with_fallback(gi);
-        }
+        };
         let full = |i: usize| {
             let d = self.data_of(i)?;
-            let (a, b) = (d.first_ts()?, d.last_ts()?);
-            (b > a).then_some((a, b, d.is_row_axis()))
+            let (a, b) = d.time_span()?;
+            Some((a, b, d.is_row_axis()))
         };
         let (Some((a, b, rows)), Some((ta, tb, target_rows))) = (full(gi), full(to)) else {
             return self.range_with_fallback(gi);
@@ -412,17 +421,21 @@ impl DrawState<'_> {
 
     /// グラフ gi の線が画面に出ているか
     pub fn is_drawn(&self, gi: usize) -> bool {
-        let g = &self.graphs[gi];
-        let to = g.overlay_to;
-        g.is_visible(gi)
-            || (g.overlay && to != gi && to < self.graph_count && self.graphs[to].is_visible(to))
+        self.graphs[gi].is_visible(gi)
+            || self
+                .overlay_target(gi)
+                .is_some_and(|to| self.graphs[to].is_visible(to))
     }
 
-    /// 絶対値統一で重ねる線の Y 範囲（ti は重ね先）
+    /// 絶対値統一で重ねる線の Y 範囲（ti は重ね先）。固定していればその範囲、
+    /// なければ重ね先と重ねた線を合わせた範囲
     fn absolute_scale(&self, ti: usize) -> Option<(f64, f64)> {
-        self.graphs[ti]
-            .y_fixed
-            .or_else(|| self.absolute_overlay_range(ti, self.data_col(ti)))
+        self.graphs[ti].y_fixed.or_else(|| {
+            let lines = std::iter::once(ti)
+                .chain(self.overlays_on(ti))
+                .filter_map(|gi| self.data_col(gi));
+            union_range(lines.map(|(d, c)| (&**d, c)))
+        })
     }
 
     /// 表示範囲の先（forward）か手前で、しきい値を超える最初の点。戻り値は（時刻, 表示幅）
@@ -446,35 +459,7 @@ impl DrawState<'_> {
 
     /// グラフ ti へ重ねているグラフの番号
     fn overlays_on(&self, ti: usize) -> impl Iterator<Item = usize> + '_ {
-        (1..self.graph_count).filter(move |&oi| {
-            oi != ti && self.graphs[oi].overlay && self.graphs[oi].overlay_to == ti
-        })
-    }
-
-    /// 絶対値統一モードの合成範囲（ti は重ね先）
-    fn absolute_overlay_range(
-        &self,
-        ti: usize,
-        g1: Option<(&Arc<LogData>, usize)>,
-    ) -> Option<(f64, f64)> {
-        let mut lo = f64::MAX;
-        let mut hi = -f64::MAX;
-        let mut found = false;
-        if let Some((d, c)) = g1 {
-            let (a, b) = d.raw_min_max(c);
-            lo = lo.min(a);
-            hi = hi.max(b);
-            found = true;
-        }
-        for oi in self.overlays_on(ti) {
-            if let Some((d, c)) = self.data_col(oi) {
-                let (a, b) = d.raw_min_max(c);
-                lo = lo.min(a);
-                hi = hi.max(b);
-                found = true;
-            }
-        }
-        (found && lo < hi).then_some((lo, hi))
+        (1..self.graph_count).filter(move |&oi| self.overlay_target(oi) == Some(ti))
     }
 
     /// グラフ gi の Y 範囲（手動固定 > 重ね表示 > 中央値基準）
@@ -482,42 +467,23 @@ impl DrawState<'_> {
         if let Some(r) = self.graphs[gi].y_fixed {
             return r;
         }
-        match self.data_col(gi) {
-            Some((d, c)) => {
-                let has_overlay = self.overlays_on(gi).next().is_some();
-                if has_overlay
-                    && self.overlay_mode == OverlayMode::Absolute
-                    && let Some(r) = self.absolute_overlay_range(gi, Some((d, c)))
-                {
-                    return r;
-                }
-                if has_overlay {
-                    d.raw_min_max(c)
-                } else {
-                    d.y_range(c)
-                }
-            }
-            None => (-1.0, 1.0),
+        let Some((d, c)) = self.data_col(gi) else {
+            return (-1.0, 1.0);
+        };
+        if self.overlays_on(gi).next().is_none() {
+            return d.y_range(c);
         }
+        if self.overlay_mode == OverlayMode::Absolute
+            && let Some(r) = self.absolute_scale(gi)
+        {
+            return r;
+        }
+        d.raw_min_max(c)
     }
 
     /// 時間の表示範囲（未設定ならデータ全体、データもなければ 0〜1000）
     pub fn time_range(&self, gi: usize) -> (f64, f64) {
-        let g = &self.graphs[gi];
-        let (mut t_min, mut t_max) = (g.view_min, g.view_max);
-        if t_max <= t_min {
-            if let Some(d) = self.data_of(gi)
-                && let (Some(a), Some(b)) = (d.first_ts(), d.last_ts())
-            {
-                t_min = a;
-                t_max = b;
-            }
-            if t_max <= t_min {
-                t_min = 0.0;
-                t_max = 1000.0;
-            }
-        }
-        (t_min, t_max)
+        self.range_with_fallback(gi).unwrap_or((0.0, 1000.0))
     }
 
     /// しきい値（外れ値ハイライト中は 平均±σ倍率×標準偏差 で上書き）
@@ -534,6 +500,14 @@ impl DrawState<'_> {
         }
         (g.th_upper, g.th_lower)
     }
+}
+
+/// 複数の列の実データを合わせた最小・最大（列がない・幅がないときは None）
+fn union_range<'a>(lines: impl Iterator<Item = (&'a LogData, usize)>) -> Option<(f64, f64)> {
+    lines
+        .map(|(d, c)| d.raw_min_max(c))
+        .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+        .filter(|(lo, hi)| lo < hi)
 }
 
 // ------------------------------------------------------------
@@ -889,10 +863,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         let s = format_timestamp_axis(t_min + t_range / 2.0, fmt);
         label_at(c, gr.center().x, &s);
     }
-    for i in 0..=x_divs {
-        if x_divs == 0 {
-            break;
-        }
+    for i in (0..=x_divs).filter(|_| x_divs > 0) {
         let x = gr.left() + (gw * i / x_divs) as f32;
         let t = t_min + t_range * f64::from(i) / f64::from(x_divs);
         if i > 0 && i < x_divs {
@@ -954,37 +925,34 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         && st.diff_b < st.graph_count
         && let (Some((da, ca)), Some((db, cb))) = (st.data_col(st.diff_a), st.data_col(st.diff_b))
     {
+        let fresh = |d: &DiffValues| d.key.0.is(da, ca) && d.key.1.is(db, cb);
+        if !caches.diff.as_ref().is_some_and(fresh) {
+            let (values, min, max) = diff_values(da, ca, db, cb);
+            caches.diff = Some(DiffValues {
+                key: (CacheKey::new(da, ca), CacheKey::new(db, cb)),
+                values,
+                min,
+                max,
+            });
+        }
+        if let Some(dv) = &caches.diff
+            && dv.max > dv.min
         {
-            let fresh = |d: &DiffValues| d.key.0.is(da, ca) && d.key.1.is(db, cb);
-            if !caches.diff.as_ref().is_some_and(fresh) {
-                let (values, min, max) = diff_values(da, ca, db, cb);
-                caches.diff = Some(DiffValues {
-                    key: (CacheKey::new(da, ca), CacheKey::new(db, cb)),
-                    values: Arc::new(values),
-                    min,
-                    max,
-                });
-            }
-            if let Some(dv) = &caches.diff
-                && dv.max > dv.min
-            {
-                let (vals, lo, hi) = (dv.values.clone(), dv.min, dv.max);
-                draw_line_series(
-                    c,
-                    gr,
-                    da,
-                    &vals,
-                    t_min,
-                    t_max,
-                    lo,
-                    hi,
-                    theme::diff(),
-                    None,
-                    None,
-                    st.settings.break_gaps,
-                );
-                draw_y_labels(c, rect, gr, lo, hi, y_divs, true, theme::diff());
-            }
+            draw_line_series(
+                c,
+                gr,
+                da,
+                &dv.values,
+                t_min,
+                t_max,
+                dv.min,
+                dv.max,
+                theme::diff(),
+                None,
+                None,
+                st.settings.break_gaps,
+            );
+            draw_y_labels(c, rect, gr, dv.min, dv.max, y_divs, true, theme::diff());
         }
     }
 
@@ -1057,51 +1025,36 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
         return;
     }
     let y_divs = st.grid_y as i32 + 1;
-    let gaps = st.settings.break_gaps;
-    match st.overlay_mode {
-        OverlayMode::Absolute => {
-            let Some((lo, hi)) = st.absolute_scale(ti) else {
-                return;
-            };
-            for (d, col, a, b, color) in &overlays {
-                if b > a {
-                    draw_line_series(
-                        c,
-                        gr,
-                        d,
-                        &d.cols[*col],
-                        *a,
-                        *b,
-                        lo,
-                        hi,
-                        *color,
-                        None,
-                        None,
-                        gaps,
-                    );
-                }
-            }
-        }
-        OverlayMode::Normalize => {
-            for (d, col, a, b, color) in &overlays {
-                let (lo, hi) = d.raw_min_max(*col);
-                if b > a && hi > lo {
-                    draw_line_series(
-                        c,
-                        gr,
-                        d,
-                        &d.cols[*col],
-                        *a,
-                        *b,
-                        lo,
-                        hi,
-                        *color,
-                        None,
-                        None,
-                        gaps,
-                    );
-                }
-            }
+    // 全部の線で共通の Y 範囲（正規化は線ごとの範囲を使うので持たない）
+    let common = match st.overlay_mode {
+        OverlayMode::Absolute => st.absolute_scale(ti),
+        OverlayMode::Shared => union_range(overlays.iter().map(|(d, col, ..)| (&**d, *col))),
+        OverlayMode::Normalize => None,
+    };
+    if common.is_none() && st.overlay_mode != OverlayMode::Normalize {
+        return;
+    }
+    for (d, col, a, b, color) in &overlays {
+        let (lo, hi) = common.unwrap_or_else(|| d.raw_min_max(*col));
+        // 幅のない範囲は draw_line_series が描かない
+        draw_line_series(
+            c,
+            gr,
+            d,
+            &d.cols[*col],
+            *a,
+            *b,
+            lo,
+            hi,
+            *color,
+            None,
+            None,
+            st.settings.break_gaps,
+        );
+    }
+    // 右軸の目盛り
+    match (st.overlay_mode, common) {
+        (OverlayMode::Normalize, _) => {
             let gh = gr.height().trunc() as i32;
             for i in 0..=y_divs {
                 let y = gr.bottom() - (gh * i / y_divs) as f32;
@@ -1119,37 +1072,10 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
                 );
             }
         }
-        OverlayMode::Shared => {
-            let mut lo = f64::MAX;
-            let mut hi = -f64::MAX;
-            for (d, col, ..) in &overlays {
-                let (a, b) = d.raw_min_max(*col);
-                lo = lo.min(a);
-                hi = hi.max(b);
-            }
-            if lo >= hi {
-                return;
-            }
-            for (d, col, a, b, color) in &overlays {
-                if b > a {
-                    draw_line_series(
-                        c,
-                        gr,
-                        d,
-                        &d.cols[*col],
-                        *a,
-                        *b,
-                        lo,
-                        hi,
-                        *color,
-                        None,
-                        None,
-                        gaps,
-                    );
-                }
-            }
+        (OverlayMode::Shared, Some((lo, hi))) => {
             draw_y_labels(c, rect, gr, lo, hi, y_divs, true, theme::axis_label());
         }
+        _ => {}
     }
 }
 

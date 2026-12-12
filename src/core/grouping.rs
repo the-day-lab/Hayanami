@@ -2,6 +2,9 @@
 
 use super::text::{base_name, encode_cp932};
 
+/// 読み込めるソース（シリーズ）の数の上限
+pub const MAX_SOURCES: usize = 32;
+
 /// 連番ファイルのシリーズ名（拡張子と末尾の "_数字" を除いたファイル名）
 pub fn extract_series_name(path: &str) -> String {
     let mut name = base_name(path).to_string();
@@ -23,7 +26,7 @@ pub fn extract_series_name(path: &str) -> String {
 /// ファイル名順に並べ、シリーズごとのグループに分ける。
 /// 並び順は ファイル名（CP932 のバイト列）の比較で決める
 pub fn group_files(mut files: Vec<String>) -> Vec<Vec<String>> {
-    files.sort_by_cached_key(|f| encode_cp932(base_name(f)));
+    files.sort_by_cached_key(|f| encode_cp932(base_name(f)).into_owned());
     let mut groups: Vec<Vec<String>> = Vec::new();
     let mut last_series = String::new();
     for f in files {

@@ -1,6 +1,7 @@
 //! グラフ上の右クリック選択範囲の統計
 
-use super::data::LogData;
+use super::analysis::regression;
+use super::data::{LogData, median_in_place};
 use super::numfmt::{fmt_f, fmt_g};
 use super::time::{format_timestamp_ms, is_row_ts};
 
@@ -73,7 +74,7 @@ pub fn calculate_selection_stats(
     let mut vals = Vec::new();
     let mut raw_ts = Vec::new();
     let mut raw_values = Vec::new();
-    let (mut sum_x, mut sum_y) = (0.0, 0.0);
+    let mut sum_y = 0.0;
     let (mut min_v, mut max_v) = (f64::MAX, -f64::MAX);
     let mut t0: Option<f64> = None;
     let (mut t_last, mut start_value, mut end_value) = (0.0, 0.0, 0.0);
@@ -92,11 +93,10 @@ pub fn calculate_selection_stats(
         if x < sl || x > sr || y < st || y > sb {
             continue;
         }
-        let base = *t0.get_or_insert_with(|| {
+        t0.get_or_insert_with(|| {
             start_value = v;
             ts
         });
-        let ex = (ts - base) / 1000.0;
         t_last = ts;
         end_value = v;
         raw_ts.push(ts);
@@ -104,20 +104,15 @@ pub fn calculate_selection_stats(
         vals.push(v);
         min_v = min_v.min(v);
         max_v = max_v.max(v);
-        sum_x += ex;
         sum_y += v;
     }
     let count = vals.len();
     let t0 = t0?;
     let avg = sum_y / count as f64;
-    vals.sort_unstable_by(|a, b| a.total_cmp(b));
-    let median = if count.is_multiple_of(2) {
-        (vals[count / 2 - 1] + vals[count / 2]) / 2.0
-    } else {
-        vals[count / 2]
-    };
     let var: f64 = vals.iter().map(|v| (v - avg) * (v - avg)).sum();
     let std_dev = (var / count as f64).sqrt();
+    // 並びが変わるので、足し算を終えてから求める
+    let median = median_in_place(&mut vals);
 
     let mut st_out = SelectionStats {
         count,
@@ -137,27 +132,20 @@ pub fn calculate_selection_stats(
         raw_values,
         ..Default::default()
     };
-    if count >= 2 {
-        // 平均との差で計算する（2 乗の合計どうしを引くと、値が大きく変化が小さい列で桁落ちする）
-        let mean_x = sum_x / count as f64;
-        let (mut sxx, mut sxy, mut syy) = (0.0, 0.0, 0.0);
-        for (&ts, &v) in st_out.raw_ts.iter().zip(&st_out.raw_values) {
-            let (dx, dy) = ((ts - t0) / 1000.0 - mean_x, v - avg);
-            sxx += dx * dx;
-            sxy += dx * dy;
-            syy += dy * dy;
-        }
-        if sxx > 1e-12 {
-            // 値がすべて同じときは、丸め誤差を傾きや R^2 にしない
-            if max_v > min_v {
-                st_out.slope = sxy / sxx;
-                st_out.intercept = avg - st_out.slope * mean_x;
-                st_out.r_squared = sxy * sxy / (sxx * syy);
-            } else {
-                st_out.intercept = min_v;
-            }
-            st_out.has_regression = true;
-        }
+    // 値がすべて同じときは、丸め誤差を傾きや R^2 にしない
+    let flat = max_v <= min_v;
+    let points: Vec<(f64, f64)> = st_out
+        .raw_ts
+        .iter()
+        .zip(&st_out.raw_values)
+        .map(|(&ts, &v)| ((ts - t0) / 1000.0, v))
+        .collect();
+    if flat && st_out.elapsed_seconds > 0.0 {
+        st_out.intercept = min_v;
+        st_out.has_regression = true;
+    } else if !flat && let Some((slope, intercept, r2)) = regression(&points) {
+        (st_out.slope, st_out.intercept, st_out.r_squared) = (slope, intercept, r2);
+        st_out.has_regression = true;
     }
     Some(st_out)
 }
@@ -268,10 +256,12 @@ pub struct RegionSnapshot {
 
 impl RegionSnapshot {
     pub fn new(graph_idx: usize, column: &str, st: &SelectionStats) -> Self {
-        let mut stats = st.clone();
-        // 比較表示には生データは使わない
-        stats.raw_ts.clear();
-        stats.raw_values.clear();
+        // 比較表示に生データは使わないので、複製しない
+        let stats = SelectionStats {
+            raw_ts: Vec::new(),
+            raw_values: Vec::new(),
+            ..*st
+        };
         Self {
             graph_idx,
             column: column.to_string(),

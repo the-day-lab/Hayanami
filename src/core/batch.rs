@@ -4,9 +4,9 @@
 //! パスの展開（フォルダ・ZIP）→ シリーズごとのグループ化 → 1 件ずつパース → 全ソース・全列を時刻順にマージして出力。
 
 use super::export::{ExportBlock, ExportProgress, write_blocks};
-use super::grouping::group_files;
-use super::parser::{is_loadable, parse_files};
-use super::scan::{expand_paths, extract_zip};
+use super::grouping::{MAX_SOURCES, group_files};
+use super::parser::parse_files;
+use super::scan::{expand_paths, extract_zip_loadable};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -22,9 +22,8 @@ pub fn export_all(out: &str, inputs: &[String]) -> Result<(), String> {
     let mut groups = group_files(std::mem::take(&mut logs));
     // ZIP は画面と同じく後から届く（直接のファイルの後ろに並ぶ）
     for z in zips {
-        if let Some((temp, files)) = extract_zip(&z) {
+        if let Some((temp, files)) = extract_zip_loadable(&z) {
             temps.push(temp);
-            let files: Vec<String> = files.into_iter().filter(|f| is_loadable(f)).collect();
             groups.extend(group_files(files));
         }
     }
@@ -32,7 +31,7 @@ pub fn export_all(out: &str, inputs: &[String]) -> Result<(), String> {
     let mut sources = Vec::new();
     let mut times = String::new();
     let mut shortage = None;
-    for g in groups.iter().take(32) {
+    for g in groups.iter().take(MAX_SOURCES) {
         let t = Instant::now();
         match parse_files(g, &cancel) {
             Ok(Some(d)) => {
@@ -55,7 +54,7 @@ pub fn export_all(out: &str, inputs: &[String]) -> Result<(), String> {
     let blocks: Vec<ExportBlock> = sources
         .iter()
         .filter(|d| d.count() > 0 && d.column_count() > 0)
-        .map(|d| ExportBlock::new(d.clone(), (0..d.column_count()).collect(), None))
+        .map(|d| ExportBlock::all_columns(d.clone(), None))
         .collect();
     let is_csv = !out.to_ascii_lowercase().ends_with(".tsv");
     let result = (|| {

@@ -1,11 +1,11 @@
 //! 画面の状態
 
 use hayanami::core::data::LogData;
+pub use hayanami::core::grouping::MAX_SOURCES;
 use hayanami::core::text;
 use std::sync::Arc;
 
 pub const MAX_GRAPHS: usize = 10;
-pub const MAX_SOURCES: usize = 32;
 pub const GRID_LINES_MIN: usize = 1;
 pub const GRID_LINES_MAX: usize = 10;
 pub const WHEEL_ZOOM_STEP_MIN: i32 = 1;
@@ -164,6 +164,11 @@ impl Default for GraphState {
 }
 
 impl GraphState {
+    /// 表示範囲を指定する（(0, 0) は「データ全体」）
+    pub fn set_view(&mut self, min: f64, max: f64) {
+        (self.view_min, self.view_max) = (min, max);
+    }
+
     /// しきい値欄の文字列を解釈する（空欄は無効、strtod で 1 文字でも読めれば有効）
     pub fn parse_threshold(s: &str) -> Option<f64> {
         if s.is_empty() {

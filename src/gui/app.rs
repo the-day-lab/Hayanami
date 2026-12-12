@@ -236,10 +236,16 @@ impl App {
     /// 表示範囲をリセット（全グラフをデータ全体表示へ）
     pub fn reset_view(&mut self) {
         for g in &mut self.graphs {
-            g.view_min = 0.0;
-            g.view_max = 0.0;
+            g.set_view(0.0, 0.0);
         }
         self.view_changed = true;
+    }
+
+    /// 「グラフ高さリセット」
+    pub fn reset_heights(&mut self) {
+        for g in &mut self.graphs {
+            g.height_ratio = 1.0;
+        }
     }
 
     // ------------------------------------------------------------
@@ -278,11 +284,17 @@ impl App {
             groups.truncate(room);
         }
         for group in groups {
-            let id = self.next_source_id;
-            self.next_source_id += 1;
-            self.sources.push(Source { id, data: None });
+            let id = self.push_source(None);
             self.import.enqueue(id, group);
         }
+    }
+
+    /// ソースを末尾に足して、その通し番号を返す（data が None は読込中）
+    fn push_source(&mut self, data: Option<Arc<hayanami::core::data::LogData>>) -> u64 {
+        let id = self.next_source_id;
+        self.next_source_id += 1;
+        self.sources.push(Source { id, data });
+        id
     }
 
     fn handle_parsed(
@@ -348,6 +360,8 @@ impl App {
         }
         self.sources = kept;
         self.import.forget(&forgotten);
+        // 消したデータから計算した値を持ち続けない
+        self.draw_caches = DrawCaches::default();
         for g in &mut self.graphs {
             if let Some(old) = g.src {
                 g.src = old_to_new.get(old).copied().flatten();
@@ -361,12 +375,7 @@ impl App {
 
     /// 結合などでソースを追加する
     pub fn add_source(&mut self, data: hayanami::core::data::LogData) {
-        let id = self.next_source_id;
-        self.next_source_id += 1;
-        self.sources.push(Source {
-            id,
-            data: Some(Arc::new(data)),
-        });
+        self.push_source(Some(Arc::new(data)));
         self.subs.sources_changed();
     }
 
@@ -400,8 +409,7 @@ impl App {
         for g in &mut self.graphs {
             g.src = None;
             g.col = None;
-            g.view_min = 0.0;
-            g.view_max = 0.0;
+            g.set_view(0.0, 0.0);
         }
         self.draw_caches = DrawCaches::default();
         self.subs.sources_changed();
@@ -482,7 +490,7 @@ impl App {
                     if d.count() == 0 || d.column_count() == 0 {
                         continue;
                     }
-                    let blk = ExportBlock::new(d.clone(), (0..d.column_count()).collect(), range);
+                    let blk = ExportBlock::all_columns(d.clone(), range);
                     if blk.len > 0 {
                         blocks.push(blk);
                     }
@@ -598,21 +606,24 @@ impl App {
             None => platform::APP_NAME_EN.to_string(),
             Some(k) => format!("{}_{}", platform::APP_NAME_EN, k.file_tag()),
         };
+        let save = |ext: &str, bytes: Vec<u8>, failed: &str| {
+            let path = platform::timestamped_desktop_path(&format!("{base}_{ext}"), ext);
+            match std::fs::write(&path, bytes) {
+                Ok(()) => platform::info(&platform::saved_message(&path)),
+                Err(_) => platform::warn(failed),
+            }
+        };
         match req.action {
-            CaptureAction::Bmp => {
-                let path = platform::timestamped_desktop_path(&format!("{base}_bmp"), "bmp");
-                match std::fs::write(&path, hayanami::core::image::encode_bmp(&rgb)) {
-                    Ok(()) => platform::info(&platform::saved_message(&path)),
-                    Err(_) => platform::warn("BMPファイルの保存に失敗しました。"),
-                }
-            }
-            CaptureAction::Pdf => {
-                let path = platform::timestamped_desktop_path(&format!("{base}_pdf"), "pdf");
-                match std::fs::write(&path, hayanami::core::image::encode_pdf(&rgb)) {
-                    Ok(()) => platform::info(&platform::saved_message(&path)),
-                    Err(_) => platform::warn("PDFファイルの保存に失敗しました。"),
-                }
-            }
+            CaptureAction::Bmp => save(
+                "bmp",
+                hayanami::core::image::encode_bmp(&rgb),
+                "BMPファイルの保存に失敗しました。",
+            ),
+            CaptureAction::Pdf => save(
+                "pdf",
+                hayanami::core::image::encode_pdf(&rgb),
+                "PDFファイルの保存に失敗しました。",
+            ),
             CaptureAction::Clipboard if req.target == Some(SubKind::Stats) => {
                 // 統計ダイアログの「画像をコピー」
                 if platform::clipboard_set_image(&rgb) {
@@ -648,6 +659,7 @@ impl App {
             match ev {
                 ImportEvent::Parsed(id, data, elapsed) => self.handle_parsed(id, data, elapsed),
                 ImportEvent::ZipExpanded(files) => {
+                    self.import.zip_finished();
                     if !files.is_empty() {
                         self.reset_view();
                         self.load_file_groups(files);
@@ -728,30 +740,21 @@ impl App {
                     self.open_requested = true;
                 }
                 ui.separator();
-                ui.menu_button("CSV形式で保存(C)", |ui| {
-                    for (label, scope) in [
-                        ("すべて保存", ExportScope::All),
-                        ("表示中の時間軸区間ですべて", ExportScope::ViewRange),
-                        ("表示中グラフのみ", ExportScope::VisibleGraphs),
-                    ] {
-                        if ui.button(label).clicked() {
-                            ui.close();
-                            self.export_data(true, scope);
+                for (title, is_csv) in [("CSV形式で保存(C)", true), ("TSV形式で保存(T)", false)]
+                {
+                    ui.menu_button(title, |ui| {
+                        for (label, scope) in [
+                            ("すべて保存", ExportScope::All),
+                            ("表示中の時間軸区間ですべて", ExportScope::ViewRange),
+                            ("表示中グラフのみ", ExportScope::VisibleGraphs),
+                        ] {
+                            if ui.button(label).clicked() {
+                                ui.close();
+                                self.export_data(is_csv, scope);
+                            }
                         }
-                    }
-                });
-                ui.menu_button("TSV形式で保存(T)", |ui| {
-                    for (label, scope) in [
-                        ("すべて保存", ExportScope::All),
-                        ("表示中の時間軸区間ですべて", ExportScope::ViewRange),
-                        ("表示中グラフのみ", ExportScope::VisibleGraphs),
-                    ] {
-                        if ui.button(label).clicked() {
-                            ui.close();
-                            self.export_data(false, scope);
-                        }
-                    }
-                });
+                    });
+                }
                 if ui.button("BMP形式で保存(B)").clicked() {
                     ui.close();
                     self.request_capture(None, CaptureAction::Bmp, self.graph_area);
@@ -793,11 +796,7 @@ impl App {
             });
             ui.menu_button("表示(V)", |ui| {
                 ui.menu_button("画面の明るさ", |ui| {
-                    for (mode, text) in [
-                        (ThemeMode::Light, "ライト"),
-                        (ThemeMode::Dark, "ダーク"),
-                        (ThemeMode::System, "Windowsに合わせる"),
-                    ] {
+                    for (mode, text) in ThemeMode::CHOICES {
                         if ui.radio(self.settings.theme == mode, text).clicked() {
                             ui.close();
                             self.settings.theme = mode;
@@ -824,9 +823,7 @@ impl App {
                 }
                 if ui.button("グラフ高さリセット").clicked() {
                     ui.close();
-                    for g in &mut self.graphs {
-                        g.height_ratio = 1.0;
-                    }
+                    self.reset_heights();
                 }
                 let many = column_count(&self.graphs, self.graph_count) > 1;
                 if ui.add_enabled(many, Button::new("1列に戻す")).clicked() {

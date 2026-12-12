@@ -17,6 +17,15 @@ pub enum ThemeMode {
     System,
 }
 
+impl ThemeMode {
+    /// 選択肢（メニューと表示設定で同じ並び・名前）
+    pub const CHOICES: [(ThemeMode, &'static str); 3] = [
+        (ThemeMode::Light, "ライト"),
+        (ThemeMode::Dark, "ダーク"),
+        (ThemeMode::System, "Windowsに合わせる"),
+    ];
+}
+
 pub fn set_dark(dark: bool) {
     DARK.store(dark, Ordering::Relaxed);
 }
@@ -32,7 +41,16 @@ fn pick(light: (u8, u8, u8), dark: (u8, u8, u8)) -> Color32 {
 
 /// 台紙（パネル・グラフの余白）
 pub fn btnface() -> Color32 {
-    pick((240, 240, 240), (36, 37, 40))
+    btnface_of(is_dark())
+}
+
+/// 明暗を指定した台紙の色（起動時に両方の配色を作るときにも使う）
+pub fn btnface_of(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(36, 37, 40)
+    } else {
+        Color32::from_rgb(240, 240, 240)
+    }
 }
 
 /// グラフ・別窓の描画面

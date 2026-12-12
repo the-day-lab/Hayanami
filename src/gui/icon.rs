@@ -10,6 +10,14 @@ pub fn app_icon() -> Option<Arc<egui::IconData>> {
     ICON.get_or_init(|| load(48).map(Arc::new)).clone()
 }
 
+/// 窓の設定にアプリのアイコンを付ける
+pub fn with_app_icon(builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    match app_icon() {
+        Some(icon) => builder.with_icon(icon),
+        None => builder,
+    }
+}
+
 /// リソースのアイコンを size×size の RGBA にする
 fn load(size: i32) -> Option<egui::IconData> {
     use windows_sys::Win32::Graphics::Gdi::{

@@ -86,12 +86,7 @@ fn setup_style(ctx: &egui::Context) {
             },
         );
         ctx.style_mut_of(theme, |style| {
-            // 台紙の色は theme.rs の btnface と同じ値（描画側は明暗を見て切り替える）
-            let face = if dark {
-                Color32::from_rgb(36, 37, 40)
-            } else {
-                Color32::from_rgb(240, 240, 240)
-            };
+            let face = gui::theme::btnface_of(dark);
             style.visuals.panel_fill = face;
             style.visuals.window_fill = face;
             // ボタン・コンボ・チェックボックスは白地＋灰色の枠（Windows 標準ボタンの配色）。
@@ -174,7 +169,7 @@ fn main() -> eframe::Result {
         unsafe { std::env::set_var("WGPU_DX12_PRESENTATION_SYSTEM", "Visual") };
     }
 
-    let mut viewport = egui::ViewportBuilder::default()
+    let viewport = egui::ViewportBuilder::default()
         .with_title(format!(
             "{} - {}",
             gui::platform::APP_NAME_EN,
@@ -182,9 +177,7 @@ fn main() -> eframe::Result {
         ))
         .with_inner_size([1200.0, 680.0])
         .with_drag_and_drop(true);
-    if let Some(icon) = gui::icon::app_icon() {
-        viewport = viewport.with_icon(icon);
-    }
+    let viewport = gui::icon::with_app_icon(viewport);
     // 描画の先行は 1 コマまで（既定の 2 コマだと、窓のサイズ変更中に描画が 1 コマ余分に遅れ、
     // Windows が古い画面を引き伸ばして見せるため、ボタン類がぼやけてガクつく。egui issue #903）
     let wgpu_options = eframe::WgpuConfiguration {

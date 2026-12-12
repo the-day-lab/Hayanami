@@ -139,12 +139,7 @@ impl App {
         y += LBL_H + 2.0;
 
         for gi in 0..self.graph_count {
-            let names: Option<Vec<String>> = self.graphs[gi]
-                .src
-                .and_then(|s| self.sources.get(s))
-                .and_then(|s| s.data.as_ref())
-                .map(|d| d.names.clone());
-            let sources = self.sources.clone();
+            let sources = &self.sources;
             let g = &mut self.graphs[gi];
             if gi > 0 {
                 ui.put(
@@ -170,14 +165,20 @@ impl App {
             );
             let mut src = g.src;
             let src_changed = place(ui, at(src_x, y, row_hw, BTN_H), |ui| {
-                source_combo(ui, ("src", gi), row_hw - 8.0, &sources, &mut src)
+                source_combo(ui, ("src", gi), row_hw - 8.0, sources, &mut src)
             });
             if src_changed {
                 g.src = src;
                 g.col = None;
             }
+            // ソースを選び直した後の列名を出す
+            let names = g
+                .src
+                .and_then(|s| sources.get(s))
+                .and_then(|s| s.data.as_ref())
+                .map(|d| d.names.as_slice());
             place(ui, at(row_dx, y, row_hw, BTN_H), |ui| {
-                column_combo(ui, ("col", gi), row_hw - 8.0, names.as_deref(), &mut g.col)
+                column_combo(ui, ("col", gi), row_hw - 8.0, names, &mut g.col)
             });
             let enabled = !g.outlier;
             let mut changed = false;
@@ -335,9 +336,7 @@ impl App {
             self.reset_view();
         }
         if button(ui, at(c3, y, col3_w3, BTN_H), "グラフ高さリセット") {
-            for g in &mut self.graphs {
-                g.height_ratio = 1.0;
-            }
+            self.reset_heights();
         }
         y += BTN_H + 10.0;
 
@@ -462,9 +461,7 @@ impl App {
         }
         y += BTN_H + 4.0;
         if button(ui, at(y), "高さ") {
-            for g in &mut self.graphs {
-                g.height_ratio = 1.0;
-            }
+            self.reset_heights();
         }
         y += BTN_H + 12.0;
         for (text, kind) in [

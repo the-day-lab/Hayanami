@@ -3,8 +3,8 @@
 use super::app::{App, PanDrag, ResizeDrag};
 use super::dialogs::Modal;
 use super::graph::{
-    self, Canvas, GRAPH_BOUNDARY_HIT_PX, GRAPH_ROW_MIN_PX, column_count, column_of, column_rect,
-    column_x_range, draw_all_graphs, graph_index_at, plot_rect, row_rect, row_y_range,
+    self, Canvas, GRAPH_BOUNDARY_HIT_PX, GRAPH_ROW_MIN_PX, column_at, column_count, column_of,
+    column_rect, column_x_range, draw_all_graphs, graph_index_at, plot_rect, row_rect, row_y_range,
 };
 use super::state::{
     WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN, alone_beside, compact_columns, merge_graph,
@@ -18,6 +18,14 @@ use hayanami::core::stats::{RectF, build_stats_text, calculate_selection_stats};
 const KEY_PAN_STEP_RATIO: f64 = 0.10;
 /// 列の右端のこの割合へ落とすと、すぐ右に新しい列を作る
 const NEW_COLUMN_ZONE: f32 = 0.2;
+
+/// 範囲 (a, b) を、左から ratio の位置を動かさずに factor 倍にする
+fn zoomed((a, b): (f64, f64), ratio: f64, factor: f64) -> (f64, f64) {
+    let anchor = a + ratio * (b - a);
+    let span = (b - a) * factor;
+    let min = anchor - ratio * span;
+    (min, min + span)
+}
 
 /// つまんだグラフを落とす先の列（左から何番目か）
 #[derive(Clone, Copy)]
@@ -101,9 +109,7 @@ impl App {
     fn drop_column(&self, from: usize, p: Pos2) -> DropColumn {
         let a = self.graph_area;
         let n = column_count(&self.graphs, self.graph_count);
-        let col = (0..n)
-            .find(|&c| p.x < a.left() + column_x_range(a.width(), c, n).1)
-            .unwrap_or(n - 1);
+        let col = column_at(a, p.x, n);
         let (l, r) = column_x_range(a.width(), col, n);
         if p.x >= a.left() + r - (r - l) * NEW_COLUMN_ZONE
             && !alone_beside(&self.graphs[..self.graph_count], from, col + 1)
@@ -258,9 +264,16 @@ impl App {
     fn set_view_same_axis(&mut self, base: usize, a: f64, b: f64) {
         for gi in 0..self.graph_count {
             if self.same_axis(base, gi) {
-                self.graphs[gi].view_min = a;
-                self.graphs[gi].view_max = b;
+                self.graphs[gi].set_view(a, b);
             }
+        }
+    }
+
+    /// 中心を変えずに、表示幅を span にする
+    fn set_span_keep_center(&mut self, gi: usize, span: f64) {
+        if let Some((a, b)) = self.draw_state().range_with_fallback(gi) {
+            let c = (a + b) / 2.0;
+            self.graphs[gi].set_view(c - span / 2.0, c + span / 2.0);
         }
     }
 
@@ -274,40 +287,26 @@ impl App {
             return;
         }
         for gi in 0..self.graph_count {
-            if let Some((ga, gb)) = self.draw_state().range_with_fallback(gi) {
-                let c = (ga + gb) / 2.0;
-                self.graphs[gi].view_min = c - span / 2.0;
-                self.graphs[gi].view_max = c + span / 2.0;
-            }
+            self.set_span_keep_center(gi, span);
         }
         self.view_changed = true;
     }
 
     /// 指定位置（グラフ幅に対する割合）を中心に factor 倍ズームする
     fn apply_zoom(&mut self, zoom_gi: usize, ratio: f64, factor: f64) {
-        let st_range = |s: &Self, gi: usize| s.draw_state().range_with_fallback(gi);
+        let range = |s: &Self, gi: usize| s.draw_state().range_with_fallback(gi);
         if self.sync_time {
-            if let Some((a, b)) = st_range(self, zoom_gi) {
-                let anchor = a + ratio * (b - a);
-                let span = (b - a) * factor;
-                let nmin = anchor - ratio * span;
-                self.set_view_same_axis(zoom_gi, nmin, nmin + span);
+            if let Some(r) = range(self, zoom_gi) {
+                let (a, b) = zoomed(r, ratio, factor);
+                self.set_view_same_axis(zoom_gi, a, b);
             }
         } else if self.sync_timescale {
-            if let Some((a, b)) = st_range(self, zoom_gi) {
-                let anchor = a + ratio * (b - a);
-                let span = (b - a) * factor;
-                self.graphs[zoom_gi].view_min = anchor - ratio * span;
-                self.graphs[zoom_gi].view_max = self.graphs[zoom_gi].view_min + span;
-                for gi in 0..self.graph_count {
-                    if gi == zoom_gi {
-                        continue;
-                    }
-                    if let Some((ga, gb)) = st_range(self, gi) {
-                        let c = (ga + gb) / 2.0;
-                        self.graphs[gi].view_min = c - span / 2.0;
-                        self.graphs[gi].view_max = c + span / 2.0;
-                    }
+            if let Some(r) = range(self, zoom_gi) {
+                let span = (r.1 - r.0) * factor;
+                let (a, b) = zoomed(r, ratio, factor);
+                self.graphs[zoom_gi].set_view(a, b);
+                for gi in (0..self.graph_count).filter(|&gi| gi != zoom_gi) {
+                    self.set_span_keep_center(gi, span);
                 }
             }
         } else {
@@ -315,11 +314,9 @@ impl App {
                 if !self.sync_scale && gi != zoom_gi {
                     continue;
                 }
-                if let Some((a, b)) = st_range(self, gi) {
-                    let anchor = a + ratio * (b - a);
-                    let span = (b - a) * factor;
-                    self.graphs[gi].view_min = anchor - ratio * span;
-                    self.graphs[gi].view_max = self.graphs[gi].view_min + span;
+                if let Some(r) = range(self, gi) {
+                    let (a, b) = zoomed(r, ratio, factor);
+                    self.graphs[gi].set_view(a, b);
                 }
             }
         }
@@ -337,19 +334,20 @@ impl App {
         if zoom_in { shrink } else { 1.0 / shrink }
     }
 
+    /// グラフ gi の横位置 x が、プロット領域の左から何割の所か（領域に幅がなければ None）
+    fn plot_ratio(&self, gi: usize, x: f32) -> Option<f64> {
+        let pw = self.plot_width(gi);
+        (pw > 0.0).then(|| {
+            (f64::from(x - plot_rect(self.row_of(gi)).left()) / f64::from(pw)).clamp(0.0, 1.0)
+        })
+    }
+
     /// マウス位置から対象グラフと横位置の割合（グラフ外ならグラフ 1・中央）
     fn target_from_mouse(&self) -> (usize, f64) {
         match self.mouse {
             Some(m) => {
                 let gi = self.graph_at(m);
-                let pw = self.plot_width(gi);
-                let ratio = if pw > 0.0 {
-                    (f64::from(m.x - plot_rect(self.row_of(gi)).left()) / f64::from(pw))
-                        .clamp(0.0, 1.0)
-                } else {
-                    0.5
-                };
-                (gi, ratio)
+                (gi, self.plot_ratio(gi, m.x).unwrap_or(0.5))
             }
             None => (0, 0.5),
         }
@@ -370,8 +368,7 @@ impl App {
         if self.sync_time {
             self.set_view_same_axis(gi, nmin, nmax);
         } else {
-            self.graphs[gi].view_min = nmin;
-            self.graphs[gi].view_max = nmax;
+            self.graphs[gi].set_view(nmin, nmax);
         }
         self.view_changed = true;
     }
@@ -692,33 +689,25 @@ impl App {
         {
             let dx = f64::from(p.x - dr.start_x);
             let pw = f64::from(self.plot_width(dr.gi));
+            let from = dr.gi;
             if pw > 0.0 {
-                let mut updates = Vec::new();
                 if self.sync_time {
-                    if let Some(Some((a, b))) = dr.start.get(dr.gi) {
+                    if let Some(Some((a, b))) = dr.start.get(from).copied() {
                         let dt = (b - a) * (-dx) / pw;
-                        for gi in 0..self.graph_count {
-                            if self.same_axis(dr.gi, gi) {
-                                updates.push((gi, a + dt, b + dt));
-                            }
-                        }
+                        self.set_view_same_axis(from, a + dt, b + dt);
                     }
                 } else {
-                    for gi in 0..self.graph_count {
-                        if !self.sync_pan && gi != dr.gi {
+                    for (gi, start) in dr.start.iter().enumerate() {
+                        if !self.sync_pan && gi != from {
                             continue;
                         }
-                        if let Some(Some((a, b))) = dr.start.get(gi)
+                        if let Some((a, b)) = *start
                             && b > a
                         {
                             let dt = (b - a) * (-dx) / pw;
-                            updates.push((gi, a + dt, b + dt));
+                            self.graphs[gi].set_view(a + dt, b + dt);
                         }
                     }
-                }
-                for (gi, a, b) in updates {
-                    self.graphs[gi].view_min = a;
-                    self.graphs[gi].view_max = b;
                 }
                 self.view_changed = true;
             }
@@ -780,12 +769,9 @@ impl App {
                     continue;
                 }
                 let gi = self.graph_at(m);
-                let pw = self.plot_width(gi);
-                if pw <= 0.0 {
+                let Some(ratio) = self.plot_ratio(gi, m.x) else {
                     continue;
-                }
-                let ratio = (f64::from(m.x - plot_rect(self.row_of(gi)).left()) / f64::from(pw))
-                    .clamp(0.0, 1.0);
+                };
                 let f = self.zoom_factor(dz > 0.0, shift);
                 self.apply_zoom(gi, ratio, f);
             }

@@ -2,6 +2,9 @@
 //!
 //! 文字コードを問わず扱えるよう、バイト列（&[u8]）単位で処理する。
 
+use std::borrow::Cow;
+use std::io::BufRead;
+
 /// 1 行あたりの列数の上限
 pub const MAX_COLUMNS: usize = 1024;
 
@@ -23,21 +26,11 @@ pub fn trim_newline(mut line: &[u8]) -> &[u8] {
 pub fn lines(buf: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut rest = buf;
     std::iter::from_fn(move || {
-        if rest.is_empty() {
-            return None;
-        }
-        match rest.iter().position(|&c| c == b'\n') {
-            Some(i) => {
-                let line = &rest[..i];
-                rest = &rest[i + 1..];
-                Some(line)
-            }
-            None => {
-                let line = rest;
-                rest = &[];
-                Some(line)
-            }
-        }
+        let start = rest;
+        // skip_until は改行をまとめて探すので、1 バイトずつ調べるより速い（改行を含む長さを返す）
+        let n = rest.skip_until(b'\n').ok().filter(|&n| n > 0)?;
+        let line = &start[..n];
+        Some(line.strip_suffix(b"\n").unwrap_or(line))
     })
 }
 
@@ -199,11 +192,6 @@ pub fn strtod_prefix(s: &[u8]) -> Option<(f64, usize)> {
     Some((v, p))
 }
 
-/// strtod（読めなければ 0.0）
-pub fn strtod(s: &[u8]) -> f64 {
-    strtod_prefix(s).map(|(v, _)| v).unwrap_or(0.0)
-}
-
 /// C の atoi 相当（先頭の空白・符号・数字列のみ。読めなければ 0）
 pub fn atoi(s: &[u8]) -> i64 {
     let n = s.len();
@@ -261,14 +249,12 @@ pub fn decode_cp932(b: &[u8]) -> String {
         .into_owned()
 }
 
-/// 文字列を CP932 のバイト列にする（CP932 にない文字は '?'。出力ファイルは Excel で開ける CP932 にする）
-pub fn encode_cp932(s: &str) -> Vec<u8> {
-    if s.is_ascii() {
-        return s.as_bytes().to_vec();
-    }
+/// 文字列を CP932 のバイト列にする（CP932 にない文字は '?'。出力ファイルは Excel で開ける CP932 にする）。
+/// 出力は 1 欄ごとに呼ぶので、変換が要らない ASCII は借りたまま返す
+pub fn encode_cp932(s: &str) -> Cow<'_, [u8]> {
     let (bytes, _, had_errors) = encoding_rs::SHIFT_JIS.encode(s);
     if !had_errors {
-        return bytes.into_owned();
+        return bytes;
     }
     // encoding_rs は変換できない文字を "&#数字;" にするので、そのときだけ 1 文字ずつ変換して '?' にする
     let mut out = Vec::with_capacity(s.len());
@@ -281,7 +267,7 @@ pub fn encode_cp932(s: &str) -> Vec<u8> {
             out.extend_from_slice(&b);
         }
     }
-    out
+    Cow::Owned(out)
 }
 
 /// パスの最後の要素（ファイル名）。 '\\' と '/' の両方を区切りとみなす
@@ -295,6 +281,14 @@ pub fn base_name(path: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_keep_cr_and_the_last_line() {
+        let got: Vec<&[u8]> = lines(b"a\r\n\nb").collect();
+        assert_eq!(got, vec![&b"a\r"[..], b"", b"b"]);
+        assert_eq!(lines(b"a\n").count(), 1);
+        assert_eq!(lines(b"").count(), 0);
+    }
 
     #[test]
     fn split_csv_like_c() {
@@ -333,10 +327,10 @@ mod tests {
     fn cp932_round_trip() {
         let s = "時刻,温度";
         let b = encode_cp932(s);
-        assert_ne!(b, s.as_bytes());
+        assert_ne!(*b, *s.as_bytes());
         assert_eq!(decode(&b), s);
         assert_eq!(decode(s.as_bytes()), s);
         // CP932 にない文字は C の WideCharToMultiByte と同じく '?'
-        assert_eq!(encode_cp932("a😀b"), b"a?b");
+        assert_eq!(*encode_cp932("a😀b"), *b"a?b");
     }
 }

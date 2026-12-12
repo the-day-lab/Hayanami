@@ -129,11 +129,12 @@ fn scan_int(s: &[u8], p: &mut usize, width: usize) -> Option<i64> {
 /// "YYYY-MM-DD HH:MM:SS.mmm" / "YYYY/MM/DD HH:MM:SS.mmm" → ミリ秒。
 /// 失敗時は 0.0
 pub fn parse_datetime_to_ms(s: &[u8]) -> f64 {
-    // 63 文字までをコピーしてから '/' '-' を空白に置き換えて sscanf する
-    let mut tmp: Vec<u8> = s.iter().take(63).copied().collect();
-    if let Some(z) = tmp.iter().position(|&c| c == 0) {
-        tmp.truncate(z);
-    }
+    // 63 文字までをコピーしてから '/' '-' を空白に置き換えて sscanf する（行ごとに呼ぶので確保しない）
+    let mut buf = [0u8; 63];
+    let len = s.len().min(buf.len());
+    buf[..len].copy_from_slice(&s[..len]);
+    let len = buf[..len].iter().position(|&c| c == 0).unwrap_or(len);
+    let tmp = &mut buf[..len];
     for c in tmp.iter_mut() {
         if *c == b'/' || *c == b'-' {
             *c = b' ';
@@ -163,7 +164,7 @@ pub fn parse_datetime_to_ms(s: &[u8]) -> f64 {
             }
             None => {}
         }
-        match scan_int(&tmp, &mut p, 0) {
+        match scan_int(tmp, &mut p, 0) {
             Some(v) => {
                 vals[i] = v;
                 n += 1;
