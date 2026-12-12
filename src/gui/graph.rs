@@ -661,17 +661,25 @@ fn draw_y_labels(
     }
 }
 
-/// 移動平均
+/// 移動平均（直近 window 点のうち、値がある点だけで平均する。値がない点は欠けたままにする）
 pub fn moving_average(values: &[f64], window: usize) -> Vec<f64> {
     let mut out = Vec::with_capacity(values.len());
     let mut sum = 0.0;
-    for i in 0..values.len() {
-        sum += values[i];
-        if i >= window {
-            sum -= values[i - window];
+    let mut count = 0usize;
+    for (i, &v) in values.iter().enumerate() {
+        if v.is_finite() {
+            sum += v;
+            count += 1;
         }
-        let cnt = if i < window { i + 1 } else { window };
-        out.push(sum / cnt as f64);
+        if i >= window && values[i - window].is_finite() {
+            sum -= values[i - window];
+            count -= 1;
+        }
+        out.push(if v.is_finite() {
+            sum / count as f64
+        } else {
+            f64::NAN
+        });
     }
     out
 }
@@ -1361,6 +1369,16 @@ mod tests {
 
     fn run(samples: &[(usize, f64)], break_gaps: bool) -> Vec<bool> {
         bin_columns(4, samples.iter().copied(), break_gaps).broken
+    }
+
+    #[test]
+    fn moving_average_skips_missing_values() {
+        let nan = f64::NAN;
+        let out = moving_average(&[2.0, 4.0, nan, 8.0, 10.0, 12.0], 3);
+        // 欠けた所は欠けたまま。その後ろは、範囲内にある値だけで平均する
+        assert!(out[2].is_nan());
+        assert_eq!([out[0], out[1]], [2.0, 3.0]);
+        assert_eq!([out[3], out[4], out[5]], [6.0, 9.0, 10.0]);
     }
 
     #[test]
