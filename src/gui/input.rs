@@ -97,11 +97,7 @@ impl App {
     }
 
     /// 落とした位置の列。右端の列の右 20% は「新しい右の列」（戻り値は現在の列数）。
-    /// 先頭のグラフは常に左の列
     fn drop_column(&self, from: usize, p: Pos2) -> usize {
-        if from == 0 {
-            return 0;
-        }
         let a = self.graph_area;
         let n = column_count(&self.graphs, self.graph_count);
         if p.x >= a.right() - a.width() / n as f32 * 0.2 && !self.alone_in_last_column(from) {

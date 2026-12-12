@@ -242,9 +242,13 @@ pub fn place_graph(
     to: usize,
     column: usize,
 ) -> Option<Vec<usize>> {
-    let column = if from == 0 { 0 } else { column };
     let changed = graphs.get(from)?.column != column;
     graphs[from].column = column;
+    // 左端の列が空になったら（先頭のグラフだけの列を右へ移したとき）、全体を左へ詰める
+    let left = used_columns(graphs).first().copied().unwrap_or(0);
+    for g in graphs.iter_mut() {
+        g.column = g.column.saturating_sub(left);
+    }
     match reorder_graphs(graphs, from, to) {
         Some(moved) => Some(moved),
         None if changed => Some((0..graphs.len()).collect()),
@@ -252,13 +256,13 @@ pub fn place_graph(
     }
 }
 
-/// 表示中のグラフが使っている列の値（昇順・重複なし）。先頭のグラフは常に左端
+/// 表示中のグラフが使っている列の値（昇順・重複なし）。先頭のグラフは常に左端の列にある
 pub fn used_columns(graphs: &[GraphState]) -> Vec<usize> {
     let mut used: Vec<usize> = graphs
         .iter()
         .enumerate()
         .filter(|(i, g)| g.is_visible(*i))
-        .map(|(i, g)| if i == 0 { 0 } else { g.column })
+        .map(|(_, g)| g.column)
         .collect();
     used.sort_unstable();
     used.dedup();
@@ -386,9 +390,27 @@ mod tests {
         assert_eq!(colors(&g), vec![0, 1, 2]);
         // すでに右の列で並びも同じなら何もしない
         assert_eq!(place_graph(&mut g, 2, 3, 1), None);
-        // 先頭は常に左の列
+        // 先頭の番号は常に左の列
         place_graph(&mut g, 2, 0, 1);
         assert_eq!(g[0].column, 0);
+    }
+
+    #[test]
+    fn top_graph_can_move_to_the_right_column() {
+        let mut g = graphs(3);
+        assert!(place_graph(&mut g, 0, 3, 1).is_some());
+        // 次のグラフが先頭に繰り上がり、動かしたグラフは右の列
+        assert_eq!(colors(&g), vec![1, 2, 0]);
+        assert_eq!((g[0].column, g[2].column), (0, 1));
+    }
+
+    #[test]
+    fn lone_top_graph_swaps_columns() {
+        let mut g = graphs(2);
+        g[1].column = 1;
+        assert!(place_graph(&mut g, 0, 2, 2).is_some());
+        assert_eq!(colors(&g), vec![1, 0]);
+        assert_eq!((g[0].column, g[1].column), (0, 1));
     }
 
     #[test]
