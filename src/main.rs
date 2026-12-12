@@ -167,6 +167,12 @@ fn main() -> eframe::Result {
         // SAFETY: まだ他のスレッドを作っていない起動直後に設定する
         unsafe { std::env::set_var("WGPU_BACKEND", "dx12") };
     }
+    // 画面への出力は DirectComposition を使う（窓へ直接出す既定の方式は、サイズ変更中に
+    // 古い画面が引き伸ばされて中身がガクつくため）
+    if std::env::var_os("WGPU_DX12_PRESENTATION_SYSTEM").is_none() {
+        // SAFETY: 上と同じ（他のスレッドを作る前）
+        unsafe { std::env::set_var("WGPU_DX12_PRESENTATION_SYSTEM", "Visual") };
+    }
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(format!(
