@@ -43,7 +43,7 @@ impl App {
     /// グラフ gi のプロット領域の幅
     fn plot_width(&self, gi: usize) -> f32 {
         let row = self.row_of(gi);
-        plot_rect(row).width().trunc()
+        self.draw_state().plot_of(row).width().trunc()
     }
 
     /// 位置 p にあるグラフの番号
@@ -436,7 +436,7 @@ impl App {
             return;
         };
         let row = row_rect(self.graph_area, gi, &self.graphs, self.graph_count);
-        let gr = plot_rect(row);
+        let gr = st.plot_of(row);
         let (t_min, t_max) = st.time_range(gi);
         let (v_min, v_max) = st.y_range(gi);
         let r = |r: Rect| RectF {
@@ -575,7 +575,8 @@ impl App {
                 let mrow = self.row_of(self.graph_at(m));
                 for gi in 0..self.graph_count {
                     let row = row_rect(area, gi, &self.graphs, self.graph_count);
-                    graph::draw_crosshair(&painter, row, row.left() + (m.x - mrow.left()));
+                    let x = row.left() + (m.x - mrow.left());
+                    graph::draw_crosshair(&painter, st.plot_of(row), x);
                 }
             }
             if let Some(c2) = self.cursor2 {
@@ -585,7 +586,7 @@ impl App {
                         let pw = self.plot_width(gi);
                         let cx = plot_rect(row).left()
                             + ((c2 - a) / (b - a) * f64::from(pw)).trunc() as f32;
-                        graph::draw_cursor2(&painter, row, cx);
+                        graph::draw_cursor2(&painter, st.plot_of(row), cx);
                     }
                 }
             }

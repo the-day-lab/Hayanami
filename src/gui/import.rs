@@ -55,9 +55,9 @@ impl ImportManager {
         }
     }
 
-    /// 読み込み中のジョブがあるか（待機中を含む）
+    /// 読み込み中か（待機中のジョブと ZIP の展開を含む）
     pub fn is_busy(&self) -> bool {
-        self.running.is_some() || !self.queue.is_empty()
+        self.running.is_some() || !self.queue.is_empty() || self.zip.is_some()
     }
 
     /// 読み込み中の件数（実行中＋待機中）と、最も古い開始時刻

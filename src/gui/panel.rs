@@ -170,6 +170,12 @@ impl App {
             if src_changed {
                 g.src = src;
                 g.col = None;
+                if let Some(d) = src
+                    .and_then(|s| sources.get(s))
+                    .and_then(|s| s.data.as_ref())
+                {
+                    g.drop_view_outside(d);
+                }
             }
             // ソースを選び直した後の列名を出す
             let names = g

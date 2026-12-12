@@ -340,6 +340,9 @@ pub struct DrawCaches {
     pub diff: Option<DiffValues>,
 }
 
+/// 1 本の線の元（データと列）
+type SeriesRef<'a> = (&'a Arc<LogData>, usize);
+
 /// グラフ描画に必要な状態
 pub struct DrawState<'a> {
     pub sources: &'a [Source],
@@ -417,6 +420,33 @@ impl DrawState<'_> {
             let k = (b - a) / (tb - ta);
             (a + (min - ta) * k, a + (max - ta) * k)
         })
+    }
+
+    /// 差分(A-B)を描くときの (A, B)。描くのはグラフ 1 だけ
+    fn diff_pair(&self) -> Option<(SeriesRef<'_>, SeriesRef<'_>)> {
+        let ok = self.diff_enabled
+            && self.diff_a < self.graph_count
+            && self.diff_b < self.graph_count
+            && self.data_col(0).is_some();
+        ok.then_some(())?;
+        Some((self.data_col(self.diff_a)?, self.data_col(self.diff_b)?))
+    }
+
+    /// 重ねた線の右軸と差分の右軸が両方出るときは、右に目盛りの列をもう 1 つ取る
+    fn needs_diff_column(&self) -> bool {
+        self.overlay_mode != OverlayMode::Absolute
+            && self.diff_pair().is_some()
+            && self.overlays_on(0).any(|oi| self.data_col(oi).is_some())
+    }
+
+    /// 行の矩形からプロット領域。目盛りの列が増えるときは、横位置の対応がずれないように
+    /// すべてのグラフを同じだけ詰める
+    pub fn plot_of(&self, row: Rect) -> Rect {
+        let mut r = plot_rect(row);
+        if self.needs_diff_column() {
+            r.max.x -= side_margin(row.width());
+        }
+        r
     }
 
     /// グラフ gi の線が画面に出ているか
@@ -816,7 +846,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         );
         return;
     };
-    let gr = plot_rect(rect);
+    let gr = st.plot_of(rect);
     if gr.width() <= 0.0 || gr.height() <= 0.0 {
         return;
     }
@@ -923,10 +953,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
 
     // 差分(A-B)：グラフ 1 にだけ、差分自身の範囲を専用の右軸にして紫で描く
     if gi == 0
-        && st.diff_enabled
-        && st.diff_a < st.graph_count
-        && st.diff_b < st.graph_count
-        && let (Some((da, ca)), Some((db, cb))) = (st.data_col(st.diff_a), st.data_col(st.diff_b))
+        && let Some(((da, ca), (db, cb))) = st.diff_pair()
     {
         let fresh = |d: &DiffValues| d.key.0.is(da, ca) && d.key.1.is(db, cb);
         if !caches.diff.as_ref().is_some_and(fresh) {
@@ -955,7 +982,10 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
                 None,
                 st.settings.break_gaps,
             );
-            draw_y_labels(c, rect, gr, dv.min, dv.max, y_divs, true, theme::diff());
+            // 重ねた線の目盛りがあるときは、その外側の列に出す
+            let column = plot_rect(rect).right() - gr.right();
+            let at = gr.translate(vec2(column, 0.0));
+            draw_y_labels(c, rect, at, dv.min, dv.max, y_divs, true, theme::diff());
         }
     }
 
@@ -967,13 +997,21 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         }
     }
 
-    // グラフ名＋列名
-    let label = format!("グラフ{}  {}", gi + 1, data.names[col]);
     // 波形と重ならないよう、プロット領域の上の余白に置く
     let lr = Rect::from_min_max(
         pos2(gr.left() + 4.0, rect.top()),
         pos2(gr.right() - 4.0, gr.top() - 1.0),
     );
+    let legend = legend_entries(st, gi);
+    if !legend.is_empty() {
+        draw_legend(c, lr, &legend);
+        return;
+    }
+    // グラフ名＋列名（重ねている側は、重ね先も添える）
+    let mut label = format!("グラフ{}  {}", gi + 1, data.names[col]);
+    if let Some(to) = st.overlay_target(gi) {
+        label += &format!("（G{}に重ね）", to + 1);
+    }
     c.text_in(lr, Align2::LEFT_CENTER, &label, ui_font(), theme::label());
     // 後ろに、薄い色でファイル名を添える
     let left = lr.left() + c.text_width(&label, ui_font()) + 10.0;
@@ -982,6 +1020,100 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         let r = Rect::from_min_max(pos2(left, lr.top()), lr.right_bottom());
         c.text_in(r, Align2::LEFT_CENTER, &s, ui_font(), theme::axis_label());
     }
+}
+
+/// 見出しに並べる 1 本の線の説明
+struct LegendEntry {
+    color: Color32,
+    label: String,
+    file: Option<String>,
+}
+
+/// グラフ gi に 2 本以上の意味の違う線があるときの説明（自分、重ねた線、差分）。1 本だけなら空
+fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
+    let series = |i: usize| {
+        let (d, col) = st.data_col(i)?;
+        Some(LegendEntry {
+            color: graph_line_color(st.settings, st.graphs[i].color),
+            label: format!("G{} {}", i + 1, d.names[col]),
+            file: Some(text::base_name(&d.filepath).to_string()),
+        })
+    };
+    let mut entries: Vec<LegendEntry> = series(gi)
+        .into_iter()
+        .chain(st.overlays_on(gi).filter_map(series))
+        .collect();
+    if gi == 0 && st.diff_pair().is_some() {
+        entries.push(LegendEntry {
+            color: theme::diff(),
+            label: format!("差分(G{}−G{})", st.diff_a + 1, st.diff_b + 1),
+            file: None,
+        });
+    }
+    if entries.len() < 2 {
+        entries.clear();
+    }
+    entries
+}
+
+/// 線の色の印の長さと、印と文字・項目と項目の間
+const LEGEND_MARK: f32 = 14.0;
+const LEGEND_MARK_GAP: f32 = 4.0;
+const LEGEND_GAP: f32 = 14.0;
+
+/// 「色の印 名前 - ファイル名」を横に並べる。全部は入らないときは、幅を等分して縮める
+fn draw_legend(c: &mut Canvas, area: Rect, entries: &[LegendEntry]) {
+    let n = entries.len() as f32;
+    let mark = LEGEND_MARK + LEGEND_MARK_GAP;
+    let full = |e: &LegendEntry| match &e.file {
+        Some(f) => format!("{} - {f}", e.label),
+        None => e.label.clone(),
+    };
+    let widths: Vec<f32> = entries
+        .iter()
+        .map(|e| mark + c.text_width(&full(e), ui_font()))
+        .collect();
+    let all_fit = widths.iter().sum::<f32>() + LEGEND_GAP * (n - 1.0) <= area.width();
+    let slot = (area.width() - LEGEND_GAP * (n - 1.0)) / n;
+    let mut x = area.left();
+    let y = area.center().y.trunc();
+    for (e, full_w) in entries.iter().zip(widths) {
+        let w = if all_fit { full_w } else { slot };
+        if w < LEGEND_MARK {
+            break;
+        }
+        c.line((x, y), (x + LEGEND_MARK, y), 3.0, e.color);
+        let s = if all_fit {
+            Some(full(e))
+        } else {
+            legend_text(e, w - mark, |s| c.text_width(s, ui_font()))
+        };
+        if let Some(s) = s {
+            let r = Rect::from_min_max(pos2(x + mark, area.top()), pos2(x + w, area.bottom()));
+            c.text_in(r, Align2::LEFT_CENTER, &s, ui_font(), theme::label());
+        }
+        x += w + LEGEND_GAP;
+    }
+}
+
+/// 説明を幅 avail に縮める。名前を優先し、残りにファイル名を入れる
+fn legend_text(e: &LegendEntry, avail: f32, width: impl Fn(&str) -> f32) -> Option<String> {
+    if width(&e.label) > avail {
+        let chars: Vec<char> = e.label.chars().collect();
+        return (1..chars.len())
+            .rev()
+            .map(|n| chars[..n].iter().chain(['…'].iter()).collect::<String>())
+            .find(|s| width(s) <= avail);
+    }
+    let rest = avail - width(&e.label) - width(" ");
+    let file = e
+        .file
+        .as_deref()
+        .and_then(|f| fit_file_name(f, rest, &width));
+    Some(match file {
+        Some(f) => format!("{} {f}", e.label),
+        None => e.label.clone(),
+    })
 }
 
 /// ファイル名を幅 avail に合わせる。入らなければ真ん中を「…」にして、
@@ -1023,7 +1155,7 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
     if overlays.is_empty() {
         return;
     }
-    let gr = plot_rect(rect);
+    let gr = st.plot_of(rect);
     if gr.width() <= 0.0 || gr.height() <= 0.0 {
         return;
     }
@@ -1208,8 +1340,7 @@ pub fn draw_all_graphs(c: &mut Canvas, area: Rect, st: &DrawState, caches: &mut 
 // ------------------------------------------------------------
 
 /// クロスヘア（灰の点線）
-pub fn draw_crosshair(p: &Painter, row: Rect, x: f32) {
-    let gr = plot_rect(row);
+pub fn draw_crosshair(p: &Painter, gr: Rect, x: f32) {
     if x < gr.left() || x > gr.right() || gr.height() <= 0.0 {
         return;
     }
@@ -1222,8 +1353,7 @@ pub fn draw_crosshair(p: &Painter, row: Rect, x: f32) {
 }
 
 /// デュアルカーソルの基準点（青の破線）
-pub fn draw_cursor2(p: &Painter, row: Rect, x: f32) {
-    let gr = plot_rect(row);
+pub fn draw_cursor2(p: &Painter, gr: Rect, x: f32) {
     if x < gr.left() || x > gr.right() || gr.height() <= 0.0 {
         return;
     }
@@ -1259,8 +1389,8 @@ pub fn tooltip_text(
 ) -> Option<String> {
     let gi = graph_index_at(area, mouse, st.graphs, st.graph_count);
     let row = row_rect(area, gi, st.graphs, st.graph_count);
-    let plot_left = plot_rect(row).left();
-    let plot_w = plot_rect(row).width().trunc();
+    let plot_left = st.plot_of(row).left();
+    let plot_w = st.plot_of(row).width().trunc();
     if plot_w <= 0.0 || area.height() <= 0.0 {
         return None;
     }
@@ -1427,6 +1557,59 @@ mod tests {
             vec![v.to_vec()],
             vec!["v".into()],
         ))
+    }
+
+    #[test]
+    fn diff_gets_its_own_scale_column_beside_the_overlay_scale() {
+        let sources = [Source {
+            id: 1,
+            data: Some(data(0.0, &[1.0, 2.0])),
+        }];
+        let mut graphs = vec![GraphState::default(); 2];
+        for g in &mut graphs {
+            (g.src, g.col) = (Some(0), Some(0));
+        }
+        graphs[1].overlay = true;
+        let settings = DisplaySettings::default();
+        let width = |mode, diff_enabled| {
+            let st = DrawState {
+                sources: &sources,
+                graphs: &graphs,
+                graph_count: 2,
+                settings: &settings,
+                overlay_mode: mode,
+                outlier_sigma: 3.0,
+                diff_enabled,
+                diff_a: 0,
+                diff_b: 1,
+                sync_time: false,
+                sync_timescale: false,
+                grid_x: 4,
+                grid_y: 4,
+            };
+            let row = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 300.0));
+            st.plot_of(row).width()
+        };
+        let normal = width(OverlayMode::Shared, false);
+        assert_eq!(width(OverlayMode::Shared, true), normal - GRAPH_SIDE_MAX);
+        assert_eq!(width(OverlayMode::Normalize, true), normal - GRAPH_SIDE_MAX);
+        // 絶対値統一は重ね側の右軸がないので、詰めない
+        assert_eq!(width(OverlayMode::Absolute, true), normal);
+    }
+
+    #[test]
+    fn legend_keeps_the_name_and_shortens_the_file() {
+        let w = |s: &str| s.chars().count() as f32;
+        let e = LegendEntry {
+            color: Color32::BLACK,
+            label: "G2 volt".into(),
+            file: Some("sample_10k.csv".into()),
+        };
+        let fit = |avail| legend_text(&e, avail, w);
+        assert_eq!(fit(40.0).as_deref(), Some("G2 volt - sample_10k.csv"));
+        assert_eq!(fit(8.0).as_deref(), Some("G2 volt"));
+        assert_eq!(fit(4.0).as_deref(), Some("G2 …"));
+        assert_eq!(fit(1.0), None);
     }
 
     #[test]

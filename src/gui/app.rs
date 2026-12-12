@@ -423,7 +423,7 @@ impl App {
             platform::info("読み込み済みのデータがありません。");
             return false;
         }
-        if self.import.is_busy() || self.import.zip_info().is_some() {
+        if self.import.is_busy() {
             platform::warn(
                 "データ読み込み中はデータ整理を開けません。\n読み込み完了後に再度お試しください。",
             );
@@ -981,7 +981,7 @@ impl eframe::App for App {
         self.show_sub_windows(&ctx);
 
         // 読込中・出力中はステータスの経過時間を更新し続ける
-        if self.import.is_busy() || self.import.zip_info().is_some() || self.export.is_some() {
+        if self.import.is_busy() || self.export.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
         }
 

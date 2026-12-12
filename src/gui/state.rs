@@ -169,6 +169,16 @@ impl GraphState {
         (self.view_min, self.view_max) = (min, max);
     }
 
+    /// データを選び直したとき、今の表示範囲に何も入らないなら全体表示に戻す
+    pub fn drop_view_outside(&mut self, data: &LogData) {
+        if let (Some(first), Some(last)) = (data.first_ts(), data.last_ts())
+            && self.view_max > self.view_min
+            && (self.view_max < first || self.view_min > last)
+        {
+            self.set_view(0.0, 0.0);
+        }
+    }
+
     /// しきい値欄の文字列を解釈する（空欄は無効、strtod で 1 文字でも読めれば有効）
     pub fn parse_threshold(s: &str) -> Option<f64> {
         if s.is_empty() {
@@ -393,6 +403,28 @@ pub fn format_elapsed(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_is_kept_only_while_it_shows_new_data() {
+        let d = LogData::new(
+            "a".into(),
+            vec![100.0, 200.0],
+            vec![vec![1.0, 2.0]],
+            vec!["v".into()],
+        );
+        let view = |a: f64, b: f64| {
+            let mut g = GraphState::default();
+            g.set_view(a, b);
+            g.drop_view_outside(&d);
+            (g.view_min, g.view_max)
+        };
+        // 一部でも重なれば残す
+        assert_eq!(view(150.0, 300.0), (150.0, 300.0));
+        assert_eq!(view(50.0, 100.0), (50.0, 100.0));
+        // 全く重ならなければ全体表示
+        assert_eq!(view(300.0, 400.0), (0.0, 0.0));
+        assert_eq!(view(10.0, 90.0), (0.0, 0.0));
+    }
 
     fn graphs(n: usize) -> Vec<GraphState> {
         (0..n)
