@@ -11,6 +11,7 @@ use super::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use hayanami::core::data::LogData;
 use hayanami::core::numfmt::{determine_axis_decimals_for_ticks, fmt_g, format_axis_number_fixed};
+use hayanami::core::text;
 use hayanami::core::time::{format_timestamp_axis, format_timestamp_ms, is_row_ts};
 use std::sync::Arc;
 
@@ -98,6 +99,14 @@ impl<'a> Canvas<'a> {
         let rect = anchor.anchor_size(pos, galley.size());
         self.shapes.push(Shape::galley(rect.min, galley, c));
         rect
+    }
+
+    /// 1 行で書いた時の文字の幅
+    pub fn text_width(&self, text: &str, font: FontId) -> f32 {
+        self.painter
+            .layout_no_wrap(text.to_string(), font, Color32::BLACK)
+            .size()
+            .x
     }
 
     /// 矩形の中に揃えて置く（DrawText の DT_LEFT/RIGHT/CENTER × DT_TOP/VCENTER 相当）
@@ -841,6 +850,27 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         pos2(gr.right() - 4.0, gr.top() - 1.0),
     );
     c.text_in(lr, Align2::LEFT_CENTER, &label, ui_font(), theme::label());
+    // 後ろに、薄い色でファイル名を添える
+    let left = lr.left() + c.text_width(&label, ui_font()) + 10.0;
+    let file = text::base_name(&data.filepath);
+    if let Some(s) = fit_file_name(file, lr.right() - left, |s| c.text_width(s, ui_font())) {
+        let r = Rect::from_min_max(pos2(left, lr.top()), lr.right_bottom());
+        c.text_in(r, Align2::LEFT_CENTER, &s, ui_font(), theme::axis_label());
+    }
+}
+
+/// ファイル名を幅 avail に合わせる。入らなければ後ろを「…」にし、
+/// 先頭の 4 文字も残せなければ出さない
+fn fit_file_name(name: &str, avail: f32, width: impl Fn(&str) -> f32) -> Option<String> {
+    let full = format!("- {name}");
+    if width(&full) <= avail {
+        return Some(full);
+    }
+    let chars: Vec<char> = name.chars().collect();
+    (4..chars.len())
+        .rev()
+        .map(|n| format!("- {}…", chars[..n].iter().collect::<String>()))
+        .find(|s| width(s) <= avail)
 }
 
 /// グラフ ti へ他のグラフを重ねて描く
@@ -1188,7 +1218,18 @@ pub fn draw_tooltip(p: &Painter, client: Rect, mouse: Pos2, tip: &str) {
 
 #[cfg(test)]
 mod axis_tests {
-    use super::auto_axis;
+    use super::{auto_axis, fit_file_name};
+
+    #[test]
+    fn file_name_is_shortened_to_fit() {
+        // 1 文字を幅 1 とする
+        let w = |s: &str| s.chars().count() as f32;
+        let fit = |avail| fit_file_name("sample_10k.csv", avail, w);
+        assert_eq!(fit(16.0).as_deref(), Some("- sample_10k.csv"));
+        assert_eq!(fit(10.0).as_deref(), Some("- sample_…"));
+        assert_eq!(fit(7.0).as_deref(), Some("- samp…"));
+        assert_eq!(fit(6.0), None);
+    }
 
     #[test]
     fn narrow_plot_uses_short_labels() {
