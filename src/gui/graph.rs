@@ -464,6 +464,43 @@ fn to_screen_y(v: f64, v_min: f64, v_range: f64, gr: Rect) -> f32 {
     gr.bottom() - off as f32
 }
 
+/// ピクセル列ごとに間引いた値
+struct Columns {
+    min: Vec<f64>,
+    max: Vec<f64>,
+    /// その列と手前の列の間で線を切る
+    broken: Vec<bool>,
+}
+
+/// (横位置の列, 値) の並びを、列ごとの最小・最大にまとめる。
+/// break_gaps なら、値がない所をはさんで次の列へ移るときに線を切る印を付ける
+/// （同じ列の中で終わる欠けは、画面では見分けられないので切らない）
+fn bin_columns(n: usize, samples: impl Iterator<Item = (usize, f64)>, break_gaps: bool) -> Columns {
+    let mut out = Columns {
+        min: vec![f64::MAX; n],
+        max: vec![-f64::MAX; n],
+        broken: vec![false; n],
+    };
+    let mut missing = false;
+    for (p, v) in samples {
+        if !v.is_finite() {
+            missing = break_gaps;
+            continue;
+        }
+        if missing {
+            out.broken[p] = out.min[p] == f64::MAX;
+            missing = false;
+        }
+        if v < out.min[p] {
+            out.min[p] = v;
+        }
+        if v > out.max[p] {
+            out.max[p] = v;
+        }
+    }
+    out
+}
+
 /// 1 系列を折れ線で描く（ピクセル列ごとの最小・最大に間引く）。
 /// しきい値を超えた部分は交点で正確に色を切り替える
 #[allow(clippy::too_many_arguments)]
@@ -479,6 +516,7 @@ pub fn draw_line_series(
     color: Color32,
     upper: Option<f64>,
     lower: Option<f64>,
+    break_gaps: bool,
 ) {
     if data.count() < 2 {
         return;
@@ -491,25 +529,17 @@ pub fn draw_line_series(
         return;
     }
     let n = gw as usize + 1;
-    let mut px_min = vec![f64::MAX; n];
-    let mut px_max = vec![-f64::MAX; n];
     let px_per_ms = gw as f64 / t_range;
     let start = data.lower_bound(t_min);
-    for (&ts, &v) in data.ts[start..].iter().zip(&values[start..]) {
-        if ts > t_max {
-            break;
-        }
-        if !v.is_finite() {
-            continue;
-        }
-        let p = (((ts - t_min) * px_per_ms) as i64).clamp(0, gw) as usize;
-        if v < px_min[p] {
-            px_min[p] = v;
-        }
-        if v > px_max[p] {
-            px_max[p] = v;
-        }
-    }
+    let samples = data.ts[start..]
+        .iter()
+        .zip(&values[start..])
+        .take_while(|&(&ts, _)| ts <= t_max)
+        .map(|(&ts, &v)| {
+            let p = (((ts - t_min) * px_per_ms) as i64).clamp(0, gw) as usize;
+            (p, v)
+        });
+    let px_cols = bin_columns(n, samples, break_gaps);
     let th_up = upper.map(|t| to_screen_y(t, v_min, v_range, gr));
     let th_lo = lower.map(|t| to_screen_y(t, v_min, v_range, gr));
     let colored = th_up.is_some() || th_lo.is_some();
@@ -561,20 +591,38 @@ pub fn draw_line_series(
     };
 
     let mut prev: Option<(f32, f32)> = None;
+    // 線を切る設定のとき、まだ何もつながっていない点（前後が欠けていると消えるので短い線にする）
+    let mut lone: Option<(f32, f32)> = None;
+    let dot = |q: (f32, f32), runs: &mut Vec<(Color32, Vec<Pos2>)>| {
+        seg((q.0 - 1.0, q.1), (q.0 + 2.0, q.1), runs)
+    };
     for p in 0..n {
-        if px_min[p] == f64::MAX {
+        if px_cols.min[p] == f64::MAX {
             continue;
         }
-        let y2 = to_screen_y(px_min[p], v_min, v_range, gr).clamp(gr.top(), gr.bottom());
-        let y1 = to_screen_y(px_max[p], v_min, v_range, gr).clamp(gr.top(), gr.bottom());
+        let y2 = to_screen_y(px_cols.min[p], v_min, v_range, gr).clamp(gr.top(), gr.bottom());
+        let y1 = to_screen_y(px_cols.max[p], v_min, v_range, gr).clamp(gr.top(), gr.bottom());
         let x = gr.left() + p as f32;
+        if px_cols.broken[p] {
+            if let Some(q) = lone.take() {
+                dot(q, &mut runs);
+            }
+            prev = None;
+        }
         if let Some(pv) = prev {
             seg(pv, (x, y2), &mut runs);
+            lone = None;
+        } else if break_gaps {
+            lone = Some((x, y2));
         }
         if y1 != y2 {
             seg((x, y2), (x, y1), &mut runs);
+            lone = None;
         }
         prev = Some((x, y1));
+    }
+    if let Some(q) = lone {
+        dot(q, &mut runs);
     }
     for (col, pts) in runs {
         c.polyline(pts, col);
@@ -764,6 +812,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         graph_line_color(st.settings, st.graphs[gi].color),
         upper,
         lower,
+        st.settings.break_gaps,
     );
 
     // 移動平均線
@@ -790,6 +839,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
                 theme::movavg(),
                 None,
                 None,
+                st.settings.break_gaps,
             );
         }
     }
@@ -828,6 +878,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
                     theme::diff(),
                     None,
                     None,
+                    st.settings.break_gaps,
                 );
                 draw_y_labels(c, rect, gr, lo, hi, y_divs, true, theme::diff());
             }
@@ -903,6 +954,7 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
         return;
     }
     let y_divs = st.grid_y as i32 + 1;
+    let gaps = st.settings.break_gaps;
     match st.overlay_mode {
         OverlayMode::Absolute => {
             let Some((lo, hi)) = st.absolute_overlay_range(ti, st.data_col(ti)) else {
@@ -910,7 +962,20 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
             };
             for (d, col, a, b, color) in &overlays {
                 if b > a {
-                    draw_line_series(c, gr, d, &d.cols[*col], *a, *b, lo, hi, *color, None, None);
+                    draw_line_series(
+                        c,
+                        gr,
+                        d,
+                        &d.cols[*col],
+                        *a,
+                        *b,
+                        lo,
+                        hi,
+                        *color,
+                        None,
+                        None,
+                        gaps,
+                    );
                 }
             }
         }
@@ -918,7 +983,20 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
             for (d, col, a, b, color) in &overlays {
                 let (lo, hi) = d.raw_min_max(*col);
                 if b > a && hi > lo {
-                    draw_line_series(c, gr, d, &d.cols[*col], *a, *b, lo, hi, *color, None, None);
+                    draw_line_series(
+                        c,
+                        gr,
+                        d,
+                        &d.cols[*col],
+                        *a,
+                        *b,
+                        lo,
+                        hi,
+                        *color,
+                        None,
+                        None,
+                        gaps,
+                    );
                 }
             }
             let gh = gr.height().trunc() as i32;
@@ -951,7 +1029,20 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
             }
             for (d, col, a, b, color) in &overlays {
                 if b > a {
-                    draw_line_series(c, gr, d, &d.cols[*col], *a, *b, lo, hi, *color, None, None);
+                    draw_line_series(
+                        c,
+                        gr,
+                        d,
+                        &d.cols[*col],
+                        *a,
+                        *b,
+                        lo,
+                        hi,
+                        *color,
+                        None,
+                        None,
+                        gaps,
+                    );
                 }
             }
             draw_y_labels(c, rect, gr, lo, hi, y_divs, true, theme::axis_label());
@@ -1261,5 +1352,28 @@ mod axis_tests {
         assert_eq!(auto_axis(t, t + hour, 130.0, 5), ("%#H:%M:%S", 2));
         assert_eq!(auto_axis(t, t + hour, 64.0, 5), ("%#H:%M", 1));
         assert_eq!(auto_axis(t, t + hour, 30.0, 5), ("%#H:%M", 0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(samples: &[(usize, f64)], break_gaps: bool) -> Vec<bool> {
+        bin_columns(4, samples.iter().copied(), break_gaps).broken
+    }
+
+    #[test]
+    fn line_breaks_only_where_a_column_follows_a_gap() {
+        let nan = f64::NAN;
+        let gap = [(0, 1.0), (1, nan), (2, 2.0), (3, 3.0)];
+        assert_eq!(run(&gap, true), [false, false, true, false]);
+        assert_eq!(run(&gap, false), [false; 4]);
+        // 同じ列の中で終わる欠けは切らない
+        let inside = [(0, 1.0), (0, nan), (0, 2.0), (1, 3.0)];
+        assert_eq!(run(&inside, true), [false; 4]);
+        // 列の終わりの欠けは、次の列の手前で切る
+        let tail = [(0, 1.0), (0, nan), (1, 2.0)];
+        assert_eq!(run(&tail, true), [false, true, false, false]);
     }
 }

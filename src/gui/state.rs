@@ -81,7 +81,7 @@ pub enum ColorPreset {
     Single(usize),
 }
 
-/// 表示設定（色・X 軸書式・ホイールの刻み幅）
+/// 表示設定（色・X 軸書式・ホイールの刻み幅・欠損の描き方）
 #[derive(Debug, Clone, PartialEq)]
 pub struct DisplaySettings {
     pub theme: super::theme::ThemeMode,
@@ -89,6 +89,8 @@ pub struct DisplaySettings {
     pub xaxis_format: String,
     pub wheel_normal: i32,
     pub wheel_fine: i32,
+    /// 値がない所で線を切る（偽なら前後の点をつなぐ）
+    pub break_gaps: bool,
 }
 
 impl Default for DisplaySettings {
@@ -99,6 +101,7 @@ impl Default for DisplaySettings {
             xaxis_format: XAXIS_AUTO.to_string(),
             wheel_normal: 20,
             wheel_fine: 5,
+            break_gaps: false,
         }
     }
 }
