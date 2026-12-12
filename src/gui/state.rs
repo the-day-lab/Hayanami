@@ -13,8 +13,11 @@ pub const WHEEL_ZOOM_STEP_MAX: i32 = 90;
 pub const OUTLIER_SIGMA_DEFAULT: f64 = 3.0;
 /// 既定の X 軸書式（m/d h:mm:ss）
 pub const XAXIS_FORMAT_DEFAULT: &str = "%#m/%#d %#H:%M:%S";
+/// グラフの幅と表示期間に合わせて書式と目盛りの本数を選ぶ指定（既定）
+pub const XAXIS_AUTO: &str = "auto";
 /// X 軸書式のプリセット（表示名, 書式）
-pub const XAXIS_PRESETS: [(&str, &str); 5] = [
+pub const XAXIS_PRESETS: [(&str, &str); 6] = [
+    ("自動（幅に合わせる）", XAXIS_AUTO),
     ("yyyy/m/d h:mm:ss", "%Y/%#m/%#d %#H:%M:%S"),
     ("m/d h:mm:ss", XAXIS_FORMAT_DEFAULT),
     ("d h:mm:ss", "%#d %#H:%M:%S"),
@@ -93,7 +96,7 @@ impl Default for DisplaySettings {
         Self {
             theme: super::theme::ThemeMode::Light,
             color: ColorPreset::Varied,
-            xaxis_format: XAXIS_FORMAT_DEFAULT.to_string(),
+            xaxis_format: XAXIS_AUTO.to_string(),
             wheel_normal: 20,
             wheel_fine: 5,
         }

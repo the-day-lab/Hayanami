@@ -4,7 +4,8 @@
 //! ピクセルの中心（+0.5）に引いてにじまないようにする。
 
 use super::state::{
-    DisplaySettings, GraphState, MAX_GRAPHS, OverlayMode, Source, graph_line_color, used_columns,
+    DisplaySettings, GraphState, MAX_GRAPHS, OverlayMode, Source, XAXIS_AUTO, graph_line_color,
+    used_columns,
 };
 use super::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
@@ -246,6 +247,32 @@ pub fn row_rect(area: Rect, gi: usize, graphs: &[GraphState], count: usize) -> R
         pos2(area.left() + l, area.top() + t),
         pos2(area.left() + r, area.top() + b),
     )
+}
+
+/// 時刻の目盛り 1 つの幅の見積もり（1 文字 7px と前後の空き）
+fn axis_label_w(text: &str) -> f32 {
+    text.len() as f32 * 7.0 + 8.0
+}
+
+/// 「自動」の横軸。詳しい書式から順に、区切りが 2 つ以上入るものを選ぶ。
+/// 戻り値は（書式, 区切りの数）。区切りが 0 なら中央に 1 つだけ出す
+fn auto_axis(t_min: f64, t_max: f64, plot_w: f32, max_divs: i32) -> (&'static str, i32) {
+    const DAY_MS: f64 = 86_400_000.0;
+    const TEN_MIN_MS: f64 = 600_000.0;
+    let span = t_max - t_min;
+    let candidates: &[&str] = if span >= DAY_MS {
+        &["%#m/%#d %#H:%M", "%#m/%#d"]
+    } else if span >= TEN_MIN_MS {
+        &["%#m/%#d %#H:%M:%S", "%#H:%M:%S", "%#H:%M"]
+    } else {
+        &["%#m/%#d %#H:%M:%S", "%#H:%M:%S", "%M:%S"]
+    };
+    let fit = |f: &str| (plot_w / axis_label_w(&format_timestamp_axis(t_max, f))) as i32;
+    let fmt = candidates
+        .iter()
+        .find(|f| fit(f) >= 2)
+        .unwrap_or(&candidates[candidates.len() - 1]);
+    (fmt, fit(fmt).clamp(0, max_divs.max(0)))
 }
 
 /// 左右の余白。列が増えて行が狭いときは、目盛りの数字が入る幅まで詰める
@@ -631,7 +658,12 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         c.text_in(
             rect,
             Align2::CENTER_CENTER,
-            "データを選択してください",
+            // 狭い列では隣へはみ出すので短くする
+            if rect.width() < 280.0 {
+                "未選択"
+            } else {
+                "データを選択してください"
+            },
             FontId::proportional(21.0),
             theme::text(),
         );
@@ -668,25 +700,44 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     );
 
     // X 軸の目盛り線とラベル
-    let x_divs = st.grid_x as i32 + 1;
+    let max_divs = st.grid_x as i32 + 1;
+    let auto = st.settings.xaxis_format == XAXIS_AUTO;
+    let (fmt, x_divs) = if auto {
+        auto_axis(t_min, t_max, gr.width(), max_divs)
+    } else {
+        (st.settings.xaxis_format.as_str(), max_divs)
+    };
+    let label_at = |c: &mut Canvas, x: f32, s: &str| {
+        let r = Rect::from_min_max(
+            pos2(x - 65.0, gr.bottom() + 8.0),
+            pos2(x + 65.0, rect.bottom()),
+        );
+        c.text_in(r, Align2::CENTER_TOP, s, ui_font(), theme::axis_label());
+    };
+    if x_divs == 0 {
+        // 1 つしか入らない幅では、中央の時刻だけを出す
+        let s = format_timestamp_axis(t_min + t_range / 2.0, fmt);
+        label_at(c, gr.center().x, &s);
+    }
     for i in 0..=x_divs {
+        if x_divs == 0 {
+            break;
+        }
         let x = gr.left() + (gw * i / x_divs) as f32;
         let t = t_min + t_range * f64::from(i) / f64::from(x_divs);
         if i > 0 && i < x_divs {
             c.dotted((x, gr.top() + 1.0), (x, gr.bottom() - 1.0), theme::grid());
         }
-        let s = format_timestamp_axis(t, &st.settings.xaxis_format);
-        // 狭い列では時刻が重ならないように間引く（幅は 1 文字 7px で見積もる）
-        let label_w = s.len() as i32 * 7 + 8;
-        let step = (label_w * x_divs / gw.max(1) + 1).max(1);
-        if i % step != 0 {
-            continue;
+        let s = format_timestamp_axis(t, fmt);
+        // 書式を指定している時は本数を保ち、重ならないように文字だけ間引く
+        let step = if auto {
+            1
+        } else {
+            (axis_label_w(&s) as i32 * x_divs / gw.max(1) + 1).max(1)
+        };
+        if i % step == 0 {
+            label_at(c, x, &s);
         }
-        let r = Rect::from_min_max(
-            pos2(x - 65.0, gr.bottom() + 8.0),
-            pos2(x + 65.0, rect.bottom()),
-        );
-        c.text_in(r, Align2::CENTER_TOP, &s, ui_font(), theme::axis_label());
     }
 
     c.frame(gr, theme::graph_border());
@@ -1133,4 +1184,20 @@ pub fn draw_tooltip(p: &Painter, client: Rect, mouse: Pos2, tip: &str) {
         egui::StrokeKind::Inside,
     );
     p.galley(r.min + vec2(6.0, 4.0), galley, Color32::BLACK);
+}
+
+#[cfg(test)]
+mod axis_tests {
+    use super::auto_axis;
+
+    #[test]
+    fn narrow_plot_uses_short_labels() {
+        let t = 1_700_000_000_000.0;
+        let hour = 3_600_000.0;
+        // 広ければ日付と秒まで、狭ければ時と分だけ
+        assert_eq!(auto_axis(t, t + hour, 900.0, 5), ("%#m/%#d %#H:%M:%S", 5));
+        assert_eq!(auto_axis(t, t + hour, 130.0, 5), ("%#H:%M:%S", 2));
+        assert_eq!(auto_axis(t, t + hour, 64.0, 5), ("%#H:%M", 1));
+        assert_eq!(auto_axis(t, t + hour, 30.0, 5), ("%#H:%M", 0));
+    }
 }

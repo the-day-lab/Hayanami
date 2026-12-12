@@ -5,7 +5,10 @@
 //! メイン画面の操作を受け付けない。
 
 use super::app::{App, CaptureAction, Confirm};
-use super::state::{ColorPreset, DisplaySettings, MAX_SOURCES, PALETTE, XAXIS_PRESETS};
+use super::state::{
+    ColorPreset, DisplaySettings, MAX_SOURCES, PALETTE, XAXIS_AUTO, XAXIS_FORMAT_DEFAULT,
+    XAXIS_PRESETS,
+};
 use super::subwin::SubKind;
 use super::theme::{self, ThemeMode};
 use super::{msgbox, platform};
@@ -574,19 +577,37 @@ impl App {
                                 }
                                 ui.selectable_value(&mut sel, XAXIS_PRESETS.len(), "(カスタム)");
                             });
-                        if sel != before
-                            && let Some((_, f)) = XAXIS_PRESETS.get(sel)
-                        {
-                            s.format_text = f.to_string();
-                            self.settings.xaxis_format = s.format_text.clone();
+                        if sel != before {
+                            // 「自動」から(カスタム)へ移る時は、編集の元になる書式を入れる
+                            let f = match XAXIS_PRESETS.get(sel) {
+                                Some((_, f)) => Some(*f),
+                                None if s.format_text == XAXIS_AUTO => Some(XAXIS_FORMAT_DEFAULT),
+                                None => None,
+                            };
+                            if let Some(f) = f {
+                                s.format_text = f.to_string();
+                                self.settings.xaxis_format = s.format_text.clone();
+                            }
                         }
+                        // 「自動」の間は書式の欄を使わない（高さは変えない）
+                        let auto = s.format_text == XAXIS_AUTO;
+                        let mut auto_text = String::from("（自動）");
+                        let edit = if auto {
+                            &mut auto_text
+                        } else {
+                            &mut s.format_text
+                        };
                         let resp =
-                            ui.add(TextEdit::singleline(&mut s.format_text).desired_width(w));
+                            ui.add_enabled(!auto, TextEdit::singleline(edit).desired_width(w));
                         if resp.changed() && !s.format_text.is_empty() {
                             // 編集中の空欄は反映しない
                             self.settings.xaxis_format = s.format_text.clone();
                         }
-                        ui.label(format!("表示例: {}", strftime(&s.format_text, &now_tm())));
+                        if auto {
+                            ui.label("グラフの幅と表示期間に合わせて変える");
+                        } else {
+                            ui.label(format!("表示例: {}", strftime(&s.format_text, &now_tm())));
+                        }
                         ui.add_space(14.0);
                         ui.label("マウスホイールズームの刻み幅（1回転あたり）");
                         ui.horizontal(|ui| {
