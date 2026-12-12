@@ -34,13 +34,28 @@ pub struct Source {
     pub data: Option<Arc<LogData>>,
 }
 
-impl Source {
-    /// コンボに出す名前
-    pub fn label(&self) -> String {
-        match &self.data {
-            Some(d) => text::base_name(&d.filepath).to_string(),
-            None => "(読込中...)".to_string(),
-        }
+/// 一覧などに出すソース i の名前
+pub fn source_label(sources: &[Source], i: usize) -> String {
+    match sources.get(i).map(|s| &s.data) {
+        Some(Some(d)) => file_label(sources, &d.filepath),
+        Some(None) => "(読込中...)".to_string(),
+        None => String::new(),
+    }
+}
+
+/// ファイル名。同じ名前の別のソースがあるときは、見分けられるようにフォルダ名を付ける
+pub fn file_label(sources: &[Source], path: &str) -> String {
+    let name = text::base_name(path);
+    let shared = sources
+        .iter()
+        .filter_map(|s| s.data.as_ref())
+        .any(|d| d.filepath != path && d.display_name().to_lowercase() == name.to_lowercase());
+    let folder = text::base_name(path[..path.len() - name.len()].trim_end_matches(['\\', '/']));
+    // ZIP を展開した一時フォルダの名前は、見ても分からないので付けない
+    if shared && !folder.is_empty() && !folder.starts_with("Hayanami_") {
+        format!("{folder}\\{name}")
+    } else {
+        name.to_string()
     }
 }
 
@@ -397,6 +412,22 @@ pub fn format_elapsed(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_is_shown_only_for_shared_file_names() {
+        let source = |path: &str| Source {
+            id: 0,
+            data: Some(Arc::new(LogData::new(path.into(), vec![], vec![], vec![]))),
+        };
+        let s = [
+            source(r"C:\d\a\t.csv"),
+            source(r"C:\d\b\t.csv"),
+            source(r"C:\d\b\u.csv"),
+        ];
+        assert_eq!(source_label(&s, 0), r"a\t.csv");
+        assert_eq!(source_label(&s, 1), r"b\t.csv");
+        assert_eq!(source_label(&s, 2), "u.csv");
+    }
 
     #[test]
     fn view_is_kept_only_while_it_shows_new_data() {

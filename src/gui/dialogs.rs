@@ -7,7 +7,7 @@
 use super::app::{App, CaptureAction, Confirm};
 use super::state::{
     ColorPreset, DisplaySettings, MAX_SOURCES, PALETTE, XAXIS_AUTO, XAXIS_FORMAT_DEFAULT,
-    XAXIS_PRESETS,
+    XAXIS_PRESETS, source_label,
 };
 use super::subwin::{CaptureTarget, stats_viewport_id};
 use super::theme::{self, ThemeMode};
@@ -270,9 +270,10 @@ impl App {
                                         ui.set_min_width(list_w);
                                         ui.with_layout(list_layout(), |ui| {
                                             let mods = ui.input(|i| i.modifiers);
-                                            for (i, src) in self.sources.iter().enumerate() {
+                                            for i in 0..self.sources.len() {
                                                 let sel = s.selected.contains(&i);
-                                                if ui.selectable_label(sel, src.label()).clicked() {
+                                                let name = source_label(&self.sources, i);
+                                                if ui.selectable_label(sel, name).clicked() {
                                                     if mods.shift {
                                                         let a = s.anchor.unwrap_or(i);
                                                         if !mods.ctrl {
@@ -415,11 +416,7 @@ impl App {
                                     ui.set_min_width(lw);
                                     ui.with_layout(list_layout(), |ui| {
                                         for (pos, &si) in order.iter().enumerate() {
-                                            let name = self
-                                                .sources
-                                                .get(si)
-                                                .map(|x| x.label())
-                                                .unwrap_or_default();
+                                            let name = source_label(&self.sources, si);
                                             if ui
                                                 .selectable_label(*sel == Some(pos), name)
                                                 .clicked()

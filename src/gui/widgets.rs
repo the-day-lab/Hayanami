@@ -1,6 +1,6 @@
 //! 共通の部品（ソースコンボ・絞り込み付き列コンボ）
 
-use super::state::Source;
+use super::state::{Source, source_label};
 use egui::{ComboBox, PopupCloseBehavior, ScrollArea, TextEdit, Ui};
 
 /// ソースの選択コンボ（先頭は「(未選択)」）。選択が変わったら true
@@ -11,8 +11,8 @@ pub fn source_combo(
     sources: &[Source],
     sel: &mut Option<usize>,
 ) -> bool {
-    let text = match sel.and_then(|i| sources.get(i)) {
-        Some(s) => s.label(),
+    let text = match sel.filter(|&i| i < sources.len()) {
+        Some(i) => source_label(sources, i),
         None => "(未選択)".to_string(),
     };
     let before = *sel;
@@ -23,8 +23,8 @@ pub fn source_combo(
         .show_ui(ui, |ui| {
             ui.set_min_width(width.max(200.0));
             ui.selectable_value(sel, None, "(未選択)");
-            for (i, s) in sources.iter().enumerate() {
-                ui.selectable_value(sel, Some(i), s.label());
+            for i in 0..sources.len() {
+                ui.selectable_value(sel, Some(i), source_label(sources, i));
             }
         });
     *sel != before

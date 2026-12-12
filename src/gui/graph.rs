@@ -4,14 +4,13 @@
 //! ピクセルの中心（+0.5）に引いてにじまないようにする。
 
 use super::state::{
-    DisplaySettings, GraphState, MAX_GRAPHS, OverlayMode, Source, XAXIS_AUTO, graph_line_color,
-    used_columns,
+    DisplaySettings, GraphState, MAX_GRAPHS, OverlayMode, Source, XAXIS_AUTO, file_label,
+    graph_line_color, used_columns,
 };
 use super::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use hayanami::core::data::{BLOCK_ROWS, Block, LogData};
 use hayanami::core::numfmt::{determine_axis_decimals_for_ticks, fmt_g, format_axis_number_fixed};
-use hayanami::core::text;
 use hayanami::core::time::{format_timestamp_axis, format_timestamp_ms, is_row_ts};
 use std::sync::{Arc, Weak};
 
@@ -1075,8 +1074,8 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     c.text_in(lr, Align2::LEFT_CENTER, &label, ui_font(), theme::label());
     // 後ろに、薄い色でファイル名を添える
     let left = lr.left() + c.text_width(&label, ui_font()) + 10.0;
-    let file = text::base_name(&data.filepath);
-    if let Some(s) = fit_file_name(file, lr.right() - left, |s| c.text_width(s, ui_font())) {
+    let file = file_label(st.sources, &data.filepath);
+    if let Some(s) = fit_file_name(&file, lr.right() - left, |s| c.text_width(s, ui_font())) {
         let r = Rect::from_min_max(pos2(left, lr.top()), lr.right_bottom());
         c.text_in(r, Align2::LEFT_CENTER, &s, ui_font(), theme::axis_label());
     }
@@ -1096,7 +1095,7 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
         Some(LegendEntry {
             color: graph_line_color(st.settings, st.graphs[i].color),
             label: format!("G{} {}", i + 1, d.names[col]),
-            file: Some(text::base_name(&d.filepath).to_string()),
+            file: Some(file_label(st.sources, &d.filepath)),
         })
     };
     let mut entries: Vec<LegendEntry> = series(gi)
