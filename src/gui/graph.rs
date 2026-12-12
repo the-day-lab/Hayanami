@@ -859,17 +859,28 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     }
 }
 
-/// ファイル名を幅 avail に合わせる。入らなければ後ろを「…」にし、
-/// 先頭の 4 文字も残せなければ出さない
+/// ファイル名を幅 avail に合わせる。入らなければ真ん中を「…」にして、
+/// 連番などが付く末尾と拡張子を残す。前後 1 文字ずつも残せなければ出さない
 fn fit_file_name(name: &str, avail: f32, width: impl Fn(&str) -> f32) -> Option<String> {
     let full = format!("- {name}");
     if width(&full) <= avail {
         return Some(full);
     }
     let chars: Vec<char> = name.chars().collect();
-    (4..chars.len())
+    // 先頭の「.」は拡張子の区切りとみなさない
+    let dot = chars.iter().rposition(|&ch| ch == '.').filter(|&i| i > 0);
+    let (stem, ext) = chars.split_at(dot.unwrap_or(chars.len()));
+    let ext: String = ext.iter().collect();
+    let ext_len = chars.len() - stem.len();
+    // n は残す文字数（拡張子を含む）。拡張子以外は前後に半分ずつ、奇数なら後ろを 1 文字多く
+    ((ext_len + 2).max(4)..chars.len())
         .rev()
-        .map(|n| format!("- {}…", chars[..n].iter().collect::<String>()))
+        .map(|n| {
+            let rest = n - ext_len;
+            let head: String = stem[..rest / 2].iter().collect();
+            let tail: String = stem[stem.len() - rest.div_ceil(2)..].iter().collect();
+            format!("- {head}…{tail}{ext}")
+        })
         .find(|s| width(s) <= avail)
 }
 
@@ -1226,9 +1237,19 @@ mod axis_tests {
         let w = |s: &str| s.chars().count() as f32;
         let fit = |avail| fit_file_name("sample_10k.csv", avail, w);
         assert_eq!(fit(16.0).as_deref(), Some("- sample_10k.csv"));
-        assert_eq!(fit(10.0).as_deref(), Some("- sample_…"));
-        assert_eq!(fit(7.0).as_deref(), Some("- samp…"));
-        assert_eq!(fit(6.0), None);
+        assert_eq!(fit(15.0).as_deref(), Some("- samp…_10k.csv"));
+        assert_eq!(fit(11.0).as_deref(), Some("- sa…0k.csv"));
+        assert_eq!(fit(9.0).as_deref(), Some("- s…k.csv"));
+        assert_eq!(fit(8.0), None);
+        // 拡張子が無い名前と、日本語の名前
+        assert_eq!(
+            fit_file_name("abcdefgh", 8.0, w).as_deref(),
+            Some("- ab…fgh")
+        );
+        assert_eq!(
+            fit_file_name("測定データ_02.csv", 12.0, w).as_deref(),
+            Some("- 測定…_02.csv")
+        );
     }
 
     #[test]
