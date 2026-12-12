@@ -108,7 +108,6 @@ pub struct App {
     applied_theme: Option<super::theme::ThemeMode>,
     /// 明暗の切替直後に、描画の保存分を作り直す残りフレーム数
     theme_settle: u8,
-    pub view_changed: bool,
 
     pub draw_caches: DrawCaches,
     pub shape_cache: Option<(String, Vec<egui::Shape>)>,
@@ -173,7 +172,6 @@ impl App {
             panel_open: true,
             applied_theme: None,
             theme_settle: 0,
-            view_changed: false,
             draw_caches: DrawCaches::default(),
             shape_cache: None,
             modal: None,
@@ -238,7 +236,6 @@ impl App {
         for g in &mut self.graphs {
             g.set_view(0.0, 0.0);
         }
-        self.view_changed = true;
     }
 
     /// 「グラフ高さリセット」
@@ -831,7 +828,6 @@ impl App {
                     for g in &mut self.graphs {
                         g.column = 0;
                     }
-                    self.view_changed = true;
                 }
                 ui.separator();
                 for (label, kind) in [
@@ -969,11 +965,6 @@ impl eframe::App for App {
 
         self.show_dialogs(&ctx);
         self.show_sub_windows(&ctx);
-
-        if self.view_changed {
-            self.view_changed = false;
-            self.subs.view_range_changed();
-        }
 
         // 読込中・出力中はステータスの経過時間を更新し続ける
         if self.import.is_busy() || self.import.zip_info().is_some() || self.export.is_some() {

@@ -166,7 +166,6 @@ impl App {
         if let Some(to) = self.merge_target(from, p) {
             if merge_graph(&mut self.graphs[..count], from, to) {
                 compact_columns(&mut self.graphs[..count]);
-                self.view_changed = true;
             }
             return;
         }
@@ -192,7 +191,6 @@ impl App {
                 *d = n;
             }
         }
-        self.view_changed = true;
     }
 
     /// つまんでいるグラフを、半透明の小窓にしてマウスに付ける。
@@ -257,7 +255,6 @@ impl App {
             return;
         };
         self.set_view_same_axis(0, a, b);
-        self.view_changed = true;
     }
 
     /// 基準グラフと横軸の種類が同じ全グラフの表示範囲をそろえる
@@ -289,7 +286,6 @@ impl App {
         for gi in 0..self.graph_count {
             self.set_span_keep_center(gi, span);
         }
-        self.view_changed = true;
     }
 
     /// 指定位置（グラフ幅に対する割合）を中心に factor 倍ズームする
@@ -320,7 +316,6 @@ impl App {
                 }
             }
         }
-        self.view_changed = true;
     }
 
     fn zoom_factor(&self, zoom_in: bool, fine: bool) -> f64 {
@@ -370,7 +365,6 @@ impl App {
         } else {
             self.graphs[gi].set_view(nmin, nmax);
         }
-        self.view_changed = true;
     }
 
     /// キー操作
@@ -412,7 +406,6 @@ impl App {
                             }
                         }
                     }
-                    self.view_changed = true;
                 }
                 // '+' はテンキー・メインキー（日本語配列の「;+」を含む）とも受け付ける
                 Key::Plus | Key::Equals | Key::Semicolon | Key::Minus => {
@@ -709,7 +702,6 @@ impl App {
                         }
                     }
                 }
-                self.view_changed = true;
             }
         }
         // Esc で並べ替えを取りやめる

@@ -160,15 +160,6 @@ impl SubWindows {
         }
     }
 
-    /// メイン画面の表示範囲が変わった（「表示中の区間のみ」の窓だけ集計し直す）
-    pub fn view_range_changed(&mut self) {
-        for w in &mut self.wins {
-            if w.use_view_range {
-                w.last_req = None;
-            }
-        }
-    }
-
     pub fn set_status(&mut self, k: SubKind, msg: String) {
         if let Some(w) = self.get_mut(k) {
             w.status_msg = Some((msg, Instant::now()));
@@ -278,15 +269,21 @@ impl App {
         w.job = Some((Instant::now(), rx));
     }
 
-    /// 選択が変わっていれば（または強制なら）集計し直す
+    /// 選択か対象の区間が変わっていれば（last_req が None なら必ず）集計し直す
     fn refresh(&self, w: &mut SubWin) {
+        // 区間はズームのほか、列・重ね・グラフ数の変更でも変わるので、値そのものを比べる
+        let view_range = w.use_view_range.then(|| {
+            let i = index_of(&self.sources, w.x_src)?;
+            let d = self.sources[i].data.as_ref()?;
+            Some(self.resolve_range(i, d))
+        });
         let key = format!(
-            "{:?}{:?}{:?}{:?}{}{}{:?}",
+            "{:?}{:?}{:?}{:?}{:?}{}{:?}",
             index_of(&self.sources, w.x_src),
             w.x_col,
             index_of(&self.sources, w.y_src),
             w.y_col,
-            w.use_view_range,
+            view_range,
             w.bins,
             w.window
         );
