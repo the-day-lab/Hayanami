@@ -314,23 +314,30 @@ impl App {
         let c1 = bx;
         let c2 = c1 + col3_w + col3_gap;
         let c3 = c2 + col3_w + col3_gap;
-        if button(ui, at(c1, y, col3_w, BTN_H), "データ整理") && self.check_can_manage() {
+        // 上段はデータの操作（2 列）、下段は見た目の操作（3 列）
+        let half_w = ((bw - col3_gap) / 2.0).trunc();
+        if button(ui, at(bx, y, half_w, BTN_H), "データ整理") && self.check_can_manage() {
             self.modal = Some(Modal::data_manage());
         }
-        if button(ui, at(c3, y, col3_w3, BTN_H), "表示設定") {
-            self.modal = Some(Modal::display_settings(&self.settings));
+        let clear_x = bx + half_w + col3_gap;
+        if button(
+            ui,
+            at(clear_x, y, bw - half_w - col3_gap, BTN_H),
+            "データクリア",
+        ) {
+            self.clear_data();
         }
         y += BTN_H + 4.0;
-        if button(ui, at(c1, y, col3_w, BTN_H), "スケールリセット") {
+        if button(ui, at(c1, y, col3_w, BTN_H), "表示設定") {
+            self.modal = Some(Modal::display_settings(&self.settings));
+        }
+        if button(ui, at(c2, y, col3_w, BTN_H), "スケールリセット") {
             self.reset_view();
         }
-        if button(ui, at(c2, y, col3_w, BTN_H), "グラフ高さリセット") {
+        if button(ui, at(c3, y, col3_w3, BTN_H), "グラフ高さリセット") {
             for g in &mut self.graphs {
                 g.height_ratio = 1.0;
             }
-        }
-        if button(ui, at(c3, y, col3_w3, BTN_H), "データクリア") {
-            self.clear_data();
         }
         y += BTN_H + 10.0;
 
