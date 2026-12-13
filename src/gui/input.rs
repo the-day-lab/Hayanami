@@ -250,7 +250,7 @@ impl App {
 
     /// 日時同期：先頭グラフの表示範囲を全グラフへ
     pub fn sync_all_to_top(&mut self) {
-        let Some((a, b)) = self.draw_state().range_with_fallback(0) else {
+        let Some((a, b)) = self.draw_state().axis_range(0) else {
             return;
         };
         self.set_view_same_axis(0, a, b);
@@ -275,7 +275,7 @@ impl App {
 
     /// 時間スケール同期：先頭グラフの表示幅を全グラフへ（各グラフの中心は維持）
     pub fn sync_all_scale_to_top(&mut self) {
-        let Some((a, b)) = self.draw_state().range_with_fallback(0) else {
+        let Some((a, b)) = self.draw_state().axis_range(0) else {
             return;
         };
         let span = b - a;
