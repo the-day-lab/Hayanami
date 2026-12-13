@@ -113,6 +113,34 @@ fn month_ticks(t_min: f64, t_max: f64, raw: f64) -> Vec<f64> {
     }
 }
 
+/// 対数軸の目盛り線の位置（0〜1）。10 の累乗を使い、少なければ 2・5 倍も足す。
+/// それでも 2 本に満たない狭い範囲は、max_lines + 1 等分にする。lo と hi は 0 < lo < hi
+pub fn log_fracs(lo: f64, hi: f64, max_lines: i32) -> Vec<f64> {
+    let (a, b) = (lo.log10(), hi.log10());
+    let max = max_lines.max(2) as usize;
+    let inside = |v: &f64| *v >= lo * (1.0 - 1e-9) && *v <= hi * (1.0 + 1e-9);
+    let decades: Vec<f64> = (a.floor() as i32..=b.floor() as i32)
+        .map(|k| 10f64.powi(k))
+        .filter(inside)
+        .collect();
+    let values: Vec<f64> = if decades.len() >= 3 {
+        let step = decades.len().div_ceil(max);
+        decades.into_iter().step_by(step).collect()
+    } else {
+        (a.floor() as i32..=b.floor() as i32)
+            .flat_map(|k| [1.0, 2.0, 5.0].map(|m| m * 10f64.powi(k)))
+            .filter(inside)
+            .collect()
+    };
+    if values.len() < 2 || values.len() > max * 3 {
+        return (0..=max).map(|i| i as f64 / max as f64).collect();
+    }
+    values
+        .into_iter()
+        .map(|v| ((v.log10() - a) / (b - a)).clamp(0.0, 1.0))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,5 +202,20 @@ mod tests {
             .map(format_timestamp_ms)
             .collect();
         assert_eq!(t, ["200行目", "400行目", "600行目", "800行目", "1000行目"]);
+    }
+
+    #[test]
+    fn log_lines_sit_on_powers_of_ten() {
+        let near = |a: &[f64], b: &[f64]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9)
+        };
+        assert!(near(
+            &log_fracs(1.0, 1000.0, 5),
+            &[0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]
+        ));
+        // 1 桁の範囲は 1・2・5・10
+        assert_eq!(log_fracs(1.0, 10.0, 5).len(), 4);
+        // ごく狭い範囲は等分
+        assert!(near(&log_fracs(3.0, 3.3, 2), &[0.0, 0.5, 1.0]));
     }
 }

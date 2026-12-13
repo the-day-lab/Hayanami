@@ -58,6 +58,8 @@ pub fn calculate_selection_stats(
     t_max: f64,
     v_min: f64,
     v_max: f64,
+    // 値を縦軸の尺度へ直す（対数軸なら log10。v_min・v_max は直した後の値）
+    scale: fn(f64) -> f64,
 ) -> Option<SelectionStats> {
     if col >= data.column_count() || data.count() == 0 {
         return None;
@@ -95,7 +97,7 @@ pub fn calculate_selection_stats(
             continue;
         }
         let x = plot.left + ((ts - t_min) / t_range * gw).trunc();
-        let y = plot.bottom - ((v - v_min) / v_range * gh).trunc();
+        let y = plot.bottom - ((scale(v) - v_min) / v_range * gh).trunc();
         if x < plot.left || x > plot.right || y < plot.top || y > plot.bottom {
             continue;
         }
@@ -665,7 +667,8 @@ mod tests {
             right: 1000.0,
             bottom: 1000.0,
         };
-        let st = calculate_selection_stats(&d, 0, plot, sel, 0.0, 10000.0, 0.0, 10.0).unwrap();
+        let st =
+            calculate_selection_stats(&d, 0, plot, sel, 0.0, 10000.0, 0.0, 10.0, |v| v).unwrap();
         assert_eq!(st.count, 11);
         assert_eq!(st.avg, 5.0);
         assert_eq!(st.median, 5.0);
@@ -683,7 +686,9 @@ mod tests {
             right: 3000.0,
             bottom: 10.0,
         };
-        assert!(calculate_selection_stats(&d, 0, plot, sel2, 0.0, 10000.0, 0.0, 10.0).is_none());
+        assert!(
+            calculate_selection_stats(&d, 0, plot, sel2, 0.0, 10000.0, 0.0, 10.0, |v| v).is_none()
+        );
     }
 
     #[test]
@@ -718,7 +723,7 @@ mod tests {
                 .map(|t| plot.left + ((t - t_min) / (t_max - t_min) * 700.0).trunc())
                 .filter(|&x| x >= plot.left && x <= plot.right && x >= l && x <= r)
                 .count();
-            let got = calculate_selection_stats(&d, 0, plot, sel, t_min, t_max, 0.0, 10.0)
+            let got = calculate_selection_stats(&d, 0, plot, sel, t_min, t_max, 0.0, 10.0, |v| v)
                 .map_or(0, |s| s.count);
             assert_eq!(got, expected, "{l} {r}");
         }
@@ -736,7 +741,7 @@ mod tests {
             bottom: 1000.0,
         };
         let (lo, hi) = (1.0e9, 1.0e9 + 0.1);
-        let st = calculate_selection_stats(&d, 0, r, r, 0.0, 99_000.0, lo, hi).unwrap();
+        let st = calculate_selection_stats(&d, 0, r, r, 0.0, 99_000.0, lo, hi, |v| v).unwrap();
         assert!((st.slope - 0.001).abs() < 1e-6, "{}", st.slope);
         assert!((st.r_squared - 1.0).abs() < 1e-6, "{}", st.r_squared);
     }

@@ -1456,6 +1456,14 @@ impl App {
                     ui.close();
                     self.open_range_dialog();
                 }
+                ui.menu_button(tr!("Y軸を対数にする", "Logarithmic Y axis"), |ui| {
+                    for (i, g) in self.graphs.iter_mut().take(self.graph_count).enumerate() {
+                        ui.checkbox(
+                            &mut g.log_y,
+                            tr!(format!("グラフ{}", i + 1), format!("Graph {}", i + 1)),
+                        );
+                    }
+                });
                 if ui.button(tr!("スケールリセット", "Reset Scale")).clicked() {
                     ui.close();
                     self.reset_view();

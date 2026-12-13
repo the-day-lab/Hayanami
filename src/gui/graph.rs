@@ -11,7 +11,7 @@ use super::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use hayanami::core::data::{BLOCK_ROWS, Block, LogData};
 use hayanami::core::numfmt::{determine_axis_decimals_for_ticks, fmt_g, format_axis_number_fixed};
-use hayanami::core::ticks::{nice_ticks, place_ticks, time_ticks};
+use hayanami::core::ticks::{log_fracs, nice_ticks, place_ticks, time_ticks};
 use hayanami::core::time::{format_timestamp_axis, format_timestamp_ms, is_row_ts};
 use hayanami::tr;
 use std::ops::Range;
@@ -628,10 +628,16 @@ impl DrawState<'_> {
         std::iter::once(ti)
             .chain(self.overlays_on(ti))
             .filter_map(|gi| self.data_col(gi))
-            .map(|(d, c)| d.raw_min_max(c))
+            .filter_map(|(d, c)| {
+                if self.graphs[ti].log_y {
+                    d.positive_min_max(c)
+                } else {
+                    Some(d.raw_min_max(c))
+                }
+            })
             .reduce(merge_range)
             .map(|r| self.graphs[ti].y_bounds(r))
-            .filter(|(lo, hi)| lo < hi)
+            .filter(|&(lo, hi)| lo < hi && (lo > 0.0 || !self.graphs[ti].log_y))
     }
 
     /// 表示範囲の先（forward）か手前で、しきい値を超える最初の点。戻り値は（時刻, 表示幅）
@@ -664,6 +670,9 @@ impl DrawState<'_> {
         } else {
             (0.0, 100.0)
         };
+        if self.log_axis(gi) {
+            return log_fracs(lo, hi, divs);
+        }
         tick_fracs(self.grid_y, lo, hi, divs)
     }
 
@@ -696,7 +705,22 @@ impl DrawState<'_> {
 
     /// グラフ gi の Y 範囲（下限・上限の入力 > 重ね表示 > 中央値基準）
     pub fn y_range(&self, gi: usize) -> (f64, f64) {
-        self.graphs[gi].y_bounds(self.auto_y_range(gi))
+        let auto = self.auto_y_range(gi);
+        let (lo, hi) = self.graphs[gi].y_bounds(auto);
+        if !self.graphs[gi].log_y {
+            return (lo, hi);
+        }
+        // 対数軸の両端は正の値。0 以下の下限の入力は使わない
+        let lo = [lo, auto.0, 1.0]
+            .into_iter()
+            .find(|&v| v > 0.0)
+            .unwrap_or(1.0);
+        (lo, if hi > lo { hi } else { lo * 10.0 })
+    }
+
+    /// グラフ gi の目盛り線の位置を、対数で決めるか
+    fn log_axis(&self, gi: usize) -> bool {
+        self.graphs[gi].log_y && self.has_left_axis(gi)
     }
 
     /// 下限・上限の入力がないときの Y 範囲
@@ -710,15 +734,27 @@ impl DrawState<'_> {
             }
             return (-1.0, 1.0);
         };
+        let log = self.graphs[gi].log_y;
         if self.overlays_on(gi).next().is_none() {
-            return d.y_range(c);
+            if !log {
+                return d.y_range(c);
+            }
+            // 対数軸は正の値の最小〜最大
+            return match d.positive_min_max(c) {
+                Some((lo, hi)) if lo < hi => (lo, hi),
+                Some((v, _)) => (v / 2.0, v * 2.0),
+                None => (1.0, 10.0),
+            };
         }
         if self.overlay_mode == OverlayMode::Absolute
             && let Some(r) = self.absolute_scale(gi)
         {
             return r;
         }
-        d.raw_min_max(c)
+        match d.positive_min_max(c) {
+            Some(r) if log => r,
+            _ => d.raw_min_max(c),
+        }
     }
 
     /// 時間の表示範囲（未設定ならデータ全体、データもなければ 0〜1000）
@@ -763,6 +799,15 @@ fn to_screen_y(v: f64, v_min: f64, v_range: f64, gr: Rect) -> f32 {
     let h = f64::from(gr.height().trunc());
     let off = ((v - v_min) / v_range * h).trunc().clamp(-1.0e7, 1.0e7);
     gr.bottom() - off as f32
+}
+
+/// 値を縦軸の尺度に直す。対数軸の 0 以下の値は、枠の下の外になる
+pub fn scaled(v: f64, log: bool) -> f64 {
+    if log {
+        v.max(f64::MIN_POSITIVE).log10()
+    } else {
+        v
+    }
 }
 
 /// 線分のうち、高さ top〜bottom（両端を含む）に入る部分。全部が外なら None。
@@ -965,6 +1010,7 @@ pub fn draw_line_series(
     upper: Option<f64>,
     lower: Option<f64>,
     break_gaps: bool,
+    log: bool,
 ) {
     if data.count() < 2 {
         return;
@@ -972,6 +1018,8 @@ pub fn draw_line_series(
     let gw = gr.width().trunc() as i64;
     let gh = gr.height().trunc() as i64;
     let t_range = t_max - t_min;
+    // 対数軸は、値を log10 に直してから縦の位置にする（大小の順は変わらないので、間引きはそのまま）
+    let (v_min, v_max) = (scaled(v_min, log), scaled(v_max, log));
     let v_range = v_max - v_min;
     if gw <= 0 || gh <= 0 || t_range <= 0.0 || v_range <= 0.0 {
         return;
@@ -991,8 +1039,8 @@ pub fn draw_line_series(
         bins.add(gw as usize, v);
     }
     let px_cols = bins.out;
-    let th_up = upper.map(|t| to_screen_y(t, v_min, v_range, gr));
-    let th_lo = lower.map(|t| to_screen_y(t, v_min, v_range, gr));
+    let th_up = upper.map(|t| to_screen_y(scaled(t, log), v_min, v_range, gr));
+    let th_lo = lower.map(|t| to_screen_y(scaled(t, log), v_min, v_range, gr));
     let colored = th_up.is_some() || th_lo.is_some();
 
     // 同じ色の区間を 1 本の折れ線にまとめる
@@ -1054,7 +1102,7 @@ pub fn draw_line_series(
         if px_cols.min[p] == f64::MAX {
             continue;
         }
-        let y = |v| to_screen_y(v, v_min, v_range, gr);
+        let y = |v| to_screen_y(scaled(v, log), v_min, v_range, gr);
         let (first, last) = (y(px_cols.first[p]), y(px_cols.last[p]));
         let (low, high) = (y(px_cols.min[p]), y(px_cols.max[p]));
         // 上がる列は下から上へ、下がる列は上から下へたどる（逆だと線が一度戻ってひげになる）
@@ -1103,9 +1151,14 @@ fn draw_y_labels(
     fracs: &[f64],
     right: bool,
     color: Color32,
+    log: bool,
 ) {
     let gh = gr.height().trunc() as i32;
     let value = |f: f64| {
+        if log {
+            let (a, b) = (v_min.log10(), v_max.log10());
+            return 10f64.powf(a + (b - a) * f);
+        }
         let v = v_min + (v_max - v_min) * f;
         // 計算誤差で 0 が「-0」にならないようにする
         if v.abs() < (v_max - v_min).abs() * 1e-9 {
@@ -1118,7 +1171,12 @@ fn draw_y_labels(
     for &f in fracs {
         let y = gr.bottom() - frac_px(gh, f) as f32;
         let v = value(f);
-        let s = format_axis_number_fixed(v, dec);
+        // 対数軸は桁が大きく変わるので、値ごとに有効数字で出す
+        let s = if log {
+            fmt_g(v, 4)
+        } else {
+            format_axis_number_fixed(v, dec)
+        };
         if right {
             let r = Rect::from_min_max(
                 pos2(gr.right() + 4.0, y - 10.0),
@@ -1264,6 +1322,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             &y_fracs,
             false,
             theme::axis_label(),
+            st.log_axis(gi),
         );
     }
 
@@ -1328,6 +1387,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     c.frame(gr, theme::graph_border());
 
     let (upper, lower) = own.map_or((None, None), |_| st.thresholds(gi));
+    let log = st.graphs[gi].log_y;
     if let Some((data, col)) = own {
         draw_line_series(
             c,
@@ -1343,6 +1403,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             upper,
             lower,
             st.settings.break_gaps,
+            log,
         );
         // 移動平均線
         if let Some(window) = st.graphs[gi].movavg() {
@@ -1361,6 +1422,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
                 None,
                 None,
                 st.settings.break_gaps,
+                log,
             );
         }
     }
@@ -1396,18 +1458,34 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
                 None,
                 None,
                 st.settings.break_gaps,
+                false,
             );
             // 重ねた線の目盛りがあるときは、その外側の列に出す
             let column = plot_rect(rect).right() - gr.right();
             let at = gr.translate(vec2(column, 0.0));
-            draw_y_labels(c, rect, at, dv.min, dv.max, &y_fracs, true, theme::diff());
+            draw_y_labels(
+                c,
+                rect,
+                at,
+                dv.min,
+                dv.max,
+                &y_fracs,
+                true,
+                theme::diff(),
+                false,
+            );
         }
     }
 
     // しきい値ライン（赤い点線。表示範囲内のときだけ）
     for th in [upper, lower].into_iter().flatten() {
         if th >= v_min && th <= v_max && v_range > 0.0 {
-            let y = to_screen_y(th, v_min, v_range, gr);
+            let y = if log {
+                let lo = v_min.log10();
+                to_screen_y(scaled(th, true), lo, v_max.log10() - lo, gr)
+            } else {
+                to_screen_y(th, v_min, v_range, gr)
+            };
             c.dotted((gr.left(), y), (gr.right(), y), theme::threshold());
         }
     }
@@ -1689,6 +1767,8 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
             None,
             None,
             st.settings.break_gaps,
+            // 同じ軸を使う重ね方だけ、重ね先の尺度に合わせる
+            st.overlay_mode == OverlayMode::Absolute && st.graphs[ti].log_y,
         );
     }
     // 右軸の目盛り
@@ -1721,6 +1801,7 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
                 &st.y_fracs(ti, gr),
                 true,
                 theme::axis_label(),
+                false,
             );
         }
         _ => {}
@@ -2283,6 +2364,7 @@ mod tests {
                 color,
                 None,
                 None,
+                false,
                 false,
             );
             c.shapes

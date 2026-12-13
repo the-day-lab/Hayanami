@@ -90,6 +90,7 @@ impl Layout {
             put("side", &s.column.to_string());
             put("outlier", flag(s.outlier));
             put("color", &s.color.to_string());
+            put("log_y", flag(s.log_y));
             put("th_upper", &one_line(&s.th_upper_text));
             put("th_lower", &one_line(&s.th_lower_text));
             put("movavg", &one_line(&s.movavg_text));
@@ -204,6 +205,7 @@ impl Layout {
                         "overlay_to" => s.overlay_to = number().unwrap_or(0).min(MAX_GRAPHS - 1),
                         "side" => s.column = number().unwrap_or(0).min(MAX_GRAPHS - 1),
                         "outlier" => s.outlier = on,
+                        "log_y" => s.log_y = on,
                         "color" => s.color = number().unwrap_or(0).min(MAX_GRAPHS - 1),
                         "th_upper" => s.th_upper_text = value.into(),
                         "th_lower" => s.th_lower_text = value.into(),

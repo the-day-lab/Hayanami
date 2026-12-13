@@ -473,9 +473,23 @@ impl App {
             right: f64::from(r.right()),
             bottom: f64::from(r.bottom()),
         };
-        let Some(stats) =
-            calculate_selection_stats(d, col, r(gr), r(sel), t_min, t_max, v_min, v_max)
-        else {
+        let log = self.graphs[gi].log_y;
+        let scale: fn(f64) -> f64 = if log {
+            |v| graph::scaled(v, true)
+        } else {
+            |v| v
+        };
+        let Some(stats) = calculate_selection_stats(
+            d,
+            col,
+            r(gr),
+            r(sel),
+            t_min,
+            t_max,
+            scale(v_min),
+            scale(v_max),
+            scale,
+        ) else {
             self.right_drag = None;
             platform::info_titled(
                 tr!(

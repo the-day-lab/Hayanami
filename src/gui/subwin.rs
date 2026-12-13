@@ -133,6 +133,8 @@ pub struct SubWin {
     bins: usize,
     bins_text: String,
     window: FftWindow,
+    /// FFT の振幅を dB で表示する
+    db: bool,
     // 集計
     /// 実行中の集計（開始時刻と結果の受け口）
     job: Option<(Instant, Receiver<Rebuilt>)>,
@@ -166,6 +168,7 @@ impl SubWin {
             bins: HG_BINS_DEFAULT,
             bins_text: HG_BINS_DEFAULT.to_string(),
             window: FftWindow::Rect,
+            db: false,
             job: None,
             pending: false,
             last_req: None,
@@ -536,6 +539,7 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
                 if ui.button(tr!("ズーム解除", "Reset zoom")).clicked() {
                     w.zoom = None;
                 }
+                ui.checkbox(&mut w.db, tr!("dB 表示", "dB"));
             });
         }
     }
@@ -1259,6 +1263,14 @@ fn fft_input(ui: &Ui, plot: Rect, w: &mut SubWin) {
     }
 }
 
+/// dB 表示で出す縦の幅
+const DB_RANGE: f64 = 100.0;
+
+/// 振幅の dB（振幅 1 が 0 dB。0 は下限の外になる値）
+fn amp_db(amp: f64) -> f64 {
+    20.0 * amp.max(1e-30).log10()
+}
+
 fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
     let r = match &w.out {
         Output::Fft(Ok(r)) if !r.freq.is_empty() => r,
@@ -1278,7 +1290,11 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
     let (dmin, dmax) = fft_disp(r, w.zoom);
     let span = if dmax - dmin > 0.0 { dmax - dmin } else { 1.0 };
     let max_amp = if r.max_amp > 0.000001 { r.max_amp } else { 1.0 };
-    let ticks = sub_ticks(w, area, (dmin, dmin + span), (0.0, max_amp), 0.0);
+    // 縦軸の下端と上端。dB は最大から 100dB 下まで
+    let level = |a: f64| if w.db { amp_db(a) } else { a };
+    let top = level(max_amp);
+    let bottom = if w.db { top - DB_RANGE } else { 0.0 };
+    let ticks = sub_ticks(w, area, (dmin, dmin + span), (bottom, top), 0.0);
     frame_and_grid(p, area, w, &ticks);
     let (aw, ah) = (
         area.width().trunc() as i64,
@@ -1301,8 +1317,9 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
         }
         if has {
             let px = area.left() + x as f32 + 0.5;
-            let py = (f64::from(area.bottom()) - (mx / max_amp * ah).trunc())
-                .max(f64::from(area.top())) as f32;
+            let h = ((level(mx) - bottom) / (top - bottom)).max(0.0);
+            let py =
+                (f64::from(area.bottom()) - (h * ah).trunc()).max(f64::from(area.top())) as f32;
             p.line_segment(
                 [pos2(px, area.bottom()), pos2(px, py)],
                 Stroke::new(1.0, theme::data1()),
@@ -1319,8 +1336,12 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
             mid: &|v| fmt_g(v, 3),
         },
         AxisText {
-            lo: "0",
-            hi: &fmt_g(max_amp, 4),
+            lo: &fmt_g(bottom, 3),
+            hi: &if w.db {
+                format!("{} dB", fmt_g(top, 3))
+            } else {
+                fmt_g(top, 4)
+            },
             mid: &|v| fmt_g(v, 3),
         },
         freq_unit(r),
@@ -1341,7 +1362,12 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
             .iter()
             .position(|&f| f >= cur)
             .unwrap_or(r.freq.len() - 1);
-        let tip = format!("{} {}\n{}", fmt_f(cur, 3), freq_unit(r), fmt_g(r.amp[i], 6));
+        let value = if w.db {
+            format!("{} dB", fmt_f(amp_db(r.amp[i]), 2))
+        } else {
+            fmt_g(r.amp[i], 6)
+        };
+        let tip = format!("{} {}\n{value}", fmt_f(cur, 3), freq_unit(r));
         let galley = p.layout_no_wrap(tip, ui_font(), theme::text());
         let size = galley.size() + vec2(12.0, 12.0);
         let mut x = m.x + 10.0;

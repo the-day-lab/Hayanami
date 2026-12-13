@@ -31,6 +31,7 @@ struct ColumnCache {
     y_range: OnceLock<(f64, f64)>,
     raw_min_max: OnceLock<(f64, f64)>,
     mean_std: OnceLock<(f64, f64)>,
+    positive: OnceLock<Option<(f64, f64)>>,
 }
 
 /// 1 ソース分のデータ
@@ -197,6 +198,20 @@ impl LogData {
         *self.cache[col]
             .raw_min_max
             .get_or_init(|| compute_raw_min_max(self.cols[col].iter().copied()))
+    }
+
+    /// 正の値の最小・最大（対数軸の範囲。正の値がなければ None）
+    pub fn positive_min_max(&self, col: usize) -> Option<(f64, f64)> {
+        *self.cache[col].positive.get_or_init(|| {
+            self.cols[col]
+                .iter()
+                .copied()
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .fold(None, |r, v| {
+                    let (lo, hi) = r.unwrap_or((v, v));
+                    Some((lo.min(v), hi.max(v)))
+                })
+        })
     }
 
     /// 平均・母標準偏差

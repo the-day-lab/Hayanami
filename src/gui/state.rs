@@ -235,6 +235,8 @@ pub struct GraphState {
     /// 表示する列（0 = 左、1 = 右）。先頭のグラフは常に左
     pub column: usize,
     pub outlier: bool,
+    /// Y 軸を対数にする
+    pub log_y: bool,
     /// 線の色の番号。並べ替えてもグラフと一緒に移動する
     pub color: usize,
     // 入力欄の文字列（値は使うときに解釈する）
@@ -258,6 +260,7 @@ impl Default for GraphState {
             overlay_to: 0,
             column: 0,
             outlier: false,
+            log_y: false,
             color: 0,
             th_upper_text: String::new(),
             th_lower_text: String::new(),
