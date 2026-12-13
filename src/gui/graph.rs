@@ -470,7 +470,7 @@ impl DrawState<'_> {
 
     /// マウスが重ねた線の見出しの上にあれば Some（上になければ None）。中身は、省略されている
     /// 項目があるときの線ごとの全文（1 行に 1 本）。全部読めるときは、隠さないように何も出さない
-    pub fn legend_tip(&self, area: Rect, mouse: Pos2) -> Option<Option<String>> {
+    pub fn legend_tip(&self, area: Rect, mouse: Pos2) -> Option<Option<Tip>> {
         let gi = graph_index_at(area, mouse, self.graphs, self.graph_count);
         let row = row_rect(area, gi, self.graphs, self.graph_count);
         if !legend_area(row, self.plot_of(gi, row)).contains(mouse) {
@@ -486,8 +486,19 @@ impl DrawState<'_> {
             let gaps = LEGEND_GAP * r.len().saturating_sub(1) as f32;
             widths[r].iter().sum::<f32>() + gaps > plot_w - 2.0 * LEGEND_PAD
         });
-        let text: Vec<String> = entries.iter().map(LegendEntry::text).collect();
-        Some(shortened.then(|| text.join("\n")))
+        Some(shortened.then(|| {
+            Tip {
+                head: Vec::new(),
+                rows: entries
+                    .iter()
+                    .map(|e| TipRow {
+                        color: Some(e.color),
+                        label: e.text(),
+                        value: String::new(),
+                    })
+                    .collect(),
+            }
+        }))
     }
 
     /// 見出しの項目ごとの幅（色の印を含む）。画面がないとき（テスト）は見積もる
@@ -1604,14 +1615,24 @@ pub fn draw_selection(p: &Painter, r: Rect) {
     ));
 }
 
-/// ツールチップの文言
-pub fn tooltip_text(
-    st: &DrawState,
-    area: Rect,
-    mouse: Pos2,
-    cursor2: Option<f64>,
-) -> Option<String> {
-    let gi = graph_index_at(area, mouse, st.graphs, st.graph_count);
+/// 吹き出しの中身。見出しの行（時刻など）と、色の印・名前・値の行
+#[derive(Debug, PartialEq)]
+pub struct Tip {
+    pub head: Vec<String>,
+    pub rows: Vec<TipRow>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct TipRow {
+    pub color: Option<Color32>,
+    pub label: String,
+    pub value: String,
+}
+
+/// 指している時刻と、各グラフの値
+pub fn tooltip_text(st: &DrawState, area: Rect, mouse: Pos2, cursor2: Option<f64>) -> Option<Tip> {
+    let hovered = graph_index_at(area, mouse, st.graphs, st.graph_count);
+    let gi = hovered;
     let row = row_rect(area, gi, st.graphs, st.graph_count);
     let plot = st.plot_of(gi, row);
     let plot_left = plot.left();
@@ -1642,8 +1663,7 @@ pub fn tooltip_text(
     let to_ts = |a: f64, b: f64| a + f64::from(rel_x) / f64::from(plot_w) * (b - a);
     let ts = to_ts(vmin, vmax);
     let row_axis = is_row_ts(ts);
-    let label = if row_axis { "位置" } else { "時刻" };
-    let mut tip = format!("{label}: {}\n", format_timestamp_ms(ts));
+    let mut head = vec![format_timestamp_ms(ts)];
     if let Some(c2) = cursor2.filter(|&c| is_row_ts(c) == row_axis) {
         let delta = (ts - c2) / 1000.0;
         let delta = if row_axis {
@@ -1651,11 +1671,16 @@ pub fn tooltip_text(
         } else {
             format!("{delta:.3}秒")
         };
-        tip += &format!("基準: {} (ΔT: {delta})\n", format_timestamp_ms(c2));
+        head.push(format!("基準: {} (ΔT: {delta})", format_timestamp_ms(c2)));
     }
+    let mut rows = Vec::with_capacity(st.graph_count);
     for gi in 0..st.graph_count {
         match st.data_col(gi) {
-            None => tip += &format!("G{}: ---\n", gi + 1),
+            None => rows.push(TipRow {
+                color: None,
+                label: format!("G{}", gi + 1),
+                value: "---".to_string(),
+            }),
             Some((d, col)) => {
                 let (a, b) = st.effective_range(gi).unwrap_or((vmin, vmax));
                 let idx = d.find_nearest(to_ts(a, b));
@@ -1667,17 +1692,73 @@ pub fn tooltip_text(
                         .unwrap_or_default(),
                     _ => String::new(),
                 };
-                tip += &format!("G{}[{}]: {}{}\n", gi + 1, d.names[col], val, delta);
+                // 指しているグラフに重なっている線は、重ねた色で描かれている
+                let color = if st.overlays_on(hovered).any(|oi| oi == gi) {
+                    st.overlay_color(gi)
+                } else {
+                    graph_line_color(st.settings, st.graphs[gi].color)
+                };
+                rows.push(TipRow {
+                    color: Some(color),
+                    label: format!("G{} {}", gi + 1, d.names[col]),
+                    value: format!("{val}{delta}"),
+                });
             }
         }
     }
-    Some(tip.trim_end_matches('\n').to_string())
+    Some(Tip { head, rows })
 }
 
-/// ツールチップを描く（黄色い箱。マウスの右下、はみ出すなら左上へ）
-pub fn draw_tooltip(p: &Painter, client: Rect, mouse: Pos2, tip: &str) {
-    let galley = p.layout_no_wrap(tip.to_string(), ui_font(), Color32::BLACK);
-    let size = galley.size() + vec2(12.0, 8.0);
+/// 吹き出しの内側の空き、色の印と名前の間、名前と値の間、区切り線の上下の空き
+const TIP_PAD: egui::Vec2 = vec2(10.0, 8.0);
+const TIP_MARK_GAP: f32 = 6.0;
+const TIP_VALUE_GAP: f32 = 16.0;
+const TIP_RULE_H: f32 = 9.0;
+
+/// 吹き出しを描く（影の付いた角丸の箱。マウスの右下、はみ出すなら左上へ）
+pub fn draw_tooltip(p: &Painter, client: Rect, mouse: Pos2, tip: &Tip) {
+    let text = |s: &str, color: Color32| p.layout_no_wrap(s.to_string(), ui_font(), color);
+    let head: Vec<_> = tip
+        .head
+        .iter()
+        .map(|s| text(s, theme::axis_label()))
+        .collect();
+    let rows: Vec<_> = tip
+        .rows
+        .iter()
+        .map(|r| {
+            (
+                r.color,
+                text(&r.label, theme::text()),
+                text(&r.value, theme::text()),
+            )
+        })
+        .collect();
+    // 色の印がある行が 1 つでもあれば、全部の行の名前を同じ位置にそろえる
+    let mark_w = if tip.rows.iter().any(|r| r.color.is_some()) {
+        LEGEND_MARK + TIP_MARK_GAP
+    } else {
+        0.0
+    };
+    let max = |w: &mut dyn Iterator<Item = f32>| w.fold(0.0, f32::max);
+    let label_w = max(&mut rows.iter().map(|r| r.1.size().x));
+    let value_w = max(&mut rows.iter().map(|r| r.2.size().x));
+    let value_col = if value_w > 0.0 {
+        TIP_VALUE_GAP + value_w
+    } else {
+        0.0
+    };
+    let inner_w = max(&mut head.iter().map(|g| g.size().x)).max(mark_w + label_w + value_col);
+    let rule_h = if head.is_empty() || rows.is_empty() {
+        0.0
+    } else {
+        TIP_RULE_H
+    };
+    let inner_h = head.iter().map(|g| g.size().y).sum::<f32>()
+        + rule_h
+        + rows.iter().map(|r| r.1.size().y).sum::<f32>();
+    let size = vec2(inner_w, inner_h) + TIP_PAD * 2.0;
+
     let mut x = mouse.x + 14.0;
     let mut y = mouse.y + 8.0;
     if x + size.x > client.right() {
@@ -1689,14 +1770,56 @@ pub fn draw_tooltip(p: &Painter, client: Rect, mouse: Pos2, tip: &str) {
     x = x.max(client.left());
     y = y.max(client.top());
     let r = Rect::from_min_size(pos2(x.round(), y.round()), size);
-    p.rect_filled(r, 0.0, Color32::from_rgb(255, 255, 220));
+    let shadow = egui::Shadow {
+        offset: [0, 3],
+        blur: 10,
+        spread: 0,
+        color: Color32::from_black_alpha(60),
+    };
+    p.add(shadow.as_shape(r, 6.0));
+    p.rect_filled(r, 6.0, theme::tip_bg());
     p.rect_stroke(
         r,
-        0.0,
-        Stroke::new(1.0, Color32::BLACK),
+        6.0,
+        Stroke::new(1.0, theme::separator()),
         egui::StrokeKind::Inside,
     );
-    p.galley(r.min + vec2(6.0, 4.0), galley, Color32::BLACK);
+
+    let inner = r.shrink2(TIP_PAD);
+    let mut y = inner.top();
+    for g in head {
+        let h = g.size().y;
+        p.galley(pos2(inner.left(), y), g, theme::axis_label());
+        y += h;
+    }
+    if rule_h > 0.0 {
+        let line_y = (y + rule_h / 2.0).floor() + 0.5;
+        p.line_segment(
+            [pos2(inner.left(), line_y), pos2(inner.right(), line_y)],
+            Stroke::new(1.0, theme::separator()),
+        );
+        y += rule_h;
+    }
+    for (color, label, value) in rows {
+        let h = label.size().y;
+        if let Some(color) = color {
+            let mid = (y + h / 2.0).round();
+            p.line_segment(
+                [
+                    pos2(inner.left(), mid),
+                    pos2(inner.left() + LEGEND_MARK, mid),
+                ],
+                Stroke::new(3.0, color),
+            );
+        }
+        p.galley(pos2(inner.left() + mark_w, y), label, theme::text());
+        p.galley(
+            pos2(inner.right() - value.size().x, y),
+            value,
+            theme::text(),
+        );
+        y += h;
+    }
 }
 
 #[cfg(test)]
@@ -1966,8 +2089,7 @@ mod tests {
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 400.0));
         let mouse = plot_rect(row_rect(area, 0, &graphs, 1)).center();
         let tip = tooltip_text(&st, area, mouse, None).unwrap();
-        let want = format!("時刻: {}", format_timestamp_ms(t0 + hour / 2.0));
-        assert!(tip.starts_with(&want), "{tip}");
+        assert_eq!(tip.head, [format_timestamp_ms(t0 + hour / 2.0)]);
         // 枠の外（目盛りの余白）は、データの範囲外の時刻になるので出さない
         let gr = st.plot_of(0, row_rect(area, 0, &graphs, 1));
         for p in [
@@ -2107,7 +2229,14 @@ mod tests {
             .collect();
         assert_eq!(want.len(), 2);
         let tip = st.legend_tip(area, pos2(gr.center().x, gr.top() - 3.0));
-        assert_eq!(tip, Some(Some(want.join("\n"))));
+        let labels: Vec<String> = tip
+            .unwrap()
+            .unwrap()
+            .rows
+            .into_iter()
+            .map(|r| r.label)
+            .collect();
+        assert_eq!(labels, want);
         assert_eq!(st.legend_tip(area, gr.center()), None);
     }
 
@@ -2121,6 +2250,32 @@ mod tests {
         assert_eq!(st.y_range(0), d.raw_min_max(col));
         assert_eq!(st.axis_range(0), st.effective_range(1));
         assert_eq!(legend_entries(&st, 0).len(), 1);
+    }
+
+    #[test]
+    fn tooltip_rows_use_the_color_of_the_line_under_the_mouse() {
+        let (sources, graphs) = merged(0.0);
+        let settings = DisplaySettings {
+            color: super::super::state::ColorPreset::Single(0),
+            ..DisplaySettings::default()
+        };
+        let st = state(&sources, &graphs, &settings);
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 300.0));
+        let mouse = st
+            .plot_of(0, row_rect(area, 0, &graphs, st.graph_count))
+            .center();
+        let rows = tooltip_text(&st, area, mouse, None).unwrap().rows;
+        let colors: Vec<_> = rows.iter().map(|r| r.color).collect();
+        // 単色の設定でも、重ねた線の行は線と同じ別の色になる
+        assert_eq!(
+            colors,
+            [
+                Some(graph_line_color(&settings, 0)),
+                Some(st.overlay_color(1))
+            ]
+        );
+        assert_eq!(rows[1].label, "G2 v");
+        assert!(!rows[1].value.is_empty());
     }
 
     #[test]
