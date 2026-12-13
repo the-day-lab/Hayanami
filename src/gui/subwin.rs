@@ -1336,21 +1336,21 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
             .position(|&f| f >= cur)
             .unwrap_or(r.freq.len() - 1);
         let tip = format!("{} {}\n{}", fmt_f(cur, 3), freq_unit(r), fmt_g(r.amp[i], 6));
-        let galley = p.layout_no_wrap(tip, ui_font(), Color32::BLACK);
+        let galley = p.layout_no_wrap(tip, ui_font(), theme::text());
         let size = galley.size() + vec2(12.0, 12.0);
         let mut x = m.x + 10.0;
         if x + size.x > area.right() {
             x = m.x - 10.0 - size.x;
         }
         let rect = Rect::from_min_size(pos2(x, area.top()), size);
-        p.rect_filled(rect, 0.0, Color32::from_rgb(255, 255, 210));
+        p.rect_filled(rect, 0.0, theme::value_tip_bg());
         p.rect_stroke(
             rect,
             0.0,
-            Stroke::new(1.0, Color32::BLACK),
+            Stroke::new(1.0, theme::value_tip_border()),
             StrokeKind::Inside,
         );
-        p.galley(rect.min + vec2(6.0, 6.0), galley, Color32::BLACK);
+        p.galley(rect.min + vec2(6.0, 6.0), galley, theme::text());
     }
 }
 

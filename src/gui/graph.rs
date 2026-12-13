@@ -1744,7 +1744,7 @@ pub fn draw_handle(p: &egui::Painter, row: Rect, active: bool) {
     let (back, dot) = if active {
         (COLOR_DROP, Color32::WHITE)
     } else {
-        (Color32::WHITE, Color32::DARK_GRAY)
+        (theme::tip_bg(), theme::handle_dot())
     };
     p.rect_filled(r, 3.0, back);
     let wide = r.width() > r.height();

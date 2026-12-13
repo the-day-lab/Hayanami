@@ -69,6 +69,20 @@ pub fn tip_bg() -> Color32 {
     pick((255, 255, 255), (48, 50, 56))
 }
 
+/// FFT の値の吹き出しの地と枠（ライトは薄い黄色に黒枠）
+pub fn value_tip_bg() -> Color32 {
+    pick((255, 255, 210), (48, 50, 56))
+}
+
+pub fn value_tip_border() -> Color32 {
+    pick((0, 0, 0), (128, 130, 138))
+}
+
+/// 並べ替えのつまみの点
+pub fn handle_dot() -> Color32 {
+    pick((96, 96, 96), (186, 188, 194))
+}
+
 /// 文字（描画面の上）
 pub fn text() -> Color32 {
     pick((0, 0, 0), (232, 232, 232))
