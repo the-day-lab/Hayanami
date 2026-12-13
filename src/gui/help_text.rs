@@ -186,6 +186,7 @@ const USAGE_JA: &str = concat!(
     "\n",
     "【11. ファイル保存】\n",
     "・メニュー「ファイル → BMP形式で保存」でグラフエリアをBMPとして保存できます。\n",
+    "  「PNG形式で保存」や「PNG保存」ボタンでは、PNGで保存できます（BMPより小さい）。\n",
     "・左パネル「表示設定」ボタンの下にある「BMP保存」ボタンでも同様に保存できます。\n",
     "・メニュー「ファイル → PDF形式で保存」でグラフエリアをPDF（画像埋め込みの\n",
     "  単一ページ）として保存できます。\n",
@@ -214,6 +215,38 @@ const USAGE_JA: &str = concat!(
     "  （他のファイルがまだ読み込み中の場合は残り件数も併記されます）。\n",
     "・CSV/TSV形式でのデータ出力中は「CSV/TSV出力中... N%」のように進捗率が\n",
     "  表示されます。\n",
+    "\n",
+    "【13. 読み込み直し・貼り付け】\n",
+    "・F5（ファイル → 読み込み直し）で、同じファイルを読み直します。グラフの配置、\n",
+    "  表示範囲、しきい値、時間ずらし、演算列はそのままです。\n",
+    "・「ファイル → 追記を自動で読み込み直す」をオンにすると、2 秒ごとにファイルを調べ、\n",
+    "  書き足されていれば読み直します。末尾を表示しているグラフは、増えた分だけ表示が進みます。\n",
+    "  この指定は保存しません。\n",
+    "・Excel などで表を（見出し行ごと）コピーして Ctrl+V を押すと、そのまま読み込めます。\n",
+    "  入力欄に文字を入れている間は、通常の貼り付けになります。\n",
+    "\n",
+    "【14. 時間ずらし・演算列】\n",
+    "・「操作 → 時間ずらし」で、データごとに時刻を秒単位でずらせます（行番号のデータは行数）。\n",
+    "  「先頭をそろえる」は、全部の先頭を一覧のいちばん上のデータに合わせます。\n",
+    "  重ねて比べるときは「日時同期」をオンにしてください。\n",
+    "・「操作 → 演算列の追加」で、列を計算して新しい列を作ります。列は [列名] で指定します。\n",
+    "  + - * / ( ) と abs sqrt log10 ln exp diff（1 秒あたりの変化量）が使えます。\n",
+    "  例: [V]*0.001+5（係数とオフセット）、[V]*[I]、diff([位置])\n",
+    "  別のデータの列どうしは計算できません。\n",
+    "\n",
+    "【15. 表示範囲の指定・目印・レイアウト・対数軸】\n",
+    "・「表示 → 表示範囲の指定」（Ctrl+G）で、開始と終了の日時を入力して移動できます。\n",
+    "  「開始へ移動」は、今の表示幅のまま開始の日時を中央にします。\n",
+    "・グラフを指して M キーを押すと、その時刻に目印（紫の点線）を付けます。\n",
+    "  「操作 → 目印の一覧」で、メモの入力、移動、削除ができます。画像の保存にも残ります。\n",
+    "  データクリアで目印も消えます。\n",
+    "・「ファイル → レイアウトを保存」で、グラフの並び・列の選択・しきい値・Y 範囲・同期・\n",
+    "  目印・演算列をファイル（.hylayout）に保存します。データを読み込んでから\n",
+    "  「レイアウトを読み込む」を選ぶと、同じファイル名（なければ同じ列名）を選び直します。\n",
+    "・「表示 → Y軸を対数にする」で、グラフごとに対数の目盛りにできます。0 以下の値は\n",
+    "  下端の外になります。「実数値共有」「正規化」で重ねた線の右の軸は対数になりません。\n",
+    "・FFT の窓の「dB 表示」で、振幅を dB（振幅 1 が 0 dB、表示は最大から 100 dB 下まで）にします。\n",
+    "  CSV/TSV の保存は、振幅のままです。\n",
 );
 
 /// 「特徴」タブ
@@ -254,7 +287,10 @@ const FEATURES_JA: &str = concat!(
     "  自動計算（手動上書き可）、集計範囲は表示中区間／データ全域を切り替えられます。\n",
     "・任意の1列の周波数スペクトルをFFTで確認できます。窓関数（矩形／ハニング／\n",
     "  フラットトップ）を切り替えられ、周波数軸はズーム・パンにも対応します。\n",
-    "・グラフ画像はBMPに加え、PDF形式（単一ページ・画像埋め込み）でも保存できます。\n",
+    "・グラフ画像はBMPに加え、PNG、PDF形式（単一ページ・画像埋め込み）でも保存できます。\n",
+    "・F5 での読み込み直し（追記の自動読み込みも可）と、Ctrl+V での表の貼り付け読み込み。\n",
+    "・時間ずらし、列どうしの計算（演算列）、日時を指定した移動、目印とメモ。\n",
+    "・レイアウトの保存・読込、Y 軸の対数表示、FFT の dB 表示。\n",
     "・ステータスバーで読み込みの進捗状況（件数・経過時間・完了時刻）を確認できます。\n",
     "・高DPI（拡大表示）環境に対応し、モニターごとにDPI設定が異なる環境でも自動調整されます。\n",
     "・実行ファイル単体（ダブルクリック）で起動できます。終了時に、テーマ・言語・表示設定・\n",
@@ -439,6 +475,7 @@ const USAGE_EN: &str = r#"
 
 [11. Saving files]
 - "File > Save as BMP" or the "Save BMP" button in the side panel saves the graph area.
+- "File > Save as PNG" or the "Save PNG" button saves it as a PNG (smaller than BMP).
 - "File > Save as PDF" saves it as a PDF (a single page with an embedded image).
 - "Copy to Clipboard" copies the graph image for pasting into other apps.
 - "File > Save as CSV / Save as TSV" writes the data as text. Three choices:
@@ -455,6 +492,37 @@ const USAGE_EN: &str = r#"
 [12. Status bar]
 - Shows loading progress: file count and elapsed time, ZIP extraction,
   the time each file took and the number of files remaining, and export progress.
+
+[13. Reload and paste]
+- F5 (File > Reload) reads the same files again. The layout, view range, thresholds,
+  time offsets and calculated columns are kept.
+- "File > Follow appended data" checks the files every 2 seconds and reloads those that grew.
+  Graphs showing the end move forward with the new data. This choice is not saved.
+- Copy a table (with its header row) in Excel or similar and press Ctrl+V to load it.
+  While typing in a field, Ctrl+V pastes text as usual.
+
+[14. Time offset and calculated columns]
+- "Actions > Time Offset" moves the times of each data set in seconds (rows for row data).
+  "Align starts" matches every start to the first data set in the list.
+  Turn on "Sync date/time" to compare them on one axis.
+- "Actions > Add Calculated Column" makes a new column from a formula. Write columns as [name].
+  + - * / ( ) and abs sqrt log10 ln exp diff (change per second) are available.
+  e.g. [V]*0.001+5 (factor and offset), [V]*[I], diff([pos])
+  Columns of different data sets cannot be combined.
+
+[15. Time range, marks, layout and log axis]
+- "View > Go to Time Range" (Ctrl+G) shows the start and end you enter.
+  "Center on start" keeps the width and centers the start time.
+- Point at a graph and press M to put a mark (purple dotted line) at that time.
+  "Actions > Marks" edits notes, jumps to and deletes marks. Marks appear in saved images.
+  "Clear Data" also removes them.
+- "File > Save layout" saves the graph arrangement, columns, thresholds, Y ranges, sync,
+  marks and calculated columns to a .hylayout file. Load the data first, then "Load layout":
+  data is found again by file name (or else by column name).
+- "View > Logarithmic Y axis" switches each graph to a log scale. Values of 0 or less fall
+  below the bottom edge. Right axes of "Right axis" and "Normalized" overlays stay linear.
+- "dB" in the FFT window shows amplitude in dB (amplitude 1 = 0 dB, 100 dB below the peak).
+  CSV/TSV output keeps the amplitude.
 "#;
 
 const FEATURES_EN: &str = r#"
@@ -464,7 +532,10 @@ const FEATURES_EN: &str = r#"
 - Drop folders or ZIP files (searched up to 2 levels).
 - Zoom with the wheel, pan by dragging, and sync graphs.
 - Right-drag a range for statistics (max, min, mean, median, standard deviation, change, fit).
-- Save the graph area as BMP or PDF, or copy it to the clipboard.
+- Save the graph area as BMP, PNG or PDF, or copy it to the clipboard.
+- Reload with F5 (or follow appended data) and load a copied table with Ctrl+V.
+- Time offsets, calculated columns, go to a date/time, marks with notes.
+- Save and load layouts, log Y axis, FFT in dB.
 - Export data as CSV / TSV (everything / visible time range / visible graphs).
 - Set the number of grid lines for each axis.
 - Hide graphs or overlay them on Graph 1 (single axis / right axis / normalized).
