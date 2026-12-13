@@ -397,8 +397,8 @@ impl App {
         {
             let sync_gap = 4.0;
             let area = bw - sync_gap * 3.0;
-            // 4 つの幅の比は、各言語の文字の長さに合わせる（折り返さないように）
-            let (r1, r2, r3, total) = tr!((7.0, 7.0, 4.0, 22.0), (5.0, 6.0, 4.5, 21.5));
+            // 4 つの幅の比は全言語共通。長いほうの英語の文字が折り返さない値にする
+            let (r1, r2, r3, total) = (5.0, 6.0, 4.5, 21.5);
             let w1 = (area * r1 / total).trunc();
             let w2 = (area * r2 / total).trunc();
             let w3 = (area * r3 / total).trunc();
