@@ -233,7 +233,7 @@ impl App {
             sync_timescale: self.sync_timescale,
             grid_x: self.grid_x,
             grid_y: self.grid_y,
-            ctx: Some(&self.ctx),
+            ctx: &self.ctx,
         }
     }
 
@@ -663,7 +663,7 @@ impl App {
     // ------------------------------------------------------------
 
     /// スレッドからの知らせを処理する
-    fn poll_events(&mut self) {
+    fn poll_events(&mut self, main: Option<windows_sys::Win32::Foundation::HWND>) {
         while let Ok(ev) = self.import.rx.try_recv() {
             match ev {
                 ImportEvent::Parsed(id, data, elapsed) => self.handle_parsed(id, data, elapsed),
@@ -697,7 +697,7 @@ impl App {
         if let Some(req) = self.capture_pending
             && let Some(title) = req.target.window_title()
         {
-            match super::win32::capture_window(title) {
+            match main.and_then(|m| super::win32::capture_window(m, title)) {
                 Some(img) => self.finish_capture(req, &img),
                 None => {
                     self.capture_pending = None;
@@ -935,7 +935,7 @@ fn size_grip(ui: &mut egui::Ui) {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        self.poll_events();
+        self.poll_events(super::win32::main_hwnd(frame));
         self.poll_confirm();
         let ctx = ui.ctx().clone();
         self.apply_theme(&ctx);

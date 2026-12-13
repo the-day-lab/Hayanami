@@ -4,7 +4,7 @@ use super::app::{App, PanDrag, ResizeDrag};
 use super::dialogs::Modal;
 use super::graph::{
     self, Canvas, GRAPH_BOUNDARY_HIT_PX, GRAPH_ROW_MIN_PX, column_at, column_count, column_of,
-    column_rect, column_x_range, draw_all_graphs, graph_index_at, plot_rect, row_rect, row_y_range,
+    column_rect, column_x_range, draw_all_graphs, graph_index_at, row_rect, row_y_range,
     visible_in_column,
 };
 use super::state::{
@@ -42,10 +42,14 @@ enum DropColumn {
 }
 
 impl App {
+    /// グラフ gi のプロット領域
+    fn plot_area(&self, gi: usize) -> Rect {
+        self.draw_state().plot_of(gi, self.row_of(gi))
+    }
+
     /// グラフ gi のプロット領域の幅
     fn plot_width(&self, gi: usize) -> f32 {
-        let row = self.row_of(gi);
-        self.draw_state().plot_of(gi, row).width().trunc()
+        self.plot_area(gi).width().trunc()
     }
 
     /// 位置 p にあるグラフの番号
@@ -331,10 +335,9 @@ impl App {
 
     /// グラフ gi の横位置 x が、プロット領域の左から何割の所か（領域に幅がなければ None）
     fn plot_ratio(&self, gi: usize, x: f32) -> Option<f64> {
-        let pw = self.plot_width(gi);
-        (pw > 0.0).then(|| {
-            (f64::from(x - plot_rect(self.row_of(gi)).left()) / f64::from(pw)).clamp(0.0, 1.0)
-        })
+        let plot = self.plot_area(gi);
+        let pw = plot.width().trunc();
+        (pw > 0.0).then(|| (f64::from(x - plot.left()) / f64::from(pw)).clamp(0.0, 1.0))
     }
 
     /// マウス位置から対象グラフと横位置の割合（グラフ外ならグラフ 1・中央）
@@ -571,20 +574,28 @@ impl App {
             return;
         }
         if !self.sources.is_empty() {
+            // 各グラフの（行, プロット領域）。縦線と基準点の線で使う
+            let plots: Vec<(Rect, Rect)> = if self.mouse.is_some() || self.cursor2.is_some() {
+                (0..self.graph_count)
+                    .map(|gi| {
+                        let row = row_rect(area, gi, &self.graphs, self.graph_count);
+                        (row, st.plot_of(gi, row))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             if let Some(m) = self.mouse {
                 // 別の列の行には、同じ相対位置の縦線を引く
                 let mrow = self.row_of(self.graph_at(m));
-                for gi in 0..self.graph_count {
-                    let row = row_rect(area, gi, &self.graphs, self.graph_count);
+                for &(row, plot) in &plots {
                     let x = row.left() + (m.x - mrow.left());
-                    graph::draw_crosshair(&painter, st.plot_of(gi, row), x);
+                    graph::draw_crosshair(&painter, plot, x);
                 }
             }
             if let Some(c2) = self.cursor2 {
-                for gi in 0..self.graph_count {
+                for (gi, &(_, plot)) in plots.iter().enumerate() {
                     if let Some((a, b)) = st.axis_range(gi) {
-                        let row = row_rect(area, gi, &self.graphs, self.graph_count);
-                        let plot = st.plot_of(gi, row);
                         let pw = plot.width().trunc();
                         let cx = plot.left() + ((c2 - a) / (b - a) * f64::from(pw)).trunc() as f32;
                         graph::draw_cursor2(&painter, plot, cx);
@@ -752,14 +763,15 @@ impl App {
                 self.cursor2 = None;
             } else {
                 let gi = self.graph_at(p);
-                let pw = self.plot_width(gi);
+                let plot = self.plot_area(gi);
+                let pw = plot.width().trunc();
                 // 枠の外で押しても基準点は置かない（データの範囲にない時刻になるため）
                 let st = self.draw_state();
                 if let Some((a, b)) = st.axis_range(gi)
-                    && st.plot_of(gi, self.row_of(gi)).contains(p)
+                    && plot.contains(p)
                     && pw > 0.0
                 {
-                    let rel = (p.x - plot_rect(self.row_of(gi)).left()).trunc();
+                    let rel = (p.x - plot.left()).trunc();
                     self.cursor2 = Some(a + f64::from(rel) / f64::from(pw) * (b - a));
                 }
             }

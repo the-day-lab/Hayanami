@@ -774,19 +774,23 @@ fn frame_and_grid(p: &Painter, area: Rect, w: &SubWin, ticks: &Ticks) {
     );
 }
 
+/// 軸 1 本の文字
+struct AxisText<'a> {
+    /// 両端の値（きりのいい値の軸では出さない）
+    lo: &'a str,
+    hi: &'a str,
+    /// 中間の目盛りの値の書き方
+    mid: &'a dyn Fn(f64) -> String,
+}
+
 /// 軸ラベルと X 軸タイトル。きりのいい値の軸は目盛りの値だけ、
 /// それ以外は両端の値（＋目盛り線ありなら中間の値）を出す
-#[allow(clippy::too_many_arguments)]
 fn axis_labels(
     p: &Painter,
     area: Rect,
     ticks: &Ticks,
-    x_lo: &str,
-    x_hi: &str,
-    y_hi: &str,
-    y_lo: &str,
-    mid_x: &dyn Fn(f64) -> String,
-    mid_y: &dyn Fn(f64) -> String,
+    x: AxisText,
+    y: AxisText,
     // きりのいい値の X 軸で、右端の目盛りに添える単位
     x_unit: &str,
     title: &str,
@@ -800,14 +804,14 @@ fn axis_labels(
         p.text(
             pos2(area.left(), below),
             Align2::LEFT_TOP,
-            x_lo,
+            x.lo,
             f.clone(),
             c,
         );
         p.text(
             pos2(area.right(), below),
             Align2::RIGHT_TOP,
-            x_hi,
+            x.hi,
             f.clone(),
             c,
         );
@@ -816,25 +820,29 @@ fn axis_labels(
         if !ticks.x.nice && (t <= 0.0 || t >= 1.0) {
             continue;
         }
-        let x = area.left() + frac_px(aw, t) as f32;
-        let mut s = if ticks.x.nice { fmt_g(v, 6) } else { mid_x(v) };
+        let px = area.left() + frac_px(aw, t) as f32;
+        let mut s = if ticks.x.nice {
+            fmt_g(v, 6)
+        } else {
+            (x.mid)(v)
+        };
         if ticks.x.nice && i + 1 == ticks.x.at.len() && !x_unit.is_empty() {
             s = format!("{s} {x_unit}");
         }
         // 右端に寄った目盛りは、窓の外へはみ出さないように右そろえにする
-        let align = if ticks.x.nice && area.right() - x < 24.0 {
+        let align = if ticks.x.nice && area.right() - px < 24.0 {
             Align2::RIGHT_TOP
         } else {
             Align2::CENTER_TOP
         };
-        p.text(pos2(x, below), align, s, f.clone(), c);
+        p.text(pos2(px, below), align, s, f.clone(), c);
     }
     if !ticks.y.nice {
-        p.text(pos2(lx, area.top()), Align2::LEFT_TOP, y_hi, f.clone(), c);
+        p.text(pos2(lx, area.top()), Align2::LEFT_TOP, y.hi, f.clone(), c);
         p.text(
             pos2(lx, area.bottom()),
             Align2::LEFT_BOTTOM,
-            y_lo,
+            y.lo,
             f.clone(),
             c,
         );
@@ -843,9 +851,13 @@ fn axis_labels(
         if !ticks.y.nice && (t <= 0.0 || t >= 1.0) {
             continue;
         }
-        let y = area.bottom() - frac_px(ah, t) as f32;
-        let s = if ticks.y.nice { fmt_g(v, 6) } else { mid_y(v) };
-        p.text(pos2(lx, y), Align2::LEFT_CENTER, s, f.clone(), c);
+        let py = area.bottom() - frac_px(ah, t) as f32;
+        let s = if ticks.y.nice {
+            fmt_g(v, 6)
+        } else {
+            (y.mid)(v)
+        };
+        p.text(pos2(lx, py), Align2::LEFT_CENTER, s, f.clone(), c);
     }
     p.text(
         pos2(area.center().x, area.bottom() + 16.0),
@@ -963,12 +975,16 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
         p,
         area,
         &ticks,
-        &g(r.x_min),
-        &g(r.x_max),
-        &g(r.y_max),
-        &g(r.y_min),
-        &g,
-        &g,
+        AxisText {
+            lo: &g(r.x_min),
+            hi: &g(r.x_max),
+            mid: &g,
+        },
+        AxisText {
+            lo: &g(r.y_min),
+            hi: &g(r.y_max),
+            mid: &g,
+        },
         "",
         &r.x_label,
     );
@@ -1024,12 +1040,16 @@ fn paint_histogram(p: &Painter, plot: Rect, w: &SubWin) {
         p,
         area,
         &ticks,
-        &g(r.v_min),
-        &g(r.v_max),
-        &max_count.to_string(),
-        "0",
-        &g,
-        &|v| (v as i64).to_string(),
+        AxisText {
+            lo: &g(r.v_min),
+            hi: &g(r.v_max),
+            mid: &g,
+        },
+        AxisText {
+            lo: "0",
+            hi: &max_count.to_string(),
+            mid: &|v| (v as i64).to_string(),
+        },
         "",
         &r.label,
     );
@@ -1167,12 +1187,16 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
         p,
         area,
         &ticks,
-        &format!("{} {}", fmt_g(dmin, 3), freq_unit(r)),
-        &format!("{} {}", fmt_g(dmax, 3), freq_unit(r)),
-        &fmt_g(max_amp, 4),
-        "0",
-        &|v| fmt_g(v, 3),
-        &|v| fmt_g(v, 3),
+        AxisText {
+            lo: &format!("{} {}", fmt_g(dmin, 3), freq_unit(r)),
+            hi: &format!("{} {}", fmt_g(dmax, 3), freq_unit(r)),
+            mid: &|v| fmt_g(v, 3),
+        },
+        AxisText {
+            lo: "0",
+            hi: &fmt_g(max_amp, 4),
+            mid: &|v| fmt_g(v, 3),
+        },
         freq_unit(r),
         &r.label,
     );

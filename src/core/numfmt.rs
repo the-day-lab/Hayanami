@@ -1,6 +1,5 @@
 //! printf 互換の数値書式（%g・%f・%e）と、グラフ軸ラベルの桁数決定
 
-use std::fmt::Write as _;
 use std::io::Write as _;
 
 /// 指数部を C の printf と同じ「e+05」形式（符号付き・最低 2 桁）にする
@@ -48,15 +47,25 @@ fn is_exact_tie(rest: &str) -> bool {
     rest.starts_with('5') && rest[1..].bytes().all(|c| c == b'0')
 }
 
+/// 固定小数の prec 桁でちょうど中間になりうるか
+/// （最短表記 short の小数部が prec+1 桁で末尾が 5 のときだけ）
+fn may_tie_fixed(short: &str, prec: usize) -> bool {
+    short
+        .find('.')
+        .is_some_and(|d| short.len() - d - 1 == prec + 1 && short.ends_with('5'))
+}
+
+/// 指数表記の小数 prec 桁でちょうど中間になりうるか
+/// （最短表記の仮数 mant が prec+2 桁で末尾が 5 のときだけ）
+fn may_tie_exp(mant: &str, prec: usize) -> bool {
+    mant.bytes().filter(|&c| c != b'.').count() == prec + 2 && mant.ends_with('5')
+}
+
 /// "%.*f"。C の printf と同じく、ちょうど中間の値は 0 から遠い方へ丸める
 /// （Rust の書式は偶数側へ丸めるため、1711.125 が C では 1711.13、Rust では 1711.12 になる）
 fn fixed_half_away(v: f64, prec: usize) -> String {
-    // 中間の値は「最短表記の小数部が prec+1 桁で末尾が 5」のときだけ起こりうる（大半はここで抜ける）
-    let short = format!("{}", v.abs());
-    let candidate = short
-        .find('.')
-        .is_some_and(|d| short.len() - d - 1 == prec + 1 && short.ends_with('5'));
-    if !candidate {
+    // 大半はここで抜ける
+    if !may_tie_fixed(&format!("{}", v.abs()), prec) {
         return format!("{v:.prec$}");
     }
     let long = format!("{:.*}", prec + 60, v.abs());
@@ -83,15 +92,9 @@ fn fixed_half_away(v: f64, prec: usize) -> String {
 
 /// "%.*e" の仮数と指数（中間の値は 0 から遠い方へ丸める）。戻り値は Rust 形式 "1.23e5"
 fn exp_half_away(v: f64, prec: usize) -> String {
-    // 最短表記の仮数が prec+2 桁で末尾が 5 のときだけ精密に調べる
+    // 中間になりうるときだけ精密に調べる
     let short = format!("{:e}", v.abs());
-    let mant_digits = short
-        .split('e')
-        .next()
-        .map_or(0, |m| m.replace('.', "").len());
-    let candidate =
-        mant_digits == prec + 2 && short.split('e').next().is_some_and(|m| m.ends_with('5'));
-    if !candidate {
+    if !may_tie_exp(short.split('e').next().unwrap_or_default(), prec) {
         return format!("{v:.prec$e}");
     }
     let long = format!("{:.*e}", prec + 60, v.abs());
@@ -140,39 +143,16 @@ fn strip_trailing_zeros(s: &str) -> &str {
     s.trim_end_matches('0').trim_end_matches('.')
 }
 
-/// ヒープを使わない書式化の作業場所。CSV 出力は 1 欄ごとに呼ぶので確保しない
-/// （"{}" は f64 の最大値でも 309 文字）
-struct StackText {
-    buf: [u8; 400],
-    len: usize,
-}
+/// stack_format の作業場所の大きさ（"{}" は f64 の最大値でも 309 文字）
+const STACK_TEXT: usize = 400;
 
-impl StackText {
-    fn new(args: std::fmt::Arguments) -> Self {
-        let mut s = Self {
-            buf: [0; 400],
-            len: 0,
-        };
-        // 収まる長さしか渡さないので失敗しない
-        let _ = s.write_fmt(args);
-        s
-    }
-
-    fn as_str(&self) -> &str {
-        std::str::from_utf8(&self.buf[..self.len]).unwrap_or_default()
-    }
-}
-
-impl std::fmt::Write for StackText {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        let end = self.len + s.len();
-        let Some(dst) = self.buf.get_mut(self.len..end) else {
-            return Err(std::fmt::Error);
-        };
-        dst.copy_from_slice(s.as_bytes());
-        self.len = end;
-        Ok(())
-    }
+/// buf へ書式化して、その文字列を返す。CSV 出力は 1 欄ごとに呼ぶのでヒープを使わない
+fn stack_format<'a>(buf: &'a mut [u8; STACK_TEXT], args: std::fmt::Arguments) -> &'a str {
+    let mut rest = &mut buf[..];
+    // 収まる長さしか渡さないので失敗しない
+    let _ = rest.write_fmt(args);
+    let len = STACK_TEXT - rest.len();
+    std::str::from_utf8(&buf[..len]).unwrap_or_default()
 }
 
 /// 指数部 "e+05"
@@ -203,8 +183,9 @@ pub fn fmt_g_into(out: &mut Vec<u8>, v: f64, prec: usize) {
         return;
     }
     // 最短表記 "d.ddde5" を、数字の並びと指数に分ける
-    let short = StackText::new(format_args!("{:e}", v.abs()));
-    let (mant, e) = short.as_str().split_once('e').unwrap_or_default();
+    let mut buf = [0; STACK_TEXT];
+    let short = stack_format(&mut buf, format_args!("{:e}", v.abs()));
+    let (mant, e) = short.split_once('e').unwrap_or_default();
     let x: i32 = e.parse().unwrap_or(0);
     let mut digits = [0u8; 24];
     let mut n = 0;
@@ -244,15 +225,13 @@ pub fn fmt_g_into(out: &mut Vec<u8>, v: f64, prec: usize) {
         return;
     }
     // 有効数字 p 桁に丸める。ちょうど中間になりうる値だけ、精密な方で丸める
-    let tie = n == p + 1 && digits.ends_with(b"5");
     let precise;
-    let plain;
-    let e_str = if tie {
+    let mut buf = [0; STACK_TEXT];
+    let e_str = if may_tie_exp(mant, p - 1) {
         precise = exp_half_away(v, p - 1);
         precise.as_str()
     } else {
-        plain = StackText::new(format_args!("{v:.*e}", p - 1));
-        plain.as_str()
+        stack_format(&mut buf, format_args!("{v:.*e}", p - 1))
     };
     let (mant, e) = e_str.split_once('e').unwrap_or((e_str, "0"));
     let exp: i32 = e.parse().unwrap_or(0);
@@ -262,17 +241,16 @@ pub fn fmt_g_into(out: &mut Vec<u8>, v: f64, prec: usize) {
         return;
     }
     let decimals = (p as i32 - 1 - exp).max(0) as usize;
-    let shortest = StackText::new(format_args!("{}", v.abs()));
-    let tie = shortest
-        .as_str()
-        .find('.')
-        .is_some_and(|d| shortest.len - d - 1 == decimals + 1 && shortest.as_str().ends_with('5'));
-    if tie {
+    let mut buf = [0; STACK_TEXT];
+    if may_tie_fixed(
+        stack_format(&mut buf, format_args!("{}", v.abs())),
+        decimals,
+    ) {
         let s = fixed_half_away(v, decimals);
         out.extend_from_slice(strip_trailing_zeros(&s).as_bytes());
     } else {
-        let s = StackText::new(format_args!("{v:.decimals$}"));
-        out.extend_from_slice(strip_trailing_zeros(s.as_str()).as_bytes());
+        let s = stack_format(&mut buf, format_args!("{v:.decimals$}"));
+        out.extend_from_slice(strip_trailing_zeros(s).as_bytes());
     }
 }
 
@@ -399,5 +377,35 @@ mod tests {
         assert_eq!(format_axis_number_fixed(-0.0001, 2), "0.00");
         assert_eq!(format_axis_number_fixed(1e20, -1), "1.000e+20");
         assert_eq!(determine_axis_decimals_for_ticks(0.0, 1e20, [0.0]), -1);
+    }
+}
+
+#[cfg(test)]
+mod tmp_snapshot {
+    use super::*;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    #[test]
+    fn tmp_print_hash() {
+        let mut h = DefaultHasher::new();
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let mut n = 0u32;
+        let mut check = |v: f64| {
+            for p in 0..12 {
+                (fmt_g(v, p), fmt_f(v, p), fmt_e(v, p)).hash(&mut h);
+                n += 1;
+            }
+        };
+        for i in -200_000i64..200_000 {
+            check(i as f64 / 8.0);
+            check(i as f64 / 1000.0);
+        }
+        for _ in 0..200_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            check(f64::from_bits(x));
+        }
+        println!("HASH {} {}", h.finish(), n);
     }
 }

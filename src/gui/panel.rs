@@ -34,6 +34,15 @@ fn hint(resp: Response, text: &str) -> Response {
     resp.on_hover_text(text).on_disabled_hover_text(text)
 }
 
+/// hint と同じ。説明の文字は、出すときだけ組み立てる
+fn hint_with(resp: Response, text: impl Fn() -> String) -> Response {
+    let show = |ui: &mut Ui| {
+        ui.set_max_width(ui.spacing().tooltip_width);
+        ui.label(text());
+    };
+    resp.on_hover_ui(show).on_disabled_hover_ui(show)
+}
+
 /// 見出しラベル（tip はマウスを乗せたときの説明）
 fn label(ui: &mut Ui, r: Rect, text: &str, align: Align2, tip: &str) {
     hint(
@@ -243,7 +252,9 @@ impl App {
                 let resp = source_combo(ui, ("src", gi), row_hw - 8.0, sources, &mut src);
                 let changed = resp.changed();
                 match src.filter(|&i| i < sources.len()) {
-                    Some(i) => hint(resp, &format!("{SOURCE}\n{}", source_label(sources, i))),
+                    Some(i) => {
+                        hint_with(resp, || format!("{SOURCE}\n{}", source_label(sources, i)))
+                    }
                     None => hint(resp, SOURCE),
                 };
                 changed
@@ -267,7 +278,7 @@ impl App {
             place(ui, at(row_dx, y, row_hw, BTN_H), |ui| {
                 let resp = column_combo(ui, ("col", gi), row_hw - 8.0, names, &mut g.col);
                 match g.col.and_then(|c| names?.get(c)) {
-                    Some(name) => hint(resp, &format!("{COLUMN}\n{name}")),
+                    Some(name) => hint_with(resp, || format!("{COLUMN}\n{name}")),
                     None => hint(resp, COLUMN),
                 };
             });

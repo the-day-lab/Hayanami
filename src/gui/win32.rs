@@ -11,9 +11,9 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::Storage::Xps::{PW_CLIENTONLY, PrintWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumThreadWindows, FindWindowExW, GW_OWNER, GWLP_HWNDPARENT, GetClassNameW, GetClientRect,
-    GetWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SWP_NOACTIVATE,
-    SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+    EnumThreadWindows, GW_OWNER, GWLP_HWNDPARENT, GetClassNameW, GetClientRect, GetWindow,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetWindowLongPtrW, SetWindowPos,
 };
 
 /// 操作できないときの警告音
@@ -61,10 +61,10 @@ pub fn center_in_work_area(h: HWND) {
     }
 }
 
-/// このアプリの、題名が title の窓の中身（枠を除く）を画像にする。
+/// このアプリの、題名が title の別窓の中身（枠を除く）を画像にする。
 /// eframe は別窓の画面の取り込み依頼に返事をしないので、Windows の機能で取り込む
-pub fn capture_window(title: &str) -> Option<egui::ColorImage> {
-    let h = find_own_window(title)?;
+pub fn capture_window(main: HWND, title: &str) -> Option<egui::ColorImage> {
+    let (h, _) = sub_windows(main).into_iter().find(|(_, t)| t == title)?;
     /// DirectX で描いた中身も写す指定（windows-sys に定義がない）
     const PW_RENDERFULLCONTENT: u32 = 2;
     // SAFETY: h は自分の窓。作った GDI の物は同じ所で解放し、pixels は w×h×4 バイトある
@@ -120,25 +120,6 @@ pub fn capture_window(title: &str) -> Option<egui::ColorImage> {
     }
 }
 
-/// 同じ題名の窓のうち、このアプリのもの（別に起動した Hayanami の窓は除く）
-fn find_own_window(title: &str) -> Option<HWND> {
-    let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
-    let mut h: HWND = std::ptr::null_mut();
-    loop {
-        // SAFETY: title は 0 で終わる。親と種類は指定しない
-        h = unsafe { FindWindowExW(std::ptr::null_mut(), h, std::ptr::null(), title.as_ptr()) };
-        if h.is_null() {
-            return None;
-        }
-        let mut process = 0;
-        // SAFETY: process は書き込める
-        unsafe { GetWindowThreadProcessId(h, &mut process) };
-        if process == std::process::id() {
-            return Some(h);
-        }
-    }
-}
-
 /// 別窓の持ち主と、操作できる・できないを Win32 の持ち主付きの窓と同じにする（毎フレーム最後に呼ぶ）。
 ///
 /// - 別窓（ダイアログ・散布図などのサブ窓・ヘルプ・メッセージ）はすべてメイン画面を持ち主にする。
@@ -150,17 +131,7 @@ fn find_own_window(title: &str) -> Option<HWND> {
 /// モーダルを閉じたフレームのうちにメイン画面を有効へ戻す（窓が消える前に戻さないと、
 /// Windows が別のアプリを前面に出してしまうため）。egui は閉じた窓を次のフレームで消すので間に合う。
 pub fn sync_owned_windows(main: HWND, chain: &[&str]) {
-    let main_class = class_name(main);
-    let mut wins: Vec<(HWND, String)> = Vec::new();
-    // SAFETY: 第 2 引数は null（スレッド番号だけ欲しい）
-    let tid = unsafe { GetWindowThreadProcessId(main, std::ptr::null_mut()) };
-    // SAFETY: lparam は wins を指し、列挙が終わるまで生きている
-    unsafe {
-        EnumThreadWindows(tid, Some(collect), &mut wins as *mut _ as LPARAM);
-    }
-    // 同じスレッドには IME の窓などもあるので、メイン画面と同じ種類（winit の窓）だけを扱う
-    wins.retain(|(h, _)| *h != main && class_name(*h) == main_class);
-
+    let wins = sub_windows(main);
     let find = |title: &str| wins.iter().find(|(_, t)| t == title).map(|(h, _)| *h);
     let chain_hwnds: Vec<HWND> = chain.iter().filter_map(|t| find(t)).collect();
 
@@ -176,8 +147,23 @@ pub fn sync_owned_windows(main: HWND, chain: &[&str]) {
     set_enabled(main, chain_hwnds.is_empty());
 }
 
+/// このアプリの別窓と題名（別に起動した Hayanami の窓は含まない）
+fn sub_windows(main: HWND) -> Vec<(HWND, String)> {
+    let main_class = class_name(main);
+    let mut wins: Vec<(HWND, String)> = Vec::new();
+    // SAFETY: 第 2 引数は null（スレッド番号だけ欲しい）
+    let tid = unsafe { GetWindowThreadProcessId(main, std::ptr::null_mut()) };
+    // SAFETY: lparam は wins を指し、列挙が終わるまで生きている
+    unsafe {
+        EnumThreadWindows(tid, Some(collect), &mut wins as *mut _ as LPARAM);
+    }
+    // 同じスレッドには IME の窓などもあるので、メイン画面と同じ種類（winit の窓）だけを扱う
+    wins.retain(|(h, _)| *h != main && class_name(*h) == main_class);
+    wins
+}
+
 unsafe extern "system" fn collect(h: HWND, lparam: LPARAM) -> i32 {
-    // SAFETY: lparam は sync_owned_windows の wins
+    // SAFETY: lparam は sub_windows の wins
     let wins = unsafe { &mut *(lparam as *mut Vec<(HWND, String)>) };
     let mut buf = [0u16; 256];
     // SAFETY: buf の長さを渡している

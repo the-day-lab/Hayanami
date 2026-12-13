@@ -134,10 +134,13 @@ impl LogData {
                 .0
                 .iter()
                 .map(|rows| {
-                    let finite = rows.iter().copied().filter(|v| v.is_finite());
+                    let (min, max) = rows
+                        .iter()
+                        .filter(|v| v.is_finite())
+                        .fold((f64::MAX, -f64::MAX), |(lo, hi), &v| (lo.min(v), hi.max(v)));
                     Block {
-                        min: finite.clone().fold(f64::MAX, f64::min),
-                        max: finite.fold(-f64::MAX, f64::max),
+                        min,
+                        max,
                         first_missing: !rows[0].is_finite(),
                         last_missing: !rows[BLOCK_ROWS - 1].is_finite(),
                     }

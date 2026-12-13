@@ -419,8 +419,8 @@ pub struct DrawState<'a> {
     pub sync_timescale: bool,
     pub grid_x: usize,
     pub grid_y: usize,
-    /// 文字の幅を測る画面（テストでは None）
-    pub ctx: Option<&'a egui::Context>,
+    /// 文字の幅を測る画面
+    pub ctx: &'a egui::Context,
 }
 
 impl DrawState<'_> {
@@ -536,7 +536,7 @@ impl DrawState<'_> {
         if self.needs_diff_column() {
             r.max.x -= side_margin(row.width());
         }
-        let (_, lines) = self.legend_layout(gi, row.height(), r.width());
+        let (_, _, lines) = self.legend_layout(gi, row.height(), r.width());
         r.min.y += LEGEND_ROW_H * lines.len().saturating_sub(1) as f32;
         r
     }
@@ -551,11 +551,10 @@ impl DrawState<'_> {
             return None;
         }
         let plot_w = plot.width();
-        let (entries, lines) = self.legend_layout(gi, row.height(), plot_w);
+        let (entries, widths, lines) = self.legend_layout(gi, row.height(), plot_w);
         if entries.is_empty() {
             return None;
         }
-        let widths = self.legend_widths(&entries);
         let shortened = lines
             .into_iter()
             .any(|r| row_width(&widths[r]) > plot_w - 2.0 * LEGEND_PAD);
@@ -572,37 +571,34 @@ impl DrawState<'_> {
         })
     }
 
-    /// 見出しの項目ごとの幅（色の印を含む）。画面がないとき（テスト）は見積もる
+    /// 見出しの項目ごとの幅（色の印を含む）
     fn legend_widths(&self, entries: &[LegendEntry]) -> Vec<f32> {
         entries
             .iter()
-            .map(|e| match self.ctx {
-                Some(ctx) => {
-                    let text = ctx.fonts_mut(|f| {
-                        f.layout_no_wrap(e.text(), ui_font(), Color32::BLACK)
-                            .size()
-                            .x
-                    });
-                    LEGEND_MARK + LEGEND_MARK_GAP + text
-                }
-                None => e.estimated_width(),
+            .map(|e| {
+                let text = self.ctx.fonts_mut(|f| {
+                    f.layout_no_wrap(e.text(), ui_font(), Color32::BLACK)
+                        .size()
+                        .x
+                });
+                LEGEND_MARK + LEGEND_MARK_GAP + text
             })
             .collect()
     }
 
-    /// 見出しの項目と行分け。描画欄が低くなりすぎるグラフは段を増やさない
+    /// 見出しの項目と、その幅、行分け。描画欄が低くなりすぎるグラフは段を増やさない
     fn legend_layout(
         &self,
         gi: usize,
         row_h: f32,
         plot_w: f32,
-    ) -> (Vec<LegendEntry>, Vec<Range<usize>>) {
+    ) -> (Vec<LegendEntry>, Vec<f32>, Vec<Range<usize>>) {
         let entries = legend_entries(self, gi);
         let spare = (row_h - GRAPH_MT - GRAPH_MB - LEGEND_MIN_PLOT_H).max(0.0);
         let max_rows = (1 + (spare / LEGEND_ROW_H) as usize).min(LEGEND_MAX_ROWS);
         let widths = self.legend_widths(&entries);
         let lines = legend_rows(&widths, plot_w - 2.0 * LEGEND_PAD, max_rows);
-        (entries, lines)
+        (entries, widths, lines)
     }
 
     /// グラフ oi を重ね先に描くときの線の色
@@ -863,7 +859,14 @@ impl Binner {
 
 /// 表示範囲の端の時刻 t での線の値。`after` は端をはさむ後ろ側の行で、手前の行と直線で結ぶ。
 /// 画面の外の点とも結んで、線を端まで届かせるために使う。どちらかの側に点がなければ None
-fn edge_value(ts: &[f64], values: &[f64], t: f64, after: usize, break_gaps: bool) -> Option<f64> {
+fn edge_value(
+    ts: &[f64],
+    values: &[f64],
+    blocks: &[Block],
+    t: f64,
+    after: usize,
+    break_gaps: bool,
+) -> Option<f64> {
     // データの前後では結ぶ相手がないので、値を探さない
     if after == 0 || after >= values.len() {
         return None;
@@ -873,11 +876,48 @@ fn edge_value(ts: &[f64], values: &[f64], t: f64, after: usize, break_gaps: bool
     let (a, b) = if break_gaps {
         (Some(after - 1).filter(finite), Some(after).filter(finite))
     } else {
-        let a = (0..after).rev().find(finite)?;
-        (Some(a), (after..values.len()).find(finite))
+        let a = last_finite_before(values, blocks, after)?;
+        (Some(a), first_finite_from(values, blocks, after))
     };
     let (a, b) = (a?, b?);
     Some(values[a] + (values[b] - values[a]) * (t - ts[a]) / (ts[b] - ts[a]))
+}
+
+/// i から始まる塊に、値が 1 つもないか
+fn empty_block(blocks: &[Block], i: usize) -> bool {
+    i.is_multiple_of(BLOCK_ROWS) && blocks.get(i / BLOCK_ROWS).is_some_and(|b| b.min > b.max)
+}
+
+/// end より手前で、値がある最後の行。値のない塊は要約を見て飛ばす
+fn last_finite_before(values: &[f64], blocks: &[Block], end: usize) -> Option<usize> {
+    let mut i = end;
+    while i > 0 {
+        if i >= BLOCK_ROWS && empty_block(blocks, i - BLOCK_ROWS) {
+            i -= BLOCK_ROWS;
+            continue;
+        }
+        i -= 1;
+        if values[i].is_finite() {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// from 以降で、値がある最初の行。値のない塊は要約を見て飛ばす
+fn first_finite_from(values: &[f64], blocks: &[Block], from: usize) -> Option<usize> {
+    let mut i = from;
+    while i < values.len() {
+        if empty_block(blocks, i) {
+            i += BLOCK_ROWS;
+            continue;
+        }
+        if values[i].is_finite() {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 /// 1 系列を折れ線で描く（ピクセル列ごとの最小・最大に間引く）。
@@ -913,13 +953,13 @@ pub fn draw_line_series(
     let start = data.lower_bound(t_min);
     let end = data.upper_bound(t_max).max(start);
     let mut bins = Binner::new(n, break_gaps);
-    if let Some(v) = edge_value(&data.ts, values, t_min, start, break_gaps) {
+    if let Some(v) = edge_value(&data.ts, values, blocks, t_min, start, break_gaps) {
         bins.add(0, v);
     }
     bins.add_rows(start..end, &data.ts, values, blocks, |ts| {
         (((ts - t_min) * px_per_ms) as i64).clamp(0, gw) as usize
     });
-    if let Some(v) = edge_value(&data.ts, values, t_max, end, break_gaps) {
+    if let Some(v) = edge_value(&data.ts, values, blocks, t_max, end, break_gaps) {
         bins.add(gw as usize, v);
     }
     let px_cols = bins.out;
@@ -1136,8 +1176,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     c.fill(rect, theme::btnface());
     // 自分の列がなくても、重ねた線があれば枠と軸を描く
     let own = st.data_col(gi);
-    let overlaid = || st.overlays_on(gi).find_map(|oi| st.data_col(oi));
-    let Some((data, col)) = own.or_else(overlaid) else {
+    if own.is_none() && st.first_overlaid(gi).is_none() {
         c.text_in(
             rect,
             Align2::CENTER_CENTER,
@@ -1151,7 +1190,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             theme::text(),
         );
         return;
-    };
+    }
     let gr = st.plot_of(gi, rect);
     if gr.width() <= 0.0 || gr.height() <= 0.0 {
         return;
@@ -1249,7 +1288,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     c.frame(gr, theme::graph_border());
 
     let (upper, lower) = own.map_or((None, None), |_| st.thresholds(gi));
-    if own.is_some() {
+    if let Some((data, col)) = own {
         draw_line_series(
             c,
             gr,
@@ -1265,28 +1304,25 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             lower,
             st.settings.break_gaps,
         );
-    }
-
-    // 移動平均線
-    if own.is_some()
-        && let Some(window) = st.graphs[gi].movavg()
-    {
-        let vals = cached_movavg(&mut caches.movavg[gi], data, col, window);
-        draw_line_series(
-            c,
-            gr,
-            data,
-            &vals,
-            &[],
-            t_min,
-            t_max,
-            v_min,
-            v_max,
-            theme::movavg(),
-            None,
-            None,
-            st.settings.break_gaps,
-        );
+        // 移動平均線
+        if let Some(window) = st.graphs[gi].movavg() {
+            let vals = cached_movavg(&mut caches.movavg[gi], data, col, window);
+            draw_line_series(
+                c,
+                gr,
+                data,
+                &vals,
+                &[],
+                t_min,
+                t_max,
+                v_min,
+                v_max,
+                theme::movavg(),
+                None,
+                None,
+                st.settings.break_gaps,
+            );
+        }
     }
 
     // 差分(A-B)：グラフ 1 にだけ、差分自身の範囲を専用の右軸にして紫で描く
@@ -1337,15 +1373,20 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     }
 
     let lr = legend_area(rect, gr);
-    let (legend, lines) = st.legend_layout(gi, rect.height(), gr.width());
+    let (legend, widths, lines) = st.legend_layout(gi, rect.height(), gr.width());
     if !legend.is_empty() {
         let size = vec2(lr.width(), lr.height() / lines.len() as f32);
         for (n, range) in lines.into_iter().enumerate() {
             let top = pos2(lr.left(), lr.top() + size.y * n as f32);
-            draw_legend(c, Rect::from_min_size(top, size), &legend[range]);
+            let row = Rect::from_min_size(top, size);
+            draw_legend(c, row, &legend[range.clone()], &widths[range]);
         }
         return;
     }
+    // 見出しがないのは自分の線だけのとき
+    let Some((data, col)) = own else {
+        return;
+    };
     // グラフ名＋列名（重ねている側は、重ね先も添える）
     let mut label = format!("グラフ{}  {}", gi + 1, data.names[col]);
     if let Some(to) = st.overlay_target(gi) {
@@ -1432,16 +1473,6 @@ impl LegendEntry {
             None => self.label.clone(),
         }
     }
-
-    /// 行分けに使う幅の見積もり。描画欄の位置は文字を測れない所（マウス操作）でも求めるため
-    fn estimated_width(&self) -> f32 {
-        let text: f32 = self
-            .text()
-            .chars()
-            .map(|ch| if ch.is_ascii() { 7.0 } else { 12.0 })
-            .sum();
-        LEGEND_MARK + LEGEND_MARK_GAP + text
-    }
 }
 
 /// 幅 widths の項目を 1 行に並べた幅
@@ -1474,18 +1505,14 @@ fn legend_rows(widths: &[f32], avail: f32, max_rows: usize) -> Vec<Range<usize>>
 }
 
 /// 「色の印 名前 - ファイル名」を横に並べる。全部は入らないときは、幅を等分して縮める
-fn draw_legend(c: &mut Canvas, area: Rect, entries: &[LegendEntry]) {
+fn draw_legend(c: &mut Canvas, area: Rect, entries: &[LegendEntry], widths: &[f32]) {
     let n = entries.len() as f32;
     let mark = LEGEND_MARK + LEGEND_MARK_GAP;
-    let widths: Vec<f32> = entries
-        .iter()
-        .map(|e| mark + c.text_width(&e.text(), ui_font()))
-        .collect();
-    let all_fit = row_width(&widths) <= area.width();
+    let all_fit = row_width(widths) <= area.width();
     let slot = (area.width() - LEGEND_GAP * (n - 1.0)) / n;
     let mut x = area.left();
     let y = area.center().y.trunc();
-    for (e, full_w) in entries.iter().zip(widths) {
+    for (e, &full_w) in entries.iter().zip(widths) {
         let w = if all_fit { full_w } else { slot };
         if w < LEGEND_MARK {
             break;
@@ -2148,7 +2175,7 @@ mod tests {
                 sync_timescale: false,
                 grid_x: 4,
                 grid_y: 4,
-                ctx: None,
+                ctx: test_ctx(),
             };
             let row = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 300.0));
             st.plot_of(0, row).width()
@@ -2200,10 +2227,10 @@ mod tests {
         let size = |w, h| Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
         let top = |gi, w, h| st.plot_of(gi, size(w, h)).top();
         assert_eq!(top(0, 900.0, 300.0), GRAPH_MT);
-        assert_eq!(top(0, 300.0, 300.0), GRAPH_MT + 2.0 * LEGEND_ROW_H);
+        assert_eq!(top(0, 240.0, 300.0), GRAPH_MT + 2.0 * LEGEND_ROW_H);
         // 重ね先でないグラフと、低いグラフは変えない
-        assert_eq!(top(1, 300.0, 300.0), GRAPH_MT);
-        assert_eq!(top(0, 300.0, 100.0), GRAPH_MT);
+        assert_eq!(top(1, 240.0, 300.0), GRAPH_MT);
+        assert_eq!(top(0, 240.0, 100.0), GRAPH_MT);
     }
 
     #[test]
@@ -2300,8 +2327,21 @@ mod tests {
             sync_timescale: false,
             grid_x: 4,
             grid_y: 3,
-            ctx: None,
+            ctx: test_ctx(),
         }
+    }
+
+    /// 文字の幅を測れる画面（1 フレーム回すと、フォントが使える）
+    fn test_ctx() -> &'static egui::Context {
+        static CTX: std::sync::LazyLock<egui::Context> = std::sync::LazyLock::new(|| {
+            let ctx = egui::Context::default();
+            // 描かないので、文字の画像の更新は捨てる（捨てると明示しないと panic する）
+            ctx.run_ui(Default::default(), |_| {})
+                .textures_delta
+                .clear();
+            ctx
+        });
+        &CTX
     }
 
     /// 0〜100 秒のグラフ 1 に、非表示にして重ねたグラフ 2（t0 から同じ長さ）
@@ -2538,12 +2578,28 @@ mod tests {
         let ts = [0.0, 10.0, 20.0, 30.0];
         let v = [0.0, 100.0, nan, 300.0];
         // 端は、外側の点と内側の点を結んだ線の上の値（2 行目が端より後ろの最初の行）
-        assert_eq!(edge_value(&ts, &v, 5.0, 1, false), Some(50.0));
+        assert_eq!(edge_value(&ts, &v, &[], 5.0, 1, false), Some(50.0));
         // 値がない行は飛ばして結ぶ。線を切る設定では結ばない
-        assert_eq!(edge_value(&ts, &v, 25.0, 3, false), Some(250.0));
-        assert_eq!(edge_value(&ts, &v, 25.0, 3, true), None);
+        assert_eq!(edge_value(&ts, &v, &[], 25.0, 3, false), Some(250.0));
+        assert_eq!(edge_value(&ts, &v, &[], 25.0, 3, true), None);
         // データの前後には線を延ばさない
-        assert_eq!(edge_value(&ts, &v, -5.0, 0, false), None);
-        assert_eq!(edge_value(&ts, &v, 35.0, 4, false), None);
+        assert_eq!(edge_value(&ts, &v, &[], -5.0, 0, false), None);
+        assert_eq!(edge_value(&ts, &v, &[], 35.0, 4, false), None);
+    }
+
+    #[test]
+    fn skipping_empty_blocks_finds_the_same_values() {
+        // 値のない塊が続く列で、飛ばしても 1 行ずつ探すのと同じ行になる
+        let mut v = vec![f64::NAN; BLOCK_ROWS * 4 + 3];
+        for i in [3, BLOCK_ROWS * 3 + 5, BLOCK_ROWS * 4 + 1] {
+            v[i] = 1.0;
+        }
+        let d = data(0.0, &v);
+        for at in 0..=v.len() {
+            let before = (0..at).rev().find(|&i| v[i].is_finite());
+            let after = (at..v.len()).find(|&i| v[i].is_finite());
+            assert_eq!(last_finite_before(&v, d.blocks(0), at), before, "{at}");
+            assert_eq!(first_finite_from(&v, d.blocks(0), at), after, "{at}");
+        }
     }
 }
