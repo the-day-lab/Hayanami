@@ -2304,6 +2304,7 @@ mod tests {
         let sources = [Source {
             id: 1,
             data: Some(data(0.0, &[1.0, 2.0])),
+            ..Source::default()
         }];
         let mut graphs = vec![GraphState::default(); 2];
         for g in &mut graphs {
@@ -2367,6 +2368,7 @@ mod tests {
         let sources = [Source {
             id: 1,
             data: Some(data(0.0, &[1.0, 2.0])),
+            ..Source::default()
         }];
         let mut graphs = vec![GraphState::default(); 3];
         for g in &mut graphs {
@@ -2389,6 +2391,7 @@ mod tests {
         let sources = [Source {
             id: 1,
             data: Some(data(0.0, &[1.0, 2.0])),
+            ..Source::default()
         }];
         let mut graphs = vec![GraphState::default(); 3];
         for (i, g) in graphs.iter_mut().enumerate() {
@@ -2432,10 +2435,12 @@ mod tests {
             Source {
                 id: 1,
                 data: Some(pair(t0)),
+                ..Source::default()
             },
             Source {
                 id: 2,
                 data: Some(pair(t0 + 2.0 * hour)),
+                ..Source::default()
             },
         ];
         let mut graphs = vec![GraphState::default(); 1];
@@ -2536,6 +2541,7 @@ mod tests {
             .map(|(i, &t)| Source {
                 id: i as u64,
                 data: Some(data(t, &values)),
+                ..Source::default()
             })
             .collect();
         let mut graphs = vec![GraphState::default(); 2];
@@ -2713,6 +2719,7 @@ mod tests {
         let sources = [Source {
             id: 1,
             data: Some(data(0.0, &values)),
+            ..Source::default()
         }];
         let mut graphs = vec![GraphState::default(); 1];
         graphs[0].src = Some(0);

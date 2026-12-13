@@ -67,6 +67,7 @@ pub enum Modal {
     DisplaySettings(DisplaySettingsDlg),
     Stats(StatsDlg),
     Compare(CompareDlg),
+    Shift(super::tools::ShiftDlg),
 }
 
 // 窓の題名（Win32 の持ち主・無効化の設定で、窓を題名で見分けるのにも使う）。
@@ -122,6 +123,7 @@ impl Modal {
             Modal::DisplaySettings(_) => vec![t_display()],
             Modal::Stats(_) => vec![t_stats()],
             Modal::Compare(_) => vec![t_compare()],
+            Modal::Shift(_) => vec![super::tools::t_shift()],
         }
     }
     pub fn stats(graph_idx: usize, column: String, text: String, stats: SelectionStats) -> Self {
@@ -146,7 +148,7 @@ pub(super) fn viewport_exists(ctx: &egui::Context, id: ViewportId) -> bool {
 }
 
 /// ダイアログ用のビューポート（画面に収まる大きさで、開くときメイン画面の中央に置く）
-fn dialog_builder(
+pub(super) fn dialog_builder(
     ctx: &egui::Context,
     id: ViewportId,
     title: &str,
@@ -230,6 +232,7 @@ impl App {
                     .then_some(Modal::DisplaySettings(s)),
                 Modal::Stats(s) => self.stats_ui(ctx, s),
                 Modal::Compare(s) => self.compare_ui(ctx, &s).then_some(Modal::Compare(s)),
+                Modal::Shift(mut s) => self.shift_ui(ctx, &mut s).then_some(Modal::Shift(s)),
             };
             // 統計・比較の後続処理で別のモーダルが設定されていれば、そちらを優先する
             if self.modal.is_none() {

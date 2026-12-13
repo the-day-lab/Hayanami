@@ -314,7 +314,11 @@ impl App {
     fn push_source(&mut self, data: Option<Arc<hayanami::core::data::LogData>>) -> u64 {
         let id = self.next_source_id;
         self.next_source_id += 1;
-        self.sources.push(Source { id, data });
+        self.sources.push(Source {
+            id,
+            data,
+            ..Source::default()
+        });
         id
     }
 
@@ -413,6 +417,45 @@ impl App {
     pub fn add_source(&mut self, data: hayanami::core::data::LogData) {
         self.push_source(Some(Arc::new(data)));
         self.subs.sources_changed();
+    }
+
+    /// ソース idx のデータを書き換える（計算済みの値と描画の保存分は作り直す）
+    pub fn modify_data(&mut self, idx: usize, f: impl FnOnce(&mut hayanami::core::data::LogData)) {
+        let Some(data) = self.sources.get_mut(idx).and_then(|s| s.data.as_mut()) else {
+            return;
+        };
+        // ほかでも使っている（別窓の集計中など）ときは、写しを作ってから書き換える
+        f(Arc::make_mut(data));
+        self.draw_caches = DrawCaches::default();
+        self.shape_cache = None;
+        self.subs.sources_changed();
+    }
+
+    /// ソース idx の時間ずらしを offset ミリ秒にする。日時が 1970 年より前になるときは偽
+    pub fn set_offset(&mut self, idx: usize, offset: f64) -> bool {
+        let Some(s) = self.sources.get(idx) else {
+            return true;
+        };
+        let (delta, Some(d)) = (offset - s.offset_ms, s.data.as_ref()) else {
+            return true;
+        };
+        if delta == 0.0 {
+            return true;
+        }
+        // 負の時刻は行番号軸の印なので、境目をまたがせない
+        let ok = d.first_ts().zip(d.last_ts()).is_none_or(|(a, b)| {
+            if d.is_row_axis() {
+                b + delta < 0.0
+            } else {
+                a + delta >= 0.0
+            }
+        });
+        if !ok || !delta.is_finite() {
+            return false;
+        }
+        self.modify_data(idx, |d| d.shift_time(delta));
+        self.sources[idx].offset_ms = offset;
+        true
     }
 
     /// 「データクリア」
@@ -944,6 +987,12 @@ impl App {
                 if ui.button(tr!("データクリア", "Clear Data")).clicked() {
                     ui.close();
                     self.clear_data();
+                }
+                if ui.button(tr!("時間ずらし", "Time Offset")).clicked() {
+                    ui.close();
+                    if self.check_can_manage() {
+                        self.modal = Some(Modal::time_shift(&self.sources));
+                    }
                 }
                 ui.separator();
                 for (label, forward) in [

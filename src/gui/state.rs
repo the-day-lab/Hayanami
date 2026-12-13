@@ -58,12 +58,14 @@ pub fn xaxis_presets() -> [(&'static str, &'static str); 8] {
 }
 
 /// 読み込み済み（または読み込み中）のソース 1 つ
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Source {
     /// 取り込みジョブとの対応づけ用の通し番号（削除で位置がずれても変わらない）
     pub id: u64,
     /// None は読込中
     pub data: Option<Arc<LogData>>,
+    /// 時間ずらしの量（ミリ秒。data の時刻には反映済み）
+    pub offset_ms: f64,
 }
 
 /// 一覧などに出すソース i の名前
@@ -519,6 +521,7 @@ mod tests {
         let source = |path: &str| Source {
             id: 0,
             data: Some(Arc::new(LogData::new(path.into(), vec![], vec![], vec![]))),
+            ..Source::default()
         };
         let s = [
             source(r"C:\d\a\t.csv"),

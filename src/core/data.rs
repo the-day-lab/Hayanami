@@ -25,7 +25,7 @@ pub struct Block {
     pub last_missing: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct ColumnCache {
     blocks: OnceLock<Vec<Block>>,
     y_range: OnceLock<(f64, f64)>,
@@ -34,7 +34,7 @@ struct ColumnCache {
 }
 
 /// 1 ソース分のデータ
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LogData {
     /// 元ファイルのパス（先頭ファイル）。結合データは「先頭ファイル名_union」
     pub filepath: String,
@@ -56,6 +56,13 @@ impl LogData {
             cols,
             names,
             cache,
+        }
+    }
+
+    /// 全部の行の時刻を delta ミリ秒ずらす（値の要約は行の順で作るので、そのまま使える）
+    pub fn shift_time(&mut self, delta: f64) {
+        for t in &mut self.ts {
+            *t += delta;
         }
     }
 
