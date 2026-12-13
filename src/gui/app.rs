@@ -233,6 +233,7 @@ impl App {
             sync_timescale: self.sync_timescale,
             grid_x: self.grid_x,
             grid_y: self.grid_y,
+            ctx: Some(&self.ctx),
         }
     }
 

@@ -364,6 +364,8 @@ pub struct DrawState<'a> {
     pub sync_timescale: bool,
     pub grid_x: usize,
     pub grid_y: usize,
+    /// 文字の幅を測る画面（テストでは None）
+    pub ctx: Option<&'a egui::Context>,
 }
 
 impl DrawState<'_> {
@@ -457,18 +459,44 @@ impl DrawState<'_> {
         r
     }
 
-    /// 重ねた線の見出しの上にマウスがあるとき、線ごとの説明の全文（1 行に 1 本）
-    pub fn legend_tip(&self, area: Rect, mouse: Pos2) -> Option<String> {
+    /// マウスが重ねた線の見出しの上にあれば Some（上になければ None）。中身は、省略されている
+    /// 項目があるときの線ごとの全文（1 行に 1 本）。全部読めるときは、隠さないように何も出さない
+    pub fn legend_tip(&self, area: Rect, mouse: Pos2) -> Option<Option<String>> {
         let gi = graph_index_at(area, mouse, self.graphs, self.graph_count);
         let row = row_rect(area, gi, self.graphs, self.graph_count);
         if !legend_area(row, self.plot_of(gi, row)).contains(mouse) {
             return None;
         }
-        let lines: Vec<String> = legend_entries(self, gi)
+        let plot_w = self.plot_of(gi, row).width();
+        let (entries, lines) = self.legend_layout(gi, row.height(), plot_w);
+        if entries.is_empty() {
+            return None;
+        }
+        let widths = self.legend_widths(&entries);
+        let shortened = lines.into_iter().any(|r| {
+            let gaps = LEGEND_GAP * r.len().saturating_sub(1) as f32;
+            widths[r].iter().sum::<f32>() + gaps > plot_w - 2.0 * LEGEND_PAD
+        });
+        let text: Vec<String> = entries.iter().map(LegendEntry::text).collect();
+        Some(shortened.then(|| text.join("\n")))
+    }
+
+    /// 見出しの項目ごとの幅（色の印を含む）。画面がないとき（テスト）は見積もる
+    fn legend_widths(&self, entries: &[LegendEntry]) -> Vec<f32> {
+        entries
             .iter()
-            .map(LegendEntry::text)
-            .collect();
-        (!lines.is_empty()).then(|| lines.join("\n"))
+            .map(|e| match self.ctx {
+                Some(ctx) => {
+                    let text = ctx.fonts_mut(|f| {
+                        f.layout_no_wrap(e.text(), ui_font(), Color32::BLACK)
+                            .size()
+                            .x
+                    });
+                    LEGEND_MARK + LEGEND_MARK_GAP + text
+                }
+                None => e.estimated_width(),
+            })
+            .collect()
     }
 
     /// 見出しの項目と行分け。描画欄が低くなりすぎるグラフは段を増やさない
@@ -481,7 +509,7 @@ impl DrawState<'_> {
         let entries = legend_entries(self, gi);
         let spare = (row_h - GRAPH_MT - GRAPH_MB - LEGEND_MIN_PLOT_H).max(0.0);
         let max_rows = (1 + (spare / LEGEND_ROW_H) as usize).min(LEGEND_MAX_ROWS);
-        let widths: Vec<f32> = entries.iter().map(LegendEntry::estimated_width).collect();
+        let widths = self.legend_widths(&entries);
         let lines = legend_rows(&widths, plot_w - 2.0 * LEGEND_PAD, max_rows);
         (entries, lines)
     }
@@ -1787,6 +1815,7 @@ mod tests {
                 sync_timescale: false,
                 grid_x: 4,
                 grid_y: 4,
+                ctx: None,
             };
             let row = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 300.0));
             st.plot_of(0, row).width()
@@ -1929,6 +1958,7 @@ mod tests {
             sync_timescale: false,
             grid_x: 4,
             grid_y: 3,
+            ctx: None,
         }
     }
 
@@ -2015,11 +2045,19 @@ mod tests {
     }
 
     #[test]
-    fn hovering_the_legend_shows_every_line_in_full() {
+    fn hovering_a_shortened_legend_shows_every_line_in_full() {
         let (sources, graphs) = merged(0.0);
         let settings = DisplaySettings::default();
         let st = state(&sources, &graphs, &settings);
-        let area = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0));
+        // 全部読める幅では出さない
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 300.0));
+        let row = row_rect(area, 0, &graphs, st.graph_count);
+        let gr = st.plot_of(0, row);
+        assert_eq!(
+            st.legend_tip(area, pos2(gr.center().x, gr.top() - 3.0)),
+            Some(None)
+        );
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(150.0, 300.0));
         let row = row_rect(area, 0, &graphs, st.graph_count);
         let gr = st.plot_of(0, row);
         let want: Vec<String> = legend_entries(&st, 0)
@@ -2028,7 +2066,7 @@ mod tests {
             .collect();
         assert_eq!(want.len(), 2);
         let tip = st.legend_tip(area, pos2(gr.center().x, gr.top() - 3.0));
-        assert_eq!(tip, Some(want.join("\n")));
+        assert_eq!(tip, Some(Some(want.join("\n"))));
         assert_eq!(st.legend_tip(area, gr.center()), None);
     }
 
