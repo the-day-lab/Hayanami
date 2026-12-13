@@ -1,6 +1,6 @@
 //! グラフ領域の描画とマウス・キー操作
 
-use super::app::{App, PanDrag, ResizeDrag};
+use super::app::{App, CaptureAction, PanDrag, ResizeDrag};
 use super::dialogs::Modal;
 use super::graph::{
     self, Canvas, GRAPH_BOUNDARY_HIT_PX, GRAPH_ROW_MIN_PX, column_at, column_count, column_of,
@@ -352,16 +352,18 @@ impl App {
         }
     }
 
-    /// マウスが指している時刻に目印を足す
-    fn add_mark_at_mouse(&mut self) {
-        let ts = self.mouse.and_then(|p| {
-            let gi = self.graph_at(p);
-            let plot = self.plot_area(gi);
-            let (a, b) = self.draw_state().axis_range(gi)?;
-            let ratio = self.plot_ratio(gi, p.x)?;
-            plot.contains(p).then_some(a + ratio * (b - a))
-        });
-        let Some(ts) = ts else {
+    /// 画面の位置が指す時刻（グラフの枠の外は None）
+    fn time_at(&self, p: Pos2) -> Option<f64> {
+        let gi = self.graph_at(p);
+        let plot = self.plot_area(gi);
+        let (a, b) = self.draw_state().axis_range(gi)?;
+        let ratio = self.plot_ratio(gi, p.x)?;
+        plot.contains(p).then_some(a + ratio * (b - a))
+    }
+
+    /// 指定した位置の時刻に目印を足す
+    fn add_mark_at(&mut self, p: Option<Pos2>) {
+        let Some(ts) = p.and_then(|p| self.time_at(p)) else {
             win32::beep();
             return;
         };
@@ -506,6 +508,60 @@ impl App {
         self.modal = Some(Modal::stats(gi, column, text, stats));
     }
 
+    /// グラフの右クリックメニュー（ドラッグせずに右クリックしたとき。右ドラッグは範囲の統計）
+    fn graph_menu(&mut self, ui: &mut Ui) {
+        let Some(p) = self.menu_pos else {
+            return;
+        };
+        let gi = self.graph_at(p);
+        let on_time = self.time_at(p).is_some();
+        if ui
+            .add_enabled(
+                on_time,
+                egui::Button::new(tr!("ここに目印を追加 (M)", "Add Mark Here (M)")),
+            )
+            .clicked()
+        {
+            ui.close();
+            self.add_mark_at(Some(p));
+        }
+        if gi < self.graph_count {
+            let log = &mut self.graphs[gi].log_y;
+            if ui
+                .checkbox(
+                    log,
+                    tr!(
+                        format!("グラフ{} のY軸を対数にする", gi + 1),
+                        format!("Logarithmic Y axis (Graph {})", gi + 1)
+                    ),
+                )
+                .changed()
+            {
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui
+            .button(tr!("全体を表示 (Home)", "Show All (Home)"))
+            .clicked()
+        {
+            ui.close();
+            self.reset_view();
+        }
+        if ui
+            .button(tr!("表示範囲の指定 (Ctrl+G)", "Go to Time Range (Ctrl+G)"))
+            .clicked()
+        {
+            ui.close();
+            self.open_range_dialog();
+        }
+        ui.separator();
+        if ui.button(tr!("PNG形式で保存", "Save as PNG")).clicked() {
+            ui.close();
+            self.request_capture(CaptureTarget::Main, CaptureAction::Png, self.graph_area);
+        }
+    }
+
     /// グラフ領域（描画と操作）
     pub fn graph_area_ui(&mut self, ui: &mut Ui, modal_open: bool) {
         let area = ui.max_rect();
@@ -524,6 +580,14 @@ impl App {
             .filter(|p| area.contains(*p));
         self.mouse = if modal_open { None } else { hover };
         if !modal_open {
+            if resp.secondary_clicked() {
+                self.menu_pos = resp.interact_pointer_pos();
+            }
+            resp.context_menu(|ui| self.graph_menu(ui));
+            // メニューを出している間は、ガイド線と吹き出しを出さない
+            if resp.context_menu_opened() {
+                self.mouse = None;
+            }
             self.handle_mouse(ui, &resp, area);
             if resp.clicked() || resp.drag_started() || resp.secondary_clicked() {
                 self.graph_focused = true;
@@ -538,7 +602,7 @@ impl App {
             if ui.ctx().memory(|m| m.focused().is_none())
                 && ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::M))
             {
-                self.add_mark_at_mouse();
+                self.add_mark_at(self.mouse);
             }
         }
 

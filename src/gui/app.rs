@@ -117,6 +117,8 @@ pub struct App {
     pub right_drag: Option<(usize, Pos2, Pos2)>,
     pub cursor2: Option<f64>,
     pub graph_focused: bool,
+    /// グラフの右クリックメニューを開いた位置
+    pub menu_pos: Option<egui::Pos2>,
     pub graph_area: Rect,
     /// 左の操作パネルを開いているか（閉じると細い操作列だけになる）
     pub panel_open: bool,
@@ -197,6 +199,7 @@ impl App {
             right_drag: None,
             cursor2: None,
             graph_focused: false,
+            menu_pos: None,
             graph_area: Rect::NOTHING,
             panel_open: config.panel_open,
             applied_theme: None,
