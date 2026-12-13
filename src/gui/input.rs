@@ -582,10 +582,10 @@ impl App {
                 for gi in 0..self.graph_count {
                     if let Some((a, b)) = st.axis_range(gi) {
                         let row = row_rect(area, gi, &self.graphs, self.graph_count);
-                        let pw = self.plot_width(gi);
-                        let cx = plot_rect(row).left()
-                            + ((c2 - a) / (b - a) * f64::from(pw)).trunc() as f32;
-                        graph::draw_cursor2(&painter, st.plot_of(gi, row), cx);
+                        let plot = st.plot_of(gi, row);
+                        let pw = plot.width().trunc();
+                        let cx = plot.left() + ((c2 - a) / (b - a) * f64::from(pw)).trunc() as f32;
+                        graph::draw_cursor2(&painter, plot, cx);
                     }
                 }
             }
@@ -593,7 +593,7 @@ impl App {
                 // 見出しの上では省略された説明の全文だけ、それ以外では指している時刻と値
                 && let Some(tip) = st
                     .legend_tip(area, m)
-                    .unwrap_or_else(|| graph::tooltip_text(&st, area, m, self.cursor2))
+                    .or_else(|| graph::tooltip_text(&st, area, m, self.cursor2))
             {
                 // 左パネルの上にはみ出してもよいよう、最前面の層に描く
                 let layer =

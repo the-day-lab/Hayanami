@@ -2,6 +2,7 @@
 
 use hayanami::core::data::LogData;
 pub use hayanami::core::grouping::MAX_SOURCES;
+use hayanami::core::scan::is_temp_dir_name;
 use hayanami::core::text;
 use std::sync::Arc;
 
@@ -10,11 +11,12 @@ pub const GRID_LINES_MIN: usize = 1;
 pub const GRID_LINES_MAX: usize = 10;
 /// 目盛り線の本数の「自動」。グラフの大きさで本数を決める
 pub const GRID_AUTO: usize = 0;
+pub const GRID_AUTO_LABEL: &str = "自動";
 
 /// 本数の選択欄の表示
 pub fn grid_label(lines: usize) -> String {
     if lines == GRID_AUTO {
-        "自動".to_string()
+        GRID_AUTO_LABEL.to_string()
     } else {
         format!("{lines}本")
     }
@@ -70,20 +72,23 @@ pub fn source_label(sources: &[Source], i: usize) -> String {
 pub fn file_label(sources: &[Source], data: &LogData) -> String {
     let path = data.filepath.as_str();
     let name = text::base_name(path);
-    let lower = name.to_lowercase();
-    let same_name =
-        |d: &LogData| !std::ptr::eq(d, data) && d.display_name().to_lowercase() == lower;
+    // 毎フレーム呼ぶので、小文字にした文字列は作らずに比べる
+    let same_text = |a: &str, b: &str| {
+        a.chars()
+            .flat_map(char::to_lowercase)
+            .eq(b.chars().flat_map(char::to_lowercase))
+    };
+    let same_name = |d: &LogData| !std::ptr::eq(d, data) && same_text(d.display_name(), name);
     let mut loaded = sources.iter().filter_map(|s| s.data.as_deref());
     if !loaded.clone().any(same_name) {
         return name.to_string();
     }
     let folder = shown_folder(path);
-    let key = folder.to_lowercase();
     // 自分より前にある、同じ表示になるソースの数
     let before = loaded
         .by_ref()
         .take_while(|d| !std::ptr::eq(*d, data))
-        .filter(|d| same_name(d) && shown_folder(&d.filepath).to_lowercase() == key)
+        .filter(|d| same_name(d) && same_text(shown_folder(&d.filepath), folder))
         .count();
     let number = if before > 0 {
         format!("({})", before + 1)
@@ -102,10 +107,7 @@ pub fn file_label(sources: &[Source], data: &LogData) -> String {
 fn shown_folder(path: &str) -> &str {
     let name = text::base_name(path);
     let folder = text::base_name(path[..path.len() - name.len()].trim_end_matches(['\\', '/']));
-    let temp = folder
-        .strip_prefix("Hayanami_")
-        .is_some_and(|id| id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()));
-    if temp { "" } else { folder }
+    if is_temp_dir_name(folder) { "" } else { folder }
 }
 
 /// 重ね表示のスケール
@@ -452,7 +454,12 @@ pub fn graph_line_color(settings: &DisplaySettings, color: usize) -> egui::Color
         ColorPreset::Varied => color,
         ColorPreset::Single(i) => i,
     };
-    let (r, g, b) = PALETTE[idx % 10];
+    palette_color(idx)
+}
+
+/// 色番号の色（画面の明暗に合わせる）
+fn palette_color(idx: usize) -> egui::Color32 {
+    let (r, g, b) = PALETTE[idx % PALETTE.len()];
     super::theme::line_color(egui::Color32::from_rgb(r, g, b))
 }
 
@@ -462,12 +469,7 @@ pub fn overlay_line_color(settings: &DisplaySettings, color: usize, order: usize
         return graph_line_color(settings, color);
     };
     let n = PALETTE.len();
-    let other = (base + 1 + order % (n - 1)) % n;
-    let varied = DisplaySettings {
-        color: ColorPreset::Varied,
-        ..settings.clone()
-    };
-    graph_line_color(&varied, other)
+    palette_color((base + 1 + order % (n - 1)) % n)
 }
 
 /// 経過秒を「12.3秒」「1分05秒」にする

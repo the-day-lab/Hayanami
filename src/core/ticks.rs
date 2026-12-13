@@ -39,6 +39,24 @@ fn multiples(lo: f64, hi: f64, step: f64) -> Vec<f64> {
         .collect()
 }
 
+/// 目盛りの（軸上の位置 0〜1, 値）。`nice`（きりのいい値）が 2 つ以上あればその位置に置き、
+/// それ以外は `divs` 等分する。戻り値の 2 つ目は、きりのいい値に置いたか
+pub fn place_ticks(nice: Vec<f64>, lo: f64, hi: f64, divs: i32) -> (Vec<(f64, f64)>, bool) {
+    if nice.len() >= 2 {
+        let at = nice
+            .into_iter()
+            .map(|v| (((v - lo) / (hi - lo)).clamp(0.0, 1.0), v))
+            .collect();
+        return (at, true);
+    }
+    let at = (0..=divs)
+        .filter(|_| divs > 0)
+        .map(|i| f64::from(i) / f64::from(divs))
+        .map(|f| (f, lo + (hi - lo) * f))
+        .collect();
+    (at, false)
+}
+
 /// `[lo, hi]` の中のきりのいい値。区切りが `max_divs` を超えない間隔（`min_step` 以上）にする
 pub fn nice_ticks(lo: f64, hi: f64, max_divs: i32, min_step: f64) -> Vec<f64> {
     let span = hi - lo;

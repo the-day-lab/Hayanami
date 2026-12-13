@@ -5,6 +5,7 @@
 use super::app::{App, CaptureAction};
 use super::dialogs::T_STATS;
 use super::graph::AUTO_Y_SPACING;
+use super::graph::frac_px;
 use super::graph::ui_font;
 use super::platform;
 use super::state::{
@@ -16,7 +17,7 @@ use egui::{
     Align2, Color32, ComboBox, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, ViewportBuilder,
     ViewportId, pos2, vec2,
 };
-use hayanami::core::ticks::nice_ticks;
+use hayanami::core::ticks::{nice_ticks, place_ticks};
 
 use hayanami::core::analysis::{
     FftResult, FftWindow, HG_BINS_DEFAULT, HG_BINS_MAX, HG_BINS_MIN, HistogramResult,
@@ -48,17 +49,12 @@ pub enum CaptureTarget {
     Stats,
 }
 
-/// 統計ダイアログの窓の ID
-pub fn stats_viewport_id() -> ViewportId {
-    ViewportId::from_hash_of(("subwin", 3u8))
-}
-
 impl CaptureTarget {
     pub fn viewport_id(self) -> ViewportId {
         match self {
             CaptureTarget::Main => ViewportId::ROOT,
             CaptureTarget::Sub(k) => k.viewport_id(),
-            CaptureTarget::Stats => stats_viewport_id(),
+            CaptureTarget::Stats => ViewportId::from_hash_of(("subwin", 3u8)),
         }
     }
 
@@ -716,25 +712,13 @@ struct Ticks {
 fn axis_ticks(lines: usize, len: f32, spacing: f32, range: (f64, f64), min_step: f64) -> AxisTicks {
     let divs = grid_divs(lines, len, spacing);
     let (lo, hi) = range;
-    if lines == GRID_AUTO {
-        let ticks = nice_ticks(lo, hi, divs, min_step);
-        if ticks.len() >= 2 {
-            return AxisTicks {
-                at: ticks
-                    .into_iter()
-                    .map(|v| (((v - lo) / (hi - lo)).clamp(0.0, 1.0), v))
-                    .collect(),
-                nice: true,
-            };
-        }
-    }
-    AxisTicks {
-        at: (0..=divs)
-            .map(|i| f64::from(i) / f64::from(divs))
-            .map(|t| (t, lo + (hi - lo) * t))
-            .collect(),
-        nice: false,
-    }
+    let values = if lines == GRID_AUTO {
+        nice_ticks(lo, hi, divs, min_step)
+    } else {
+        Vec::new()
+    };
+    let (at, nice) = place_ticks(values, lo, hi, divs);
+    AxisTicks { at, nice }
 }
 
 fn sub_ticks(w: &SubWin, area: Rect, x: (f64, f64), y: (f64, f64), y_min_step: f64) -> Ticks {
@@ -753,15 +737,15 @@ fn sub_ticks(w: &SubWin, area: Rect, x: (f64, f64), y: (f64, f64), y_min_step: f
 /// 白地・目盛り線・枠（3 窓共通）
 fn frame_and_grid(p: &Painter, area: Rect, w: &SubWin, ticks: &Ticks) {
     p.rect_filled(area, 0.0, theme::plot_bg());
-    let (aw, ah) = (area.width().trunc(), area.height().trunc());
+    let (aw, ah) = (area.width() as i32, area.height() as i32);
     let stroke = Stroke::new(1.0, w.grid_color.unwrap_or_else(theme::grid));
     // 端の目盛りは枠線と重なるので、内側だけに引く
     for &(f, _) in &ticks.x.at {
-        let px = (f64::from(aw) * f + 1e-6).floor() as f32;
-        if px <= 0.0 || px >= aw {
+        let px = frac_px(aw, f);
+        if px <= 0 || px >= aw {
             continue;
         }
-        let x = area.left() + px + 0.5;
+        let x = area.left() + px as f32 + 0.5;
         p.extend(Shape::dashed_line(
             &[pos2(x, area.top() + 1.0), pos2(x, area.bottom() - 1.0)],
             stroke,
@@ -770,11 +754,11 @@ fn frame_and_grid(p: &Painter, area: Rect, w: &SubWin, ticks: &Ticks) {
         ));
     }
     for &(f, _) in &ticks.y.at {
-        let px = (f64::from(ah) * f + 1e-6).floor() as f32;
-        if px <= 0.0 || px >= ah {
+        let px = frac_px(ah, f);
+        if px <= 0 || px >= ah {
             continue;
         }
-        let y = area.bottom() - px + 0.5;
+        let y = area.bottom() - px as f32 + 0.5;
         p.extend(Shape::dashed_line(
             &[pos2(area.left() + 1.0, y), pos2(area.right() - 1.0, y)],
             stroke,
@@ -810,7 +794,7 @@ fn axis_labels(
     let f = ui_font();
     let c = theme::axis_label();
     let lx = area.left() - ML + 4.0;
-    let (aw, ah) = (area.width().trunc(), area.height().trunc());
+    let (aw, ah) = (area.width() as i32, area.height() as i32);
     let below = area.bottom() + 4.0;
     if !ticks.x.nice {
         p.text(
@@ -832,7 +816,7 @@ fn axis_labels(
         if !ticks.x.nice && (t <= 0.0 || t >= 1.0) {
             continue;
         }
-        let x = area.left() + (f64::from(aw) * t + 1e-6).floor() as f32;
+        let x = area.left() + frac_px(aw, t) as f32;
         let mut s = if ticks.x.nice { fmt_g(v, 6) } else { mid_x(v) };
         if ticks.x.nice && i + 1 == ticks.x.at.len() && !x_unit.is_empty() {
             s = format!("{s} {x_unit}");
@@ -859,7 +843,7 @@ fn axis_labels(
         if !ticks.y.nice && (t <= 0.0 || t >= 1.0) {
             continue;
         }
-        let y = area.bottom() - (f64::from(ah) * t + 1e-6).floor() as f32;
+        let y = area.bottom() - frac_px(ah, t) as f32;
         let s = if ticks.y.nice { fmt_g(v, 6) } else { mid_y(v) };
         p.text(pos2(lx, y), Align2::LEFT_CENTER, s, f.clone(), c);
     }

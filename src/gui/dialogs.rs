@@ -9,7 +9,7 @@ use super::state::{
     ColorPreset, DisplaySettings, MAX_SOURCES, PALETTE, XAXIS_AUTO, XAXIS_FORMAT_DEFAULT,
     XAXIS_PRESETS, source_label,
 };
-use super::subwin::{CaptureTarget, stats_viewport_id};
+use super::subwin::CaptureTarget;
 use super::theme::{self, ThemeMode};
 use super::{msgbox, platform};
 use egui::{Color32, ScrollArea, TextEdit, Ui, ViewportBuilder, ViewportId, vec2};
@@ -683,9 +683,10 @@ impl App {
         }
         let mut act = Act::None;
         let mut image_rect = None;
-        let builder = dialog_builder(ctx, stats_viewport_id(), T_STATS, 430.0, 640.0, true);
+        let id = CaptureTarget::Stats.viewport_id();
+        let builder = dialog_builder(ctx, id, T_STATS, 430.0, 640.0, true);
         let has_a = self.region_a.is_some();
-        ctx.show_viewport_immediate(stats_viewport_id(), builder, |ui, _| {
+        ctx.show_viewport_immediate(id, builder, |ui, _| {
             if ui.input(|i| i.viewport().close_requested()) {
                 act = Act::Close;
             }

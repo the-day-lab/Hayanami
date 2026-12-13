@@ -127,6 +127,15 @@ fn inside_path(name: &str) -> Option<&Path> {
     (inside && !name.contains('\0')).then_some(path)
 }
 
+/// ZIP を展開する一時フォルダの名前の先頭。後ろに 16 進 8 桁が続く
+const TEMP_PREFIX: &str = "Hayanami_";
+
+/// ZIP を展開するために作った一時フォルダの名前か
+pub fn is_temp_dir_name(name: &str) -> bool {
+    name.strip_prefix(TEMP_PREFIX)
+        .is_some_and(|id| id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// %TEMP%\Hayanami_XXXXXXXX の一時フォルダを作る
 fn unique_temp_dir() -> Option<PathBuf> {
     let base = std::env::temp_dir();
@@ -135,7 +144,7 @@ fn unique_temp_dir() -> Option<PathBuf> {
         .map(|d| d.as_nanos() as u64)
         .unwrap_or(0);
     for i in 0..1000u64 {
-        let name = format!("Hayanami_{:08X}", (seed.wrapping_add(i)) as u32);
+        let name = format!("{TEMP_PREFIX}{:08X}", (seed.wrapping_add(i)) as u32);
         let p = base.join(name);
         if std::fs::create_dir(&p).is_ok() {
             return Some(p);

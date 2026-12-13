@@ -11,7 +11,7 @@ use super::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use hayanami::core::data::{BLOCK_ROWS, Block, LogData};
 use hayanami::core::numfmt::{determine_axis_decimals_for_ticks, fmt_g, format_axis_number_fixed};
-use hayanami::core::ticks::{nice_ticks, time_ticks};
+use hayanami::core::ticks::{nice_ticks, place_ticks, time_ticks};
 use hayanami::core::time::{format_timestamp_axis, format_timestamp_ms, is_row_ts};
 use std::ops::Range;
 use std::sync::{Arc, Weak};
@@ -316,27 +316,19 @@ fn auto_axis(
 const AUTO_X_SPACING: f32 = 80.0;
 pub const AUTO_Y_SPACING: f32 = 40.0;
 
-/// 目盛りの位置（0＝下端・左端、1＝上端・右端）を等分で並べる
-fn even_fracs(divs: i32) -> impl Iterator<Item = f64> {
-    (0..=divs).map(move |i| f64::from(i) / f64::from(divs))
-}
-
 /// 目盛りの位置。「自動」できりのいい値が 2 つ以上入るときはその位置、それ以外は等分
 fn tick_fracs(lines: usize, lo: f64, hi: f64, divs: i32) -> Vec<f64> {
-    if lines == GRID_AUTO {
-        let ticks = nice_ticks(lo, hi, divs, 0.0);
-        if ticks.len() >= 2 {
-            return ticks
-                .into_iter()
-                .map(|v| ((v - lo) / (hi - lo)).clamp(0.0, 1.0))
-                .collect();
-        }
-    }
-    even_fracs(divs).collect()
+    let nice = if lines == GRID_AUTO {
+        nice_ticks(lo, hi, divs, 0.0)
+    } else {
+        Vec::new()
+    };
+    let (at, _) = place_ticks(nice, lo, hi, divs);
+    at.into_iter().map(|(f, _)| f).collect()
 }
 
 /// 長さ `len` の軸で、位置 `frac` が何ピクセル目か
-fn frac_px(len: i32, frac: f64) -> i32 {
+pub fn frac_px(len: i32, frac: f64) -> i32 {
     // 1e-6 は、等分した位置が計算誤差で 1px 手前にならないようにする
     (f64::from(len) * frac + 1e-6).floor() as i32
 }
@@ -447,7 +439,7 @@ impl DrawState<'_> {
     /// グラフ gi の横軸の基準になるデータ。自分の列がないときは、重ねた線を先に見る
     pub fn axis_data(&self, gi: usize) -> Option<&Arc<LogData>> {
         self.data_col(gi)
-            .or_else(|| self.overlays_on(gi).find_map(|oi| self.data_col(oi)))
+            .or_else(|| self.data_col(self.first_overlaid(gi)?))
             .map(|(d, _)| d)
             .or_else(|| self.data_of(gi))
     }
@@ -503,8 +495,7 @@ impl DrawState<'_> {
 
     /// グラフ gi の画面の横軸の範囲。自分の列がないときは、重ねた線に合わせる
     pub fn axis_range(&self, gi: usize) -> Option<(f64, f64)> {
-        let overlaid = self.overlays_on(gi).find(|&oi| self.data_col(oi).is_some());
-        match (self.data_col(gi), overlaid) {
+        match (self.data_col(gi), self.first_overlaid(gi)) {
             (None, Some(oi)) => self.effective_range(oi),
             _ => self.effective_range(gi),
         }
@@ -516,7 +507,9 @@ impl DrawState<'_> {
             && self.diff_a < self.graph_count
             && self.diff_b < self.graph_count
             && self.data_col(0).is_some();
-        ok.then_some(())?;
+        if !ok {
+            return None;
+        }
         Some((self.data_col(self.diff_a)?, self.data_col(self.diff_b)?))
     }
 
@@ -539,37 +532,35 @@ impl DrawState<'_> {
         r
     }
 
-    /// マウスが重ねた線の見出しの上にあれば Some（上になければ None）。中身は、省略されている
-    /// 項目があるときの線ごとの全文（1 行に 1 本）。全部読めるときは、隠さないように何も出さない
-    pub fn legend_tip(&self, area: Rect, mouse: Pos2) -> Option<Option<Tip>> {
+    /// マウスが重ねた線の見出しの上にあり、省略されている項目があるときは、線ごとの全文
+    /// （1 行に 1 本）。全部読めるときは、隠さないように何も出さない
+    pub fn legend_tip(&self, area: Rect, mouse: Pos2) -> Option<Tip> {
         let gi = graph_index_at(area, mouse, self.graphs, self.graph_count);
         let row = row_rect(area, gi, self.graphs, self.graph_count);
-        if !legend_area(row, self.plot_of(gi, row)).contains(mouse) {
+        let plot = self.plot_of(gi, row);
+        if !legend_area(row, plot).contains(mouse) {
             return None;
         }
-        let plot_w = self.plot_of(gi, row).width();
+        let plot_w = plot.width();
         let (entries, lines) = self.legend_layout(gi, row.height(), plot_w);
         if entries.is_empty() {
             return None;
         }
         let widths = self.legend_widths(&entries);
-        let shortened = lines.into_iter().any(|r| {
-            let gaps = LEGEND_GAP * r.len().saturating_sub(1) as f32;
-            widths[r].iter().sum::<f32>() + gaps > plot_w - 2.0 * LEGEND_PAD
-        });
-        Some(shortened.then(|| {
-            Tip {
-                head: Vec::new(),
-                rows: entries
-                    .iter()
-                    .map(|e| TipRow {
-                        color: Some(e.color),
-                        label: e.text(),
-                        value: String::new(),
-                    })
-                    .collect(),
-            }
-        }))
+        let shortened = lines
+            .into_iter()
+            .any(|r| row_width(&widths[r]) > plot_w - 2.0 * LEGEND_PAD);
+        shortened.then(|| Tip {
+            head: Vec::new(),
+            rows: entries
+                .iter()
+                .map(|e| TipRow {
+                    color: Some(e.color),
+                    label: e.text(),
+                    value: String::new(),
+                })
+                .collect(),
+        })
     }
 
     /// 見出しの項目ごとの幅（色の印を含む）。画面がないとき（テスト）は見積もる
@@ -660,16 +651,36 @@ impl DrawState<'_> {
     fn y_fracs(&self, gi: usize, gr: Rect) -> Vec<f64> {
         let divs = grid_divs(self.grid_y, gr.height(), AUTO_Y_SPACING);
         // 左の目盛りを出さないとき（未選択のグラフへ重ねただけ）は、右の目盛りをきりのいい値にする
-        let left = self.data_col(gi).is_some() || self.overlay_mode == OverlayMode::Absolute;
-        let (lo, hi) = if left {
+        let (lo, hi) = if self.has_left_axis(gi) {
             self.y_range(gi)
         } else if self.overlay_mode == OverlayMode::Shared {
-            let data = self.overlays_on(gi).filter_map(|oi| self.data_col(oi));
-            union_range(data.map(|(d, col)| (&**d, col))).unwrap_or_else(|| self.y_range(gi))
+            self.overlay_scale(gi).unwrap_or_else(|| self.y_range(gi))
         } else {
             (0.0, 100.0)
         };
         tick_fracs(self.grid_y, lo, hi, divs)
+    }
+
+    /// グラフ ti へ重ねた線のうち、描く列がある最初のグラフ
+    fn first_overlaid(&self, ti: usize) -> Option<usize> {
+        self.overlays_on(ti).find(|&oi| self.data_col(oi).is_some())
+    }
+
+    /// グラフ gi に左の目盛りを出すか。自分の線か、左の軸に合わせて重ねた線があるとき
+    fn has_left_axis(&self, gi: usize) -> bool {
+        self.data_col(gi).is_some() || self.overlay_mode == OverlayMode::Absolute
+    }
+
+    /// グラフ ti へ重ねた線に共通の Y 範囲（正規化は線ごとの範囲を使うので None）
+    fn overlay_scale(&self, ti: usize) -> Option<(f64, f64)> {
+        match self.overlay_mode {
+            OverlayMode::Absolute => self.absolute_scale(ti),
+            OverlayMode::Shared => {
+                let data = self.overlays_on(ti).filter_map(|oi| self.data_col(oi));
+                union_range(data.map(|(d, col)| (&**d, col)))
+            }
+            OverlayMode::Normalize => None,
+        }
     }
 
     /// グラフ ti へ重ねているグラフの番号
@@ -844,18 +855,17 @@ impl Binner {
 /// 表示範囲の端の時刻 t での線の値。`after` は端をはさむ後ろ側の行で、手前の行と直線で結ぶ。
 /// 画面の外の点とも結んで、線を端まで届かせるために使う。どちらかの側に点がなければ None
 fn edge_value(ts: &[f64], values: &[f64], t: f64, after: usize, break_gaps: bool) -> Option<f64> {
+    // データの前後では結ぶ相手がないので、値を探さない
+    if after == 0 || after >= values.len() {
+        return None;
+    }
     let finite = |i: &usize| values[*i].is_finite();
     // 線を切る設定では隣の行だけ、切らない設定では値がある行まで探す
     let (a, b) = if break_gaps {
-        (
-            after.checked_sub(1).filter(finite),
-            Some(after).filter(|i| *i < values.len() && finite(i)),
-        )
+        (Some(after - 1).filter(finite), Some(after).filter(finite))
     } else {
-        (
-            (0..after).rev().find(finite),
-            (after..values.len()).find(finite),
-        )
+        let a = (0..after).rev().find(finite)?;
+        (Some(a), (after..values.len()).find(finite))
     };
     let (a, b) = (a?, b?);
     Some(values[a] + (values[b] - values[a]) * (t - ts[a]) / (ts[b] - ts[a]))
@@ -1137,10 +1147,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     if gr.width() <= 0.0 || gr.height() <= 0.0 {
         return;
     }
-    let (t_min, t_max) = match own {
-        Some(_) => st.time_range(gi),
-        None => st.axis_range(gi).unwrap_or((0.0, 1000.0)),
-    };
+    let (t_min, t_max) = st.axis_range(gi).unwrap_or((0.0, 1000.0));
     let t_range = t_max - t_min;
     let (v_min, v_max) = st.y_range(gi);
     let v_range = v_max - v_min;
@@ -1159,7 +1166,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         c.dotted((gr.left() + 1.0, y), (gr.right() - 1.0, y), theme::grid());
     }
     // 左の目盛りは、自分の線か、左の軸に合わせて重ねた線があるときだけ
-    if own.is_some() || st.overlay_mode == OverlayMode::Absolute {
+    if st.has_left_axis(gi) {
         draw_y_labels(
             c,
             rect,
@@ -1211,17 +1218,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     } else {
         Vec::new()
     };
-    let x_ticks: Vec<(f64, f64)> = if nice.len() >= 2 {
-        nice.into_iter()
-            .map(|t| (((t - t_min) / t_range).clamp(0.0, 1.0), t))
-            .collect()
-    } else if x_divs > 0 {
-        even_fracs(x_divs)
-            .map(|f| (f, t_min + t_range * f))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let (x_ticks, _) = place_ticks(nice, t_min, t_max, x_divs);
     for (i, (f, t)) in x_ticks.into_iter().enumerate() {
         let px = frac_px(gw, f);
         let x = gr.left() + px as f32;
@@ -1372,6 +1369,13 @@ struct LegendEntry {
 
 /// グラフ gi に 2 本以上の意味の違う線があるときの説明（自分、重ねた線、差分）。1 本だけなら空
 fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
+    // 線が自分の 1 本だけなら見出しは作らない（毎フレーム呼ぶので、名前を組み立てる前に返す）
+    if st.data_col(gi).is_some()
+        && st.overlays_on(gi).next().is_none()
+        && !(gi == 0 && st.diff_pair().is_some())
+    {
+        return Vec::new();
+    }
     let series = |i: usize, color: Color32| {
         let (d, col) = st.data_col(i)?;
         Some(LegendEntry {
@@ -1431,6 +1435,11 @@ impl LegendEntry {
     }
 }
 
+/// 幅 widths の項目を 1 行に並べた幅
+fn row_width(widths: &[f32]) -> f32 {
+    widths.iter().sum::<f32>() + LEGEND_GAP * widths.len().saturating_sub(1) as f32
+}
+
 /// 幅 widths の項目を、幅 avail の行へ左から詰める。max_rows 行に収まらないときは、項目を均等に分ける
 fn legend_rows(widths: &[f32], avail: f32, max_rows: usize) -> Vec<Range<usize>> {
     let mut rows = Vec::new();
@@ -1463,7 +1472,7 @@ fn draw_legend(c: &mut Canvas, area: Rect, entries: &[LegendEntry]) {
         .iter()
         .map(|e| mark + c.text_width(&e.text(), ui_font()))
         .collect();
-    let all_fit = widths.iter().sum::<f32>() + LEGEND_GAP * (n - 1.0) <= area.width();
+    let all_fit = row_width(&widths) <= area.width();
     let slot = (area.width() - LEGEND_GAP * (n - 1.0)) / n;
     let mut x = area.left();
     let y = area.center().y.trunc();
@@ -1549,11 +1558,7 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
         return;
     }
     // 全部の線で共通の Y 範囲（正規化は線ごとの範囲を使うので持たない）
-    let common = match st.overlay_mode {
-        OverlayMode::Absolute => st.absolute_scale(ti),
-        OverlayMode::Shared => union_range(overlays.iter().map(|(d, col, ..)| (&**d, *col))),
-        OverlayMode::Normalize => None,
-    };
+    let common = st.overlay_scale(ti);
     if common.is_none() && st.overlay_mode != OverlayMode::Normalize {
         return;
     }
@@ -1795,9 +1800,8 @@ pub struct TipRow {
 /// 指している時刻と、各グラフの値
 pub fn tooltip_text(st: &DrawState, area: Rect, mouse: Pos2, cursor2: Option<f64>) -> Option<Tip> {
     let hovered = graph_index_at(area, mouse, st.graphs, st.graph_count);
-    let gi = hovered;
-    let row = row_rect(area, gi, st.graphs, st.graph_count);
-    let plot = st.plot_of(gi, row);
+    let row = row_rect(area, hovered, st.graphs, st.graph_count);
+    let plot = st.plot_of(hovered, row);
     let plot_left = plot.left();
     let plot_w = plot.width().trunc();
     // 枠の外は、データの範囲にない時刻になるので出さない
@@ -1806,11 +1810,11 @@ pub fn tooltip_text(st: &DrawState, area: Rect, mouse: Pos2, cursor2: Option<f64
     }
     let rel_x = (mouse.x - plot_left).trunc();
     // 指しているグラフと同じ範囲。データがないグラフの上では、全ソースの範囲
-    let (vmin, vmax) = match st.axis_range(gi) {
+    let (vmin, vmax) = match st.axis_range(hovered) {
         Some(range) => range,
         None => {
             // 日時と行番号が混ざらないよう、指しているグラフと同じ種類だけで範囲を決める
-            let row_axis = st.data_of(gi).is_some_and(|d| d.is_row_axis());
+            let row_axis = st.data_of(hovered).is_some_and(|d| d.is_row_axis());
             // 行番号軸の値は負なので、0 を初期値にせず最初のデータの範囲から広げる
             st.sources
                 .iter()
@@ -2402,7 +2406,7 @@ mod tests {
         let gr = st.plot_of(0, row);
         assert_eq!(
             st.legend_tip(area, pos2(gr.center().x, gr.top() - 3.0)),
-            Some(None)
+            None
         );
         let area = Rect::from_min_size(Pos2::ZERO, vec2(150.0, 300.0));
         let row = row_rect(area, 0, &graphs, st.graph_count);
@@ -2413,13 +2417,7 @@ mod tests {
             .collect();
         assert_eq!(want.len(), 2);
         let tip = st.legend_tip(area, pos2(gr.center().x, gr.top() - 3.0));
-        let labels: Vec<String> = tip
-            .unwrap()
-            .unwrap()
-            .rows
-            .into_iter()
-            .map(|r| r.label)
-            .collect();
+        let labels: Vec<String> = tip.unwrap().rows.into_iter().map(|r| r.label).collect();
         assert_eq!(labels, want);
         assert_eq!(st.legend_tip(area, gr.center()), None);
     }

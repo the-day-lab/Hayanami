@@ -5,7 +5,7 @@
 //! 文字コードは CP932、改行は CRLF。
 
 use super::data::LogData;
-use super::numfmt::{fmt_g, fmt_g_into};
+use super::numfmt::fmt_g_into;
 use super::text::encode_cp932;
 use super::time::format_timestamp_full_into;
 use std::io::Write;
@@ -107,15 +107,6 @@ pub fn write_field(out: &mut Vec<u8>, text: &str, is_csv: bool) {
                 c
             });
         }
-    }
-}
-
-/// 値の書式（有限値は %.6g、欠損は空欄）
-pub fn format_value(v: f64) -> String {
-    if v.is_finite() {
-        fmt_g(v, 6)
-    } else {
-        String::new()
     }
 }
 

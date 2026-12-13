@@ -3,7 +3,8 @@
 use super::app::{App, CaptureAction};
 use super::dialogs::Modal;
 use super::state::{
-    GRID_AUTO, GRID_LINES_MAX, GRID_LINES_MIN, MAX_GRAPHS, OverlayMode, source_label,
+    GRID_AUTO, GRID_AUTO_LABEL, GRID_LINES_MAX, GRID_LINES_MIN, MAX_GRAPHS, OverlayMode,
+    source_label,
 };
 use super::subwin::{CaptureTarget, SubKind};
 use super::theme;
@@ -418,12 +419,12 @@ impl App {
                     let resp = ComboBox::from_id_salt(id)
                         .width(w - 8.0)
                         .selected_text(if *val == GRID_AUTO {
-                            "自動".to_string()
+                            GRID_AUTO_LABEL.to_string()
                         } else {
                             val.to_string()
                         })
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(val, GRID_AUTO, "自動");
+                            ui.selectable_value(val, GRID_AUTO, GRID_AUTO_LABEL);
                             for n in GRID_LINES_MIN..=GRID_LINES_MAX {
                                 ui.selectable_value(val, n, n.to_string());
                             }
