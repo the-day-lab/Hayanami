@@ -18,7 +18,7 @@ use hayanami::core::expr;
 use hayanami::core::grouping::group_files;
 use hayanami::core::image::RgbImage;
 use hayanami::core::lang::set_english;
-use hayanami::core::scan::expand_paths;
+use hayanami::core::scan::{expand_paths, unique_temp_dir};
 use hayanami::core::stats::RegionSnapshot;
 use hayanami::tr;
 use std::path::PathBuf;
@@ -145,6 +145,8 @@ pub struct App {
     pub follow: bool,
     /// 最後にファイルを調べた時刻
     follow_checked: std::time::Instant,
+    /// この起動で貼り付けた表の数（一時ファイルの名前に使う）
+    pasted: usize,
     /// レイアウトの保存（真）・読込（偽）が選ばれた（ファイル選択は ui の最後で開く）
     layout_request: Option<bool>,
     /// 起動時の位置合わせが済んだか
@@ -212,6 +214,7 @@ impl App {
             open_requested: false,
             follow: false,
             follow_checked: std::time::Instant::now(),
+            pasted: 0,
             layout_request: None,
             placed: false,
             language: config.language,
@@ -293,6 +296,38 @@ impl App {
         }
         self.reset_view();
         self.load_file_groups(logs);
+    }
+
+    /// 貼り付けた表の文字を一時ファイルに書いて読み込む（Excel などからのコピーはタブ区切り）
+    pub fn load_clipboard_text(&mut self, text: &str) {
+        if text.lines().count() < 2 {
+            self.status = tr!(
+                "クリップボードに表がありません",
+                "There is no table in the clipboard"
+            )
+            .to_string();
+            return;
+        }
+        // 名前の末尾を「_数字」にしない（連番として 1 つにつながれないように）
+        self.pasted += 1;
+        let ext = if text.contains('\t') { "tsv" } else { "csv" };
+        let name = tr!(
+            format!("貼り付け{}.{ext}", self.pasted),
+            format!("pasted{}.{ext}", self.pasted)
+        );
+        let path = unique_temp_dir().and_then(|dir| {
+            self.import.add_temp_dir(dir.clone());
+            let path = dir.join(name);
+            std::fs::write(&path, text).ok()?;
+            Some(path)
+        });
+        match path {
+            Some(path) => self.load_paths(vec![path]),
+            None => platform::warn(tr!(
+                "一時ファイルを作れませんでした。",
+                "Could not create a temporary file."
+            )),
+        }
     }
 
     /// ファイル群をシリーズごとにまとめてジョブを積む
@@ -1236,6 +1271,17 @@ impl App {
                     ui.close();
                     self.open_requested = true;
                 }
+                if ui
+                    .button(tr!(
+                        "クリップボードから読み込み (Ctrl+V)",
+                        "Load from clipboard (Ctrl+V)"
+                    ))
+                    .clicked()
+                {
+                    ui.close();
+                    let text = platform::clipboard_get_text().unwrap_or_default();
+                    self.load_clipboard_text(&text);
+                }
                 if ui.button(tr!("読み込み直し (F5)", "Reload (F5)")).clicked() {
                     ui.close();
                     self.reload_all();
@@ -1539,6 +1585,19 @@ impl eframe::App for App {
         self.poll_follow(&ctx);
         if !modal_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::G)) {
             self.open_range_dialog();
+        }
+
+        // Ctrl+V：入力欄に文字を入れているとき以外は、表として読み込む
+        if !modal_open && !ctx.text_edit_focused() {
+            let pasted = ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Paste(text) => Some(text.clone()),
+                    _ => None,
+                })
+            });
+            if let Some(text) = pasted {
+                self.load_clipboard_text(&text);
+            }
         }
 
         egui::Panel::top("menu").show(ui, |ui| {

@@ -137,7 +137,7 @@ pub fn is_temp_dir_name(name: &str) -> bool {
 }
 
 /// %TEMP%\Hayanami_XXXXXXXX の一時フォルダを作る
-fn unique_temp_dir() -> Option<PathBuf> {
+pub fn unique_temp_dir() -> Option<PathBuf> {
     let base = std::env::temp_dir();
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

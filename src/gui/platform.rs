@@ -143,6 +143,13 @@ fn layout_dialog(parent: &eframe::Frame) -> rfd::FileDialog {
     )
 }
 
+/// クリップボードの文字（文字がなければ None）
+pub fn clipboard_get_text() -> Option<String> {
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.get_text())
+        .ok()
+}
+
 /// テキストをクリップボードへ
 pub fn clipboard_set_text(text: &str) -> bool {
     arboard::Clipboard::new()

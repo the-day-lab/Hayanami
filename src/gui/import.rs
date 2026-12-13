@@ -120,6 +120,13 @@ impl ImportManager {
         self.queue.retain(|j| !ids.contains(&j.id));
     }
 
+    /// 終了時に消す一時フォルダを足す
+    pub fn add_temp_dir(&self, dir: PathBuf) {
+        if let Ok(mut t) = self.temp_dirs.lock() {
+            t.push(dir);
+        }
+    }
+
     /// ZIP を別スレッドで解凍する
     pub fn start_zip(&mut self, zip: PathBuf) {
         match &mut self.zip {
