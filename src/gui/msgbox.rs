@@ -6,6 +6,7 @@
 //! `take_answer` で受け取って続きを行う。
 //!
 
+use super::theme;
 use hayanami::tr;
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard};
@@ -118,13 +119,10 @@ const PAD_LEFT: f32 = 16.0;
 const PAD_RIGHT: f32 = 24.0;
 const ICON: f32 = 32.0;
 const ICON_GAP: f32 = 12.0;
-/// 下の灰色の帯の高さとボタンの大きさ
+/// 下の帯の高さとボタンの大きさ
 const BAR_H: f32 = 46.0;
 const BTN_W: f32 = 88.0;
 const BTN_H: f32 = 26.0;
-/// 下の帯の色（Windows のボタン面の色）
-const BAR_COLOR: Color32 = Color32::from_rgb(0xF0, 0xF0, 0xF0);
-
 /// 先頭のメッセージを別窓で出す（毎フレーム、メイン画面を描いた最後に呼ぶ）。
 /// 開くときはメイン画面の中央。Enter は OK／はい、Esc・閉じるボタンは OK／いいえ
 pub fn show(ctx: &egui::Context) {
@@ -136,7 +134,7 @@ pub fn show(ctx: &egui::Context) {
         (m.title.clone(), m.text.clone(), m.icon, m.buttons, s.focus)
     };
     let font = TextStyle::Body.resolve(&ctx.global_style());
-    let galley = ctx.fonts_mut(|f| f.layout(text, font, Color32::BLACK, MAX_TEXT_WIDTH));
+    let galley = ctx.fonts_mut(|f| f.layout(text, font, theme::text(), MAX_TEXT_WIDTH));
     let tsize = galley.size();
     let body_h = tsize.y.max(ICON);
     let n_btn = match buttons {
@@ -182,7 +180,7 @@ pub fn show(ctx: &egui::Context) {
             }
         });
         egui::CentralPanel::default()
-            .frame(Frame::NONE.fill(Color32::WHITE))
+            .frame(Frame::NONE.fill(theme::plot_bg()))
             .show(ui, |ui| {
                 let o = ui.max_rect().min;
                 let p = ui.painter();
@@ -194,11 +192,11 @@ pub fn show(ctx: &egui::Context) {
                 p.galley(
                     pos2(icon_rect.right() + ICON_GAP, ty),
                     galley.clone(),
-                    Color32::BLACK,
+                    theme::text(),
                 );
-                // 下の灰色の帯とボタン（右寄せ）
+                // 下の帯とボタン（右寄せ）
                 let bar = Rect::from_min_max(pos2(o.x, o.y + h - BAR_H), pos2(o.x + w, o.y + h));
-                p.rect_filled(bar, 0.0, BAR_COLOR);
+                p.rect_filled(bar, 0.0, theme::btnface());
                 let by = bar.center().y - BTN_H / 2.0;
                 let mut x = bar.right() - 12.0 - BTN_W * n_btn - 8.0 * (n_btn - 1.0);
                 for (label, a) in ids {
