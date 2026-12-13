@@ -8,7 +8,7 @@ use super::graph::{
     visible_in_column,
 };
 use super::state::{
-    WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN, alone_beside, compact_columns, merge_graph,
+    WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN, add_mark, alone_beside, compact_columns, merge_graph,
     place_graph, place_in_new_column, used_columns,
 };
 use super::subwin::CaptureTarget;
@@ -352,6 +352,26 @@ impl App {
         }
     }
 
+    /// マウスが指している時刻に目印を足す
+    fn add_mark_at_mouse(&mut self) {
+        let ts = self.mouse.and_then(|p| {
+            let gi = self.graph_at(p);
+            let plot = self.plot_area(gi);
+            let (a, b) = self.draw_state().axis_range(gi)?;
+            let ratio = self.plot_ratio(gi, p.x)?;
+            plot.contains(p).then_some(a + ratio * (b - a))
+        });
+        let Some(ts) = ts else {
+            win32::beep();
+            return;
+        };
+        let n = add_mark(&mut self.marks, ts, String::new()) + 1;
+        self.status = tr!(
+            format!("目印 {n} を追加しました（操作 → 目印の一覧 でメモを書けます）"),
+            format!("Added mark {n} (Actions > Marks to add a note)")
+        );
+    }
+
     /// 超過区間ジャンプ
     pub fn jump_threshold(&mut self, forward: bool) {
         let gi = self.mouse.map_or(0, |m| self.graph_at(m));
@@ -500,11 +520,17 @@ impl App {
             if self.graph_focused {
                 self.handle_keys(ui);
             }
+            // M：指している時刻に目印（クリックしていなくても効く）
+            if ui.ctx().memory(|m| m.focused().is_none())
+                && ui.input(|i| i.modifiers.is_none() && i.key_pressed(Key::M))
+            {
+                self.add_mark_at_mouse();
+            }
         }
 
         // --- 本体（変化がなければキャッシュを使う） ---
         let key = format!(
-            "{area:?}{ppp}{:?}{:?}{:?}{:?}{}{}{}{}{}{}{}{}{}{}{}",
+            "{area:?}{ppp}{:?}{:?}{:?}{:?}{}{}{}{}{}{}{}{}{}{}{}{:?}",
             self.sources
                 .iter()
                 .map(|s| (s.id, s.data.is_some()))
@@ -523,7 +549,8 @@ impl App {
             self.sync_timescale,
             super::theme::is_dark(),
             // 案内などの文字も保存分に含まれるので、言語を切り替えたら描き直す
-            hayanami::core::lang::is_english()
+            hayanami::core::lang::is_english(),
+            self.marks
         );
         let cached = self.shape_cache.as_ref().is_some_and(|(k, _)| *k == key);
         if !cached {
@@ -532,6 +559,7 @@ impl App {
                 let st = self.draw_state();
                 let mut c = Canvas::new(&painter);
                 draw_all_graphs(&mut c, area, &st, &mut caches);
+                graph::draw_marks(&mut c, area, &st, &self.marks);
                 c.shapes
             };
             self.draw_caches = caches;

@@ -4,7 +4,7 @@
 //! ピクセルの中心（+0.5）に引いてにじまないようにする。
 
 use super::state::{
-    DisplaySettings, GRID_AUTO, GraphState, MAX_GRAPHS, OverlayMode, Source, XAXIS_AUTO,
+    DisplaySettings, GRID_AUTO, GraphState, MAX_GRAPHS, Mark, OverlayMode, Source, XAXIS_AUTO,
     file_label, graph_line_color, grid_divs, overlay_line_color, used_columns,
 };
 use super::theme;
@@ -1855,6 +1855,47 @@ pub fn draw_all_graphs(c: &mut Canvas, area: Rect, st: &DrawState, caches: &mut 
         1.0,
         theme::separator(),
     );
+}
+
+/// 目印の縦線と番号・メモ（画像の保存にも残るよう、グラフの図形と一緒に作る）
+pub fn draw_marks(c: &mut Canvas, area: Rect, st: &DrawState, marks: &[Mark]) {
+    if marks.is_empty() || st.sources.is_empty() {
+        return;
+    }
+    for gi in 0..st.graph_count {
+        let row = row_rect(area, gi, st.graphs, st.graph_count);
+        if row.height() <= 0.0 {
+            continue;
+        }
+        let Some((a, b)) = st.axis_range(gi) else {
+            continue;
+        };
+        let plot = st.plot_of(gi, row);
+        let w = plot.width().trunc();
+        if w <= 0.0 || plot.height() <= 0.0 || b <= a {
+            continue;
+        }
+        for (n, m) in marks.iter().enumerate() {
+            // 日時と行番号は値の範囲が重ならないので、種類の違う軸には出ない
+            if m.ts < a || m.ts > b {
+                continue;
+            }
+            let x = plot.left() + ((m.ts - a) / (b - a) * f64::from(w)).trunc() as f32;
+            c.dotted((x, plot.top()), (x, plot.bottom()), theme::cursor2());
+            let label = format!("{} {}", n + 1, m.memo);
+            let room = plot.right() - x - 3.0;
+            let label = fit_label(&label, room, |s| c.text_width(s, ui_font()));
+            if c.text_width(&label, ui_font()) <= room {
+                c.text(
+                    pos2(x + 3.0, plot.top() + 2.0),
+                    Align2::LEFT_TOP,
+                    &label,
+                    ui_font(),
+                    theme::cursor2(),
+                );
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------

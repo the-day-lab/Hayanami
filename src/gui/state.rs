@@ -140,6 +140,20 @@ fn shown_folder(path: &str) -> &str {
     if is_temp_dir_name(folder) { "" } else { folder }
 }
 
+/// 目印（時刻とメモ）
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    pub ts: f64,
+    pub memo: String,
+}
+
+/// 時刻の順を保って目印を足し、その位置を返す
+pub fn add_mark(marks: &mut Vec<Mark>, ts: f64, memo: String) -> usize {
+    let at = marks.partition_point(|m| m.ts <= ts);
+    marks.insert(at, Mark { ts, memo });
+    at
+}
+
 /// 重ね表示のスケール
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OverlayMode {

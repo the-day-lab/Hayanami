@@ -1,7 +1,7 @@
 //! 表示レイアウト（グラフの並びと設定）の保存・読込。
 //! ファイルの場所は利用者が選ぶ。データそのものは入れず、ファイル名と列名で選び直す
 
-use super::state::{GraphState, MAX_GRAPHS, OverlayMode, Source};
+use super::state::{GraphState, MAX_GRAPHS, Mark, OverlayMode, Source, add_mark};
 
 /// 保存するファイルの拡張子
 pub const EXTENSION: &str = "hylayout";
@@ -36,6 +36,7 @@ pub struct Layout {
     pub graphs: Vec<LayoutGraph>,
     /// 演算列（ファイル名, 列名, 式）
     pub derived: Vec<(String, String, String)>,
+    pub marks: Vec<Mark>,
 }
 
 /// 値を 1 行に収める
@@ -101,6 +102,9 @@ impl Layout {
             out.push(format!("name={}", one_line(name)));
             out.push(format!("formula={}", one_line(formula)));
         }
+        for m in &self.marks {
+            out.push(format!("mark={} {}", m.ts, one_line(&m.memo)));
+        }
         out.push(String::new());
         out.join("\r\n")
     }
@@ -134,6 +138,14 @@ impl Layout {
             let Some((key, value)) = line.split_once('=') else {
                 continue;
             };
+            // 目印はどの節の後ろにあってもよい
+            if key == "mark" {
+                let (ts, memo) = value.split_once(' ').unwrap_or((value, ""));
+                if let Some(ts) = ts.parse().ok().filter(|v: &f64| v.is_finite()) {
+                    add_mark(&mut out.marks, ts, memo.into());
+                }
+                continue;
+            }
             let number = || value.parse::<usize>().ok();
             let on = value == "1";
             if in_derived {
@@ -261,6 +273,10 @@ mod tests {
                 column: Some("temp [C] ".into()),
             }],
             derived: vec![("x.csv".into(), "p".into(), "[v]*2".into())],
+            marks: vec![Mark {
+                ts: 1234.5,
+                memo: "開始 = ここ".into(),
+            }],
             ..Layout::default()
         };
         let text = layout.to_text();

@@ -1,11 +1,11 @@
-//! 追加の道具のダイアログ（時間ずらし・表示範囲の指定・演算列）
+//! 追加の道具のダイアログ（時間ずらし・表示範囲の指定・演算列・目印）
 
 use super::app::App;
 use super::dialogs::{Modal, dialog_builder};
 use super::state::{Source, source_label};
 use super::theme;
 use egui::{ScrollArea, TextEdit, Ui, ViewportId};
-use hayanami::core::time::{format_timestamp_full_into, parse_input_time};
+use hayanami::core::time::{format_timestamp_full_into, format_timestamp_ms, parse_input_time};
 use hayanami::tr;
 
 pub fn t_shift() -> &'static str {
@@ -18,6 +18,10 @@ pub fn t_range() -> &'static str {
 
 pub fn t_derived() -> &'static str {
     tr!("演算列の追加", "Add Calculated Column")
+}
+
+pub fn t_marks() -> &'static str {
+    tr!("目印の一覧", "Marks")
 }
 
 /// ダイアログを 1 枚出す。閉じるボタン（×）か Esc で false
@@ -423,5 +427,71 @@ impl App {
             });
             keep
         })
+    }
+}
+
+impl Modal {
+    pub fn marks() -> Self {
+        Modal::Marks
+    }
+}
+
+impl App {
+    pub(super) fn marks_ui(&mut self, ctx: &egui::Context) -> bool {
+        dialog(ctx, "marks", t_marks(), (520.0, 320.0), |ui| {
+            if self.marks.is_empty() {
+                ui.label(tr!(
+                    "目印はありません。グラフを指して M キーを押すと追加できます。",
+                    "No marks. Point at a graph and press M to add one."
+                ));
+            }
+            let mut jump = None;
+            let mut delete = None;
+            ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                egui::Grid::new("mark_rows").num_columns(5).show(ui, |ui| {
+                    for (i, m) in self.marks.iter_mut().enumerate() {
+                        ui.label(format!("{}", i + 1));
+                        ui.label(format_timestamp_ms(m.ts));
+                        ui.add(
+                            TextEdit::singleline(&mut m.memo)
+                                .hint_text(tr!("メモ", "Note"))
+                                .desired_width(220.0),
+                        );
+                        if ui.button(tr!("移動", "Go")).clicked() {
+                            jump = Some(m.ts);
+                        }
+                        if ui.button(tr!("削除", "Delete")).clicked() {
+                            delete = Some(i);
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+            if let Some(ts) = jump {
+                self.show_time(ts);
+            }
+            if let Some(i) = delete {
+                self.marks.remove(i);
+            }
+            ui.add_space(8.0);
+            !ui.button(tr!("閉じる", "Close")).clicked()
+        })
+    }
+
+    /// ts が表示範囲の外にあるグラフは、幅を保って ts を中央にする
+    fn show_time(&mut self, ts: f64) {
+        for gi in 0..self.graph_count {
+            let st = self.draw_state();
+            let Some((a, b)) = st.axis_range(gi) else {
+                continue;
+            };
+            let rows = st.axis_data(gi).is_some_and(|d| d.is_row_axis());
+            if rows != (ts < 0.0) || (a..=b).contains(&ts) {
+                continue;
+            }
+            let owner = st.view_owner(gi);
+            let half = (b - a) / 2.0;
+            self.graphs[owner].set_view(ts - half, ts + half);
+        }
     }
 }

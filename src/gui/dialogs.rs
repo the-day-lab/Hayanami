@@ -70,6 +70,7 @@ pub enum Modal {
     Shift(super::tools::ShiftDlg),
     Range(super::tools::RangeDlg),
     Derived(super::tools::DerivedDlg),
+    Marks,
 }
 
 // 窓の題名（Win32 の持ち主・無効化の設定で、窓を題名で見分けるのにも使う）。
@@ -128,6 +129,7 @@ impl Modal {
             Modal::Shift(_) => vec![super::tools::t_shift()],
             Modal::Range(_) => vec![super::tools::t_range()],
             Modal::Derived(_) => vec![super::tools::t_derived()],
+            Modal::Marks => vec![super::tools::t_marks()],
         }
     }
     pub fn stats(graph_idx: usize, column: String, text: String, stats: SelectionStats) -> Self {
@@ -237,6 +239,7 @@ impl App {
                 Modal::Stats(s) => self.stats_ui(ctx, s),
                 Modal::Compare(s) => self.compare_ui(ctx, &s).then_some(Modal::Compare(s)),
                 Modal::Shift(mut s) => self.shift_ui(ctx, &mut s).then_some(Modal::Shift(s)),
+                Modal::Marks => self.marks_ui(ctx).then_some(Modal::Marks),
                 Modal::Range(mut s) => self.range_ui(ctx, &mut s).then_some(Modal::Range(s)),
                 Modal::Derived(mut s) => self.derived_ui(ctx, &mut s).then_some(Modal::Derived(s)),
             };

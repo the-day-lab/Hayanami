@@ -6,7 +6,7 @@ use super::graph::{DrawCaches, DrawState, column_count};
 use super::import::{ImportEvent, ImportManager};
 use super::layout::{self, Layout, LayoutGraph};
 use super::state::{
-    DisplaySettings, GraphState, MAX_GRAPHS, MAX_SOURCES, OUTLIER_SIGMA_DEFAULT, OverlayMode,
+    DisplaySettings, GraphState, MAX_GRAPHS, MAX_SOURCES, Mark, OUTLIER_SIGMA_DEFAULT, OverlayMode,
     Source, file_stamps, format_elapsed,
 };
 use super::subwin::{CaptureTarget, SubKind, SubWindows};
@@ -88,6 +88,8 @@ pub struct App {
     pub graphs: Vec<GraphState>,
     pub graph_count: usize,
     pub overlay_mode: OverlayMode,
+    /// 目印（時刻の順）
+    pub marks: Vec<Mark>,
     pub sync_scale: bool,
     pub sync_timescale: bool,
     pub sync_pan: bool,
@@ -169,6 +171,7 @@ impl App {
                 .collect(),
             graph_count: config.graph_count,
             overlay_mode: OverlayMode::Absolute,
+            marks: Vec::new(),
             sync_scale: false,
             sync_timescale: false,
             sync_pan: false,
@@ -642,6 +645,7 @@ impl App {
             return;
         }
         self.sources.clear();
+        self.marks.clear();
         for g in &mut self.graphs {
             g.src = None;
             g.col = None;
@@ -831,6 +835,7 @@ impl App {
             })
             .collect();
         Layout {
+            marks: self.marks.clone(),
             derived,
             graph_count: self.graph_count,
             overlay_mode: self.overlay_mode,
@@ -878,6 +883,9 @@ impl App {
                     let _ = self.add_derived(i, name, formula);
                 }
             }
+        }
+        if !layout.marks.is_empty() {
+            self.marks = layout.marks;
         }
         let mut missing = 0;
         for (i, saved) in layout.graphs.into_iter().enumerate() {
@@ -1325,6 +1333,13 @@ impl App {
                     if self.check_can_manage() {
                         self.modal = Some(Modal::derived_column());
                     }
+                }
+                if ui
+                    .button(tr!("目印の一覧 (M で追加)", "Marks (M adds)"))
+                    .clicked()
+                {
+                    ui.close();
+                    self.modal = Some(Modal::marks());
                 }
                 ui.separator();
                 for (label, forward) in [
