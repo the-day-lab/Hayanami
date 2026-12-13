@@ -651,6 +651,13 @@ impl App {
                 egui::ScrollArea::vertical()
                     .max_height(320.0)
                     .show(ui, |ui| {
+                        if ui.checkbox(&mut line, t_xy_line()).changed() {
+                            ui.close();
+                            for g in &mut self.graphs {
+                                g.xy_line = line;
+                            }
+                        }
+                        ui.separator();
                         let time = tr!("時刻（標準）", "Time (default)");
                         if ui.radio(current == Some(None), time).clicked() {
                             ui.close();
@@ -661,13 +668,6 @@ impl App {
                             if ui.radio(on, name).clicked() {
                                 ui.close();
                                 self.set_all_x_axis(Some(name));
-                            }
-                        }
-                        ui.separator();
-                        if ui.checkbox(&mut line, t_xy_line()).changed() {
-                            ui.close();
-                            for g in &mut self.graphs {
-                                g.xy_line = line;
                             }
                         }
                     });
