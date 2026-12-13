@@ -275,8 +275,15 @@ fn axis_label_w(text: &str) -> f32 {
 }
 
 /// 「自動」の横軸。詳しい書式から順に、区切りが 2 つ以上入るものを選ぶ。
-/// 戻り値は（書式, 区切りの数）。区切りが 0 なら中央に 1 つだけ出す
-fn auto_axis(t_min: f64, t_max: f64, plot_w: f32, max_divs: i32) -> (&'static str, i32) {
+/// 戻り値は（書式, 区切りの数）。区切りが 0 なら中央に 1 つだけ出す。
+/// 1 区切りが `ms_below` ミリ秒より短くなる時は、ミリ秒まで出す書式にする
+fn auto_axis(
+    t_min: f64,
+    t_max: f64,
+    plot_w: f32,
+    max_divs: i32,
+    ms_below: f64,
+) -> (&'static str, i32) {
     const DAY_MS: f64 = 86_400_000.0;
     const TEN_MIN_MS: f64 = 600_000.0;
     let span = t_max - t_min;
@@ -288,11 +295,21 @@ fn auto_axis(t_min: f64, t_max: f64, plot_w: f32, max_divs: i32) -> (&'static st
         &["%#m/%#d %#H:%M:%S", "%#H:%M:%S", "%M:%S"]
     };
     let fit = |f: &str| (plot_w / axis_label_w(&format_timestamp_axis(t_max, f))) as i32;
-    let fmt = candidates
-        .iter()
-        .find(|f| fit(f) >= 2)
-        .unwrap_or(&candidates[candidates.len() - 1]);
-    (fmt, fit(fmt).clamp(0, max_divs.max(0)))
+    let pick = |candidates: &[&'static str]| {
+        let fmt = candidates
+            .iter()
+            .copied()
+            .find(|f| fit(f) >= 2)
+            .unwrap_or(candidates[candidates.len() - 1]);
+        (fmt, fit(fmt).clamp(0, max_divs.max(0)))
+    };
+    let (fmt, divs) = pick(candidates);
+    if divs > 0 && span < f64::from(divs) * ms_below {
+        let (fmt, divs) = pick(&["%#m/%#d %#H:%M:%S.%f", "%#H:%M:%S.%f", "%M:%S.%f"]);
+        // 1 区切りを 1ms より細かくしない（同じ時刻が並ばないようにする）
+        return (fmt, divs.min(span as i32));
+    }
+    (fmt, divs)
 }
 
 /// 目盛りの本数が「自動」のときに空ける、区切りの最小の幅と高さ
@@ -1130,7 +1147,13 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     let auto = st.settings.xaxis_format == XAXIS_AUTO;
     let (fmt, x_divs) = if auto {
         let max_divs = grid_divs(st.grid_x, gr.width(), AUTO_X_SPACING);
-        let (fmt, divs) = auto_axis(t_min, t_max, gr.width(), max_divs);
+        // 「自動」の本数はきりのいい時刻に置くので、間隔が 0.5 秒以下の時だけ 1 秒を割る
+        let ms_below = if st.grid_x == GRID_AUTO {
+            500.0
+        } else {
+            1000.0
+        };
+        let (fmt, divs) = auto_axis(t_min, t_max, gr.width(), max_divs, ms_below);
         (fmt, divs.min(auto_divs(fmt)))
     } else {
         let fmt = st.settings.xaxis_format.as_str();
@@ -1958,10 +1981,13 @@ mod axis_tests {
         let t = 1_700_000_000_000.0;
         let hour = 3_600_000.0;
         // 広ければ日付と秒まで、狭ければ時と分だけ
-        assert_eq!(auto_axis(t, t + hour, 900.0, 5), ("%#m/%#d %#H:%M:%S", 5));
-        assert_eq!(auto_axis(t, t + hour, 130.0, 5), ("%#H:%M:%S", 2));
-        assert_eq!(auto_axis(t, t + hour, 64.0, 5), ("%#H:%M", 1));
-        assert_eq!(auto_axis(t, t + hour, 30.0, 5), ("%#H:%M", 0));
+        assert_eq!(
+            auto_axis(t, t + hour, 900.0, 5, 500.0),
+            ("%#m/%#d %#H:%M:%S", 5)
+        );
+        assert_eq!(auto_axis(t, t + hour, 130.0, 5, 500.0), ("%#H:%M:%S", 2));
+        assert_eq!(auto_axis(t, t + hour, 64.0, 5, 500.0), ("%#H:%M", 1));
+        assert_eq!(auto_axis(t, t + hour, 30.0, 5, 500.0), ("%#H:%M", 0));
     }
 }
 
@@ -2411,5 +2437,26 @@ mod tests {
             let new = data(0.0, &[v, v, v]);
             assert_eq!(cached_movavg(&mut slot, &new, 0, 2)[2], v, "{i} 回目");
         }
+    }
+    #[test]
+    fn auto_axis_shows_milliseconds_below_a_second() {
+        let t = 1_700_000_000_000.0;
+        // 区切りが 0.5 秒以下になる幅では、同じ秒が並ぶのでミリ秒まで出す
+        assert_eq!(
+            auto_axis(t, t + 1_200.0, 1300.0, 16, 500.0).0,
+            "%#m/%#d %#H:%M:%S.%f"
+        );
+        // 1 秒ずつ区切れる幅では出さない
+        assert_eq!(
+            auto_axis(t, t + 60_000.0, 1300.0, 16, 500.0).0,
+            "%#m/%#d %#H:%M:%S"
+        );
+        // 本数を指定して等分する時は、区切りが 1 秒未満なら出す
+        assert_eq!(
+            auto_axis(t, t + 4_000.0, 1300.0, 5, 1000.0).0,
+            "%#m/%#d %#H:%M:%S.%f"
+        );
+        // 1ms より細かくは区切らない（同じ時刻が並ばないようにする）
+        assert_eq!(auto_axis(t, t + 1.0, 1300.0, 16, 500.0).1, 1);
     }
 }
