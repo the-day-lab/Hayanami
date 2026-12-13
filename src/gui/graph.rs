@@ -1601,7 +1601,7 @@ fn cut_middle(chars: &[char], keep: usize) -> String {
 }
 
 /// 名前を幅 avail に合わせる。入らなければ真ん中を「…」にする
-fn fit_label(label: &str, avail: f32, width: impl Fn(&str) -> f32) -> String {
+pub(super) fn fit_label(label: &str, avail: f32, width: impl Fn(&str) -> f32) -> String {
     if width(label) <= avail {
         return label.to_string();
     }

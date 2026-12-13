@@ -5,6 +5,7 @@
 use super::app::{App, CaptureAction};
 use super::dialogs::T_STATS;
 use super::graph::AUTO_Y_SPACING;
+use super::graph::fit_label;
 use super::graph::frac_px;
 use super::graph::ui_font;
 use super::platform;
@@ -859,6 +860,13 @@ fn axis_labels(
         };
         p.text(pos2(lx, py), Align2::LEFT_CENTER, s, f.clone(), c);
     }
+    // 長い列名は、左右にはみ出さないようにプロットの幅に縮める
+    let width = |s: &str| {
+        p.layout_no_wrap(s.to_string(), f.clone(), theme::text())
+            .size()
+            .x
+    };
+    let title = fit_label(title, area.width(), width);
     p.text(
         pos2(area.center().x, area.bottom() + 16.0),
         Align2::CENTER_TOP,
@@ -1231,5 +1239,54 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
             StrokeKind::Inside,
         );
         p.galley(rect.min + vec2(6.0, 6.0), galley, Color32::BLACK);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn axis_title_stays_inside_the_plot_with_a_long_name() {
+        let ctx = egui::Context::default();
+        // 1 回目でフォントが使える
+        ctx.run_ui(Default::default(), |_| {})
+            .textures_delta
+            .clear();
+        let area = Rect::from_min_size(pos2(80.0, 10.0), vec2(300.0, 200.0));
+        let title = format!("CH001{}_END", "0".repeat(200));
+        let none = || AxisTicks {
+            at: Vec::new(),
+            nice: true,
+        };
+        let ticks = Ticks {
+            x: none(),
+            y: none(),
+        };
+        let mid = |v: f64| v.to_string();
+        let axis = || AxisText {
+            lo: "",
+            hi: "",
+            mid: &mid,
+        };
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            axis_labels(ui.painter(), area, &ticks, axis(), axis(), "", &title);
+        });
+        out.textures_delta.clear();
+        let texts: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 1, "{texts:?}");
+        let (text, r) = &texts[0];
+        assert!(
+            r.left() >= area.left() && r.right() <= area.right(),
+            "{text} が枠の外 ({r:?})"
+        );
+        assert!(text.starts_with("CH") && text.contains('…') && text.ends_with("_END"));
     }
 }
