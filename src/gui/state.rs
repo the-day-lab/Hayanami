@@ -211,11 +211,19 @@ impl GraphState {
         (w >= 2).then_some(w as usize)
     }
 
-    /// 固定した Y 範囲（下限と上限の両方が入っているときだけ）
-    pub fn y_fixed(&self) -> Option<(f64, f64)> {
-        let lo = Self::parse_number(&self.ymin_text)?;
-        let hi = Self::parse_number(&self.ymax_text)?;
-        (lo < hi).then_some((lo, hi))
+    /// 自動の Y 範囲 auto に、入力された下限・上限を当てはめた範囲（片方だけでもよい）。
+    /// 片方の値が自動の範囲の外にあるときは、もう片方は自動の幅だけ離す
+    pub fn y_bounds(&self, auto: (f64, f64)) -> (f64, f64) {
+        let number = |s: &str| Self::parse_number(s).filter(|v| v.is_finite());
+        let width = Some(auto.1 - auto.0).filter(|w| *w > 0.0).unwrap_or(1.0);
+        match (number(&self.ymin_text), number(&self.ymax_text)) {
+            (Some(lo), Some(hi)) if lo < hi => (lo, hi),
+            (Some(lo), None) if lo < auto.1 => (lo, auto.1),
+            (Some(lo), None) => (lo, lo + width),
+            (None, Some(hi)) if auto.0 < hi => (auto.0, hi),
+            (None, Some(hi)) => (hi - width, hi),
+            _ => auto,
+        }
     }
 
     /// 「グラフ 1 は常に表示」を含めた可視判定

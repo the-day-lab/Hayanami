@@ -492,15 +492,16 @@ impl DrawState<'_> {
                 .is_some_and(|to| self.graphs[to].is_visible(to))
     }
 
-    /// 絶対値統一で重ねる線の Y 範囲（ti は重ね先）。固定していればその範囲、
-    /// なければ重ね先と重ねた線を合わせた範囲
+    /// 絶対値統一で重ねる線の Y 範囲（ti は重ね先）。重ね先と重ねた線を合わせた範囲に、
+    /// 重ね先の下限・上限の入力を当てはめる（幅がないときは None）
     fn absolute_scale(&self, ti: usize) -> Option<(f64, f64)> {
-        self.graphs[ti].y_fixed().or_else(|| {
-            let lines = std::iter::once(ti)
-                .chain(self.overlays_on(ti))
-                .filter_map(|gi| self.data_col(gi));
-            union_range(lines.map(|(d, c)| (&**d, c)))
-        })
+        std::iter::once(ti)
+            .chain(self.overlays_on(ti))
+            .filter_map(|gi| self.data_col(gi))
+            .map(|(d, c)| d.raw_min_max(c))
+            .reduce(merge_range)
+            .map(|r| self.graphs[ti].y_bounds(r))
+            .filter(|(lo, hi)| lo < hi)
     }
 
     /// 表示範囲の先（forward）か手前で、しきい値を超える最初の点。戻り値は（時刻, 表示幅）
@@ -527,11 +528,13 @@ impl DrawState<'_> {
         (1..self.graph_count).filter(move |&oi| self.overlay_target(oi) == Some(ti))
     }
 
-    /// グラフ gi の Y 範囲（手動固定 > 重ね表示 > 中央値基準）
+    /// グラフ gi の Y 範囲（下限・上限の入力 > 重ね表示 > 中央値基準）
     pub fn y_range(&self, gi: usize) -> (f64, f64) {
-        if let Some(r) = self.graphs[gi].y_fixed() {
-            return r;
-        }
+        self.graphs[gi].y_bounds(self.auto_y_range(gi))
+    }
+
+    /// 下限・上限の入力がないときの Y 範囲
+    fn auto_y_range(&self, gi: usize) -> (f64, f64) {
         let Some((d, c)) = self.data_col(gi) else {
             return (-1.0, 1.0);
         };
@@ -571,8 +574,13 @@ impl DrawState<'_> {
 fn union_range<'a>(lines: impl Iterator<Item = (&'a LogData, usize)>) -> Option<(f64, f64)> {
     lines
         .map(|(d, c)| d.raw_min_max(c))
-        .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
+        .reduce(merge_range)
         .filter(|(lo, hi)| lo < hi)
+}
+
+/// 2 つの（最小, 最大）を合わせる
+fn merge_range((a, b): (f64, f64), (c, d): (f64, f64)) -> (f64, f64) {
+    (a.min(c), b.max(d))
 }
 
 // ------------------------------------------------------------
@@ -1962,6 +1970,30 @@ mod tests {
         graphs[0].ymax_text = "1000".into();
         let st = state(&sources, &graphs, &settings);
         assert_eq!(st.absolute_scale(0), Some((0.0, 1000.0)));
+    }
+
+    #[test]
+    fn one_sided_y_range_keeps_the_other_side_automatic() {
+        let (sources, mut graphs) = merged(0.0);
+        let settings = DisplaySettings::default();
+        let (lo, hi) = state(&sources, &graphs, &settings).y_range(0);
+        graphs[0].ymin_text = (lo - 9.0).to_string();
+        assert_eq!(
+            state(&sources, &graphs, &settings).y_range(0),
+            (lo - 9.0, hi)
+        );
+        graphs[0].ymin_text.clear();
+        graphs[0].ymax_text = (hi + 9.0).to_string();
+        assert_eq!(
+            state(&sources, &graphs, &settings).y_range(0),
+            (lo, hi + 9.0)
+        );
+        // 自動の範囲より外の値だけを入れたときは、自動の幅を保つ
+        graphs[0].ymax_text = (lo - 100.0).to_string();
+        assert_eq!(
+            state(&sources, &graphs, &settings).y_range(0),
+            (lo - 100.0 - (hi - lo), lo - 100.0)
+        );
     }
 
     #[test]
