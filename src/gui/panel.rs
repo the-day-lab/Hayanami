@@ -320,7 +320,7 @@ impl App {
             });
             if src_changed {
                 g.src = src;
-                g.col = None;
+                (g.col, g.x_col) = (None, None);
                 if let Some(d) = src
                     .and_then(|s| sources.get(s))
                     .and_then(|s| s.data.as_ref())

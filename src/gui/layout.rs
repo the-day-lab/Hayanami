@@ -16,6 +16,8 @@ pub struct LayoutGraph {
     /// ソースの番号とファイル名
     pub source: Option<(usize, String)>,
     pub column: Option<String>,
+    /// 横軸にしていた列（時刻なら None）
+    pub x_column: Option<String>,
 }
 
 /// レイアウト全体
@@ -81,6 +83,9 @@ impl Layout {
             }
             if let Some(c) = &g.column {
                 put("column", &one_line(c));
+            }
+            if let Some(c) = &g.x_column {
+                put("xcolumn", &one_line(c));
             }
             let s = &g.state;
             put("height", &s.height_ratio.to_string());
@@ -193,6 +198,7 @@ impl Layout {
                             }
                         }
                         "column" => g.column = Some(value.into()),
+                        "xcolumn" => g.x_column = Some(value.into()),
                         "height" => {
                             s.height_ratio = value
                                 .parse()
@@ -273,6 +279,7 @@ mod tests {
                 },
                 source: Some((1, "a=b.csv".into())),
                 column: Some("temp [C] ".into()),
+                x_column: Some("time [s]".into()),
             }],
             derived: vec![("x.csv".into(), "p".into(), "[v]*2".into())],
             marks: vec![Mark {

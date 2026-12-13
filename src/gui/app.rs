@@ -457,10 +457,11 @@ impl App {
                 continue;
             }
             // 列の並びが変わっても、同じ名前の列を選び続ける
-            g.col = g
-                .col
-                .and_then(|c| old.names.get(c))
-                .and_then(|name| new.names.iter().position(|n| n == name));
+            let same_name = |c: Option<usize>| {
+                c.and_then(|c| old.names.get(c))
+                    .and_then(|name| new.names.iter().position(|n| n == name))
+            };
+            (g.col, g.x_col) = (same_name(g.col), same_name(g.x_col));
             if let Some((end, delta)) = grown
                 && self.follow
                 && g.view_max > g.view_min
@@ -532,7 +533,7 @@ impl App {
                         .find(|g| g.src.is_none())
                     {
                         g.src = Some(idx);
-                        g.col = None;
+                        (g.col, g.x_col) = (None, None);
                     }
                 }
                 self.subs.sources_changed();
@@ -581,7 +582,7 @@ impl App {
             if let Some(old) = g.src {
                 g.src = old_to_new.get(old).copied().flatten();
                 if g.src.is_none() {
-                    g.col = None;
+                    (g.col, g.x_col) = (None, None);
                 }
             }
         }
@@ -686,7 +687,7 @@ impl App {
         self.marks.clear();
         for g in &mut self.graphs {
             g.src = None;
-            g.col = None;
+            (g.col, g.x_col) = (None, None);
             g.set_view(0.0, 0.0);
         }
         self.draw_caches = DrawCaches::default();
@@ -859,6 +860,7 @@ impl App {
                         .zip(data)
                         .map(|(i, d)| (i, d.display_name().to_string())),
                     column: g.col.zip(data).and_then(|(c, d)| d.names.get(c).cloned()),
+                    x_column: g.x_col.zip(data).and_then(|(c, d)| d.names.get(c).cloned()),
                 }
             })
             .collect();
@@ -931,9 +933,14 @@ impl App {
             if saved.column.is_some() && col.is_none() {
                 missing += 1;
             }
+            let x_col = saved.x_column.as_ref().and_then(|name| {
+                let data = self.sources.get(src?)?.data.as_ref()?;
+                data.names.iter().position(|n| n == name)
+            });
             self.graphs[i] = GraphState {
                 src,
                 col,
+                x_col,
                 ..saved.state
             };
         }

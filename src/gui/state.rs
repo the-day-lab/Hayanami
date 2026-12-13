@@ -224,6 +224,8 @@ impl Default for DisplaySettings {
 pub struct GraphState {
     pub src: Option<usize>,
     pub col: Option<usize>,
+    /// 横軸にする列（同じデータの列）。None は時刻。指定すると XY 表示
+    pub x_col: Option<usize>,
     /// 表示範囲（ms）。max <= min は「データ全体」
     pub view_min: f64,
     pub view_max: f64,
@@ -252,6 +254,7 @@ impl Default for GraphState {
         Self {
             src: None,
             col: None,
+            x_col: None,
             view_min: 0.0,
             view_max: 0.0,
             height_ratio: 1.0,

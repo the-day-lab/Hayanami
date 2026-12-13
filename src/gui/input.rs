@@ -295,6 +295,10 @@ impl App {
     /// 指定位置（グラフ幅に対する割合）を中心に factor 倍ズームする
     fn apply_zoom(&mut self, zoom_gi: usize, ratio: f64, factor: f64) {
         let zoom_gi = self.draw_state().view_owner(zoom_gi);
+        // XY 表示の上では、時刻の拡大・移動をしない
+        if self.draw_state().xy(zoom_gi).is_some() {
+            return;
+        }
         let range = |s: &Self, gi: usize| s.draw_state().range_with_fallback(gi);
         if self.sync_time {
             if let Some(r) = range(self, zoom_gi) {
@@ -355,6 +359,9 @@ impl App {
     /// 画面の位置が指す時刻（グラフの枠の外は None）
     fn time_at(&self, p: Pos2) -> Option<f64> {
         let gi = self.graph_at(p);
+        if self.draw_state().xy(gi).is_some() {
+            return None;
+        }
         let plot = self.plot_area(gi);
         let (a, b) = self.draw_state().axis_range(gi)?;
         let ratio = self.plot_ratio(gi, p.x)?;
@@ -416,6 +423,9 @@ impl App {
                     let dir = if key == Key::ArrowLeft { 1.0 } else { -1.0 };
                     let (tgi, _) = self.target_from_mouse();
                     let tgi = self.draw_state().view_owner(tgi);
+                    if self.draw_state().xy(tgi).is_some() {
+                        continue;
+                    }
                     if self.sync_time {
                         if let Some((a, b)) = self.draw_state().range_with_fallback(tgi) {
                             let dt = (b - a) * KEY_PAN_STEP_RATIO * dir;
@@ -540,6 +550,7 @@ impl App {
                 ui.close();
             }
         }
+        self.x_axis_menu(ui, gi);
         ui.separator();
         if ui
             .button(tr!("全体を表示 (Home)", "Show All (Home)"))
@@ -560,6 +571,44 @@ impl App {
             ui.close();
             self.request_capture(CaptureTarget::Main, CaptureAction::Png, self.graph_area);
         }
+    }
+
+    /// 横軸の選択（時刻か、同じデータの列。列を選ぶと XY 表示）
+    fn x_axis_menu(&mut self, ui: &mut Ui, gi: usize) {
+        if gi >= self.graph_count {
+            return;
+        }
+        let st = self.draw_state();
+        let Some((data, _)) = st.data_col(gi) else {
+            return;
+        };
+        let (data, allowed) = (data.clone(), st.xy_allowed(gi));
+        let x_col = &mut self.graphs[gi].x_col;
+        let title = tr!(
+            format!("グラフ{} の横軸", gi + 1),
+            format!("X axis (Graph {})", gi + 1)
+        );
+        ui.add_enabled_ui(allowed, |ui| {
+            ui.menu_button(title, |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        let time = tr!("時刻（標準）", "Time (default)");
+                        let mut chosen = ui.radio_value(x_col, None, time).clicked();
+                        for (c, name) in data.names.iter().enumerate() {
+                            chosen |= ui.radio_value(x_col, Some(c), name).clicked();
+                        }
+                        if chosen {
+                            ui.close();
+                        }
+                    });
+            });
+        })
+        .response
+        .on_disabled_hover_text(tr!(
+            "重ね表示中のグラフは、時刻の横軸だけです",
+            "Merged graphs always use the time axis"
+        ));
     }
 
     /// グラフ領域（描画と操作）
@@ -706,17 +755,25 @@ impl App {
             } else {
                 Vec::new()
             };
-            if let Some(m) = self.mouse {
+            if let Some(m) = self.mouse
+                && st.xy(self.graph_at(m)).is_none()
+            {
                 // 別の列の行には、同じ相対位置の縦線を引く
                 let mrow = self.row_of(self.graph_at(m));
-                for &(row, plot) in &plots {
+                for (_, &(row, plot)) in plots
+                    .iter()
+                    .enumerate()
+                    .filter(|(gi, _)| st.xy(*gi).is_none())
+                {
                     let x = row.left() + (m.x - mrow.left());
                     graph::draw_crosshair(&painter, plot, x);
                 }
             }
             if let Some(c2) = self.cursor2 {
                 for (gi, &(_, plot)) in plots.iter().enumerate() {
-                    if let Some((a, b)) = st.axis_range(gi) {
+                    if let Some((a, b)) = st.axis_range(gi)
+                        && st.xy(gi).is_none()
+                    {
                         let pw = plot.width().trunc();
                         let cx = plot.left() + ((c2 - a) / (b - a) * f64::from(pw)).trunc() as f32;
                         graph::draw_cursor2(&painter, plot, cx);
@@ -797,11 +854,13 @@ impl App {
                     .map(|gi| st.range_with_fallback(gi))
                     .collect();
                 let gi = st.view_owner(self.graph_at(p));
-                self.drag = Some(PanDrag {
-                    start_x: p.x,
-                    gi,
-                    start,
-                });
+                if st.xy(gi).is_none() {
+                    self.drag = Some(PanDrag {
+                        start_x: p.x,
+                        gi,
+                        start,
+                    });
+                }
             }
         }
         if let (Some(rz), Some(p)) = (&self.resize, pointer) {
@@ -863,7 +922,11 @@ impl App {
         if resp.drag_started_by(PointerButton::Secondary)
             && let Some(p) = press_origin
         {
-            self.right_drag = Some((self.graph_at(p), p, p));
+            let gi = self.graph_at(p);
+            // 範囲の統計は時刻の横軸が前提
+            if self.draw_state().xy(gi).is_none() {
+                self.right_drag = Some((gi, p, p));
+            }
         }
         if self.modal.is_none()
             && let (Some((gi, a, _)), Some(p)) = (self.right_drag, pointer)
@@ -889,6 +952,7 @@ impl App {
                 // 枠の外で押しても基準点は置かない（データの範囲にない時刻になるため）
                 let st = self.draw_state();
                 if let Some((a, b)) = st.axis_range(gi)
+                    && st.xy(gi).is_none()
                     && plot.contains(p)
                     && pw > 0.0
                 {

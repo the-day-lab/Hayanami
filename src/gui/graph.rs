@@ -437,6 +437,18 @@ impl DrawState<'_> {
         (c < d.column_count()).then_some((d, c))
     }
 
+    /// 重ね表示に関係しているグラフは、時刻の横軸で描く（XY 表示にできない）
+    pub fn xy_allowed(&self, gi: usize) -> bool {
+        self.overlay_target(gi).is_none() && self.overlays_on(gi).next().is_none()
+    }
+
+    /// XY 表示のグラフのデータ・横軸の列・縦軸の列
+    pub fn xy(&self, gi: usize) -> Option<(&Arc<LogData>, usize, usize)> {
+        let (d, y) = self.data_col(gi)?;
+        let x = self.graphs[gi].x_col.filter(|&x| x < d.column_count())?;
+        self.xy_allowed(gi).then_some((d, x, y))
+    }
+
     /// グラフ gi の横軸の基準になるデータ。自分の列がないときは、重ねた線を先に見る
     pub fn axis_data(&self, gi: usize) -> Option<&Arc<LogData>> {
         self.data_col(gi)
@@ -643,7 +655,8 @@ impl DrawState<'_> {
     /// 表示範囲の先（forward）か手前で、しきい値を超える最初の点。戻り値は（時刻, 表示幅）
     pub fn next_breach(&self, gi: usize, forward: bool) -> Option<(f64, f64)> {
         let (upper, lower) = self.thresholds(gi);
-        if upper.is_none() && lower.is_none() {
+        // XY 表示には、移動先になる時刻の横軸がない
+        if (upper.is_none() && lower.is_none()) || self.xy(gi).is_some() {
             return None;
         }
         let (d, col) = self.data_col(gi)?;
@@ -1326,6 +1339,11 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         );
     }
 
+    if let Some((data, x, y)) = st.xy(gi) {
+        draw_xy(c, rect, gr, st, gi, (data, x, y), (v_min, v_max));
+        return;
+    }
+
     // X 軸の目盛り線とラベル
     // 本数が「自動」なら、時刻の文字が詰まらない間隔にする
     let auto_divs = |fmt: &str| {
@@ -1527,6 +1545,101 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     }
 }
 
+/// XY 表示の中身（横軸の目盛り・点・しきい値・見出し）。枠の縦軸は呼び出し側が描いている。
+/// 点は、表示範囲（時刻）に入る行だけを打つ
+fn draw_xy(
+    c: &mut Canvas,
+    rect: Rect,
+    gr: Rect,
+    st: &DrawState,
+    gi: usize,
+    (data, x, y): (&Arc<LogData>, usize, usize),
+    (v_min, v_max): (f64, f64),
+) {
+    // 横軸の範囲は列全体。表示する時間帯を変えても、軸は動かない
+    let (mut lo, mut hi) = data.raw_min_max(x);
+    if hi <= lo || !(hi - lo).is_finite() {
+        (lo, hi) = (lo - 1.0, lo + 1.0);
+    }
+    let gw = gr.width().trunc();
+    let divs = grid_divs(st.grid_x, gr.width(), XY_X_SPACING);
+    for f in tick_fracs(st.grid_x, lo, hi, divs) {
+        let px = frac_px(gw as i32, f);
+        let at = gr.left() + px as f32;
+        if px > 0 && px < gw as i32 {
+            c.dotted((at, gr.top() + 1.0), (at, gr.bottom() - 1.0), theme::grid());
+        }
+        let r = Rect::from_min_max(
+            pos2(at - 65.0, gr.bottom() + 8.0),
+            pos2(at + 65.0, rect.bottom()),
+        );
+        let text = fmt_g(lo + f * (hi - lo), 6);
+        c.text_in(r, Align2::CENTER_TOP, &text, ui_font(), theme::axis_label());
+    }
+    c.frame(gr, theme::graph_border());
+
+    let log = st.graphs[gi].log_y;
+    let (y_lo, y_hi) = (scaled(v_min, log), scaled(v_max, log));
+    let gh = gr.height().trunc();
+    if y_hi > y_lo {
+        // 同じ画素に重なる点は 1 回だけ打つ（点が多くても描く量が画面の大きさで収まる）
+        let columns = (gw / XY_DOT) as usize + 1;
+        let rows = (gh / XY_DOT) as usize + 1;
+        let mut dots = vec![false; columns * rows];
+        let (a, b) = st.effective_range(gi).unwrap_or((0.0, 0.0));
+        for i in data.lower_bound(a)..data.upper_bound(b) {
+            let fx = (data.cols[x][i] - lo) / (hi - lo);
+            let fy = (scaled(data.cols[y][i], log) - y_lo) / (y_hi - y_lo);
+            // 欠損値（NaN）もここで外れる
+            if (0.0..=1.0).contains(&fx) && (0.0..=1.0).contains(&fy) {
+                let cx = (fx as f32 * gw / XY_DOT) as usize;
+                let cy = (fy as f32 * gh / XY_DOT) as usize;
+                dots[cy * columns + cx] = true;
+            }
+        }
+        let color = graph_line_color(st.settings, st.graphs[gi].color);
+        for (n, _) in dots.iter().enumerate().filter(|(_, on)| **on) {
+            let center = pos2(
+                gr.left() + (n % columns) as f32 * XY_DOT,
+                gr.bottom() - (n / columns) as f32 * XY_DOT,
+            );
+            let dot = Rect::from_center_size(center, vec2(XY_DOT, XY_DOT));
+            c.fill(dot.intersect(gr), color);
+        }
+    }
+
+    let (upper, lower) = st.thresholds(gi);
+    for th in [upper, lower].into_iter().flatten() {
+        if th >= v_min && th <= v_max && y_hi > y_lo {
+            let line = to_screen_y(scaled(th, log), y_lo, y_hi - y_lo, gr);
+            c.dotted((gr.left(), line), (gr.right(), line), theme::threshold());
+        }
+    }
+
+    let lr = legend_area(rect, gr);
+    let label = tr!(
+        format!(
+            "グラフ{}  {}（横軸: {}）",
+            gi + 1,
+            data.names[y],
+            data.names[x]
+        ),
+        format!("Graph {}  {} (X: {})", gi + 1, data.names[y], data.names[x])
+    );
+    let label = fit_label(&label, lr.width(), |s| c.text_width(s, ui_font()));
+    c.text_in(lr, Align2::LEFT_CENTER, &label, ui_font(), theme::label());
+    let left = lr.left() + c.text_width(&label, ui_font()) + 10.0;
+    let file = file_label(st.sources, data);
+    if let Some(s) = fit_file_name(&file, lr.right() - left, |s| c.text_width(s, ui_font())) {
+        let r = Rect::from_min_max(pos2(left, lr.top()), lr.right_bottom());
+        c.text_in(r, Align2::LEFT_CENTER, &s, ui_font(), theme::axis_label());
+    }
+}
+
+/// XY 表示の点の大きさと、横軸の目盛りを「自動」にするときの区切りの最小幅
+const XY_DOT: f32 = 2.0;
+const XY_X_SPACING: f32 = 90.0;
+
 /// 見出しの置き場所。波形と重ならないよう、プロット領域の上の余白に置く
 fn legend_area(row: Rect, gr: Rect) -> Rect {
     Rect::from_min_max(
@@ -1544,6 +1657,10 @@ struct LegendEntry {
 
 /// グラフ gi に 2 本以上の意味の違う線があるときの説明（自分、重ねた線、差分）。1 本だけなら空
 fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
+    // XY 表示は見出しを自分で描き、差分も重ねない
+    if st.xy(gi).is_some() {
+        return Vec::new();
+    }
     // 線が自分の 1 本だけなら見出しは作らない（毎フレーム呼ぶので、名前を組み立てる前に返す）
     if st.data_col(gi).is_some()
         && st.overlays_on(gi).next().is_none()
@@ -1948,7 +2065,7 @@ pub fn draw_marks(c: &mut Canvas, area: Rect, st: &DrawState, marks: &[Mark]) {
         if row.height() <= 0.0 {
             continue;
         }
-        let Some((a, b)) = st.axis_range(gi) else {
+        let Some((a, b)) = st.axis_range(gi).filter(|_| st.xy(gi).is_none()) else {
             continue;
         };
         let plot = st.plot_of(gi, row);
@@ -2046,7 +2163,8 @@ pub fn tooltip_text(st: &DrawState, area: Rect, mouse: Pos2, cursor2: Option<f64
     let plot_left = plot.left();
     let plot_w = plot.width().trunc();
     // 枠の外は、データの範囲にない時刻になるので出さない
-    if plot_w <= 0.0 || area.height() <= 0.0 || !plot.contains(mouse) {
+    // XY 表示のグラフの上は、横位置が時刻ではない
+    if plot_w <= 0.0 || area.height() <= 0.0 || !plot.contains(mouse) || st.xy(hovered).is_some() {
         return None;
     }
     let rel_x = (mouse.x - plot_left).trunc();
@@ -2327,6 +2445,21 @@ mod tests {
                 assert_eq!(bins(d.blocks(0)), bins(&[]));
             }
         }
+    }
+
+    #[test]
+    fn xy_view_is_off_while_the_graph_is_merged() {
+        let (sources, mut graphs) = merged(1_000_000.0);
+        let settings = DisplaySettings::default();
+        graphs[0].x_col = Some(0);
+        graphs[1].x_col = Some(0);
+        assert!(state(&sources, &graphs, &settings).xy(0).is_none());
+        assert!(state(&sources, &graphs, &settings).xy(1).is_none());
+        graphs[1].overlay = false;
+        assert!(state(&sources, &graphs, &settings).xy(0).is_some());
+        // 列がなくなったときは時刻の横軸
+        graphs[0].x_col = Some(99);
+        assert!(state(&sources, &graphs, &settings).xy(0).is_none());
     }
 
     #[test]
