@@ -327,7 +327,9 @@ fn frac_px(len: i32, frac: f64) -> i32 {
 /// 時刻の書式で区別できる最小の間隔（ミリ秒）。同じ文字の目盛りが並ばないようにする
 fn label_step_ms(fmt: &str) -> f64 {
     let has = |specs: &[&str]| specs.iter().any(|s| fmt.contains(s));
-    if has(&["%S", "%#S", "%X", "%c"]) {
+    if has(&["%f", "%#f"]) {
+        1.0
+    } else if has(&["%S", "%#S", "%X", "%c"]) {
         1000.0
     } else if has(&["%M", "%#M"]) {
         60_000.0

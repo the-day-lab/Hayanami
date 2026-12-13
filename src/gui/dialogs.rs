@@ -900,5 +900,6 @@ fn now_tm() -> Tm {
         sec: s,
         wday: 0,
         yday: 0,
+        msec: 0,
     })
 }

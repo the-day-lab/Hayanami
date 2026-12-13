@@ -78,6 +78,7 @@ pub struct Tm {
     pub sec: i64,
     pub wday: i64, // 0=日曜
     pub yday: i64, // 0〜365
+    pub msec: i64, // 0〜999（C の struct tm にはない。%f 用）
 }
 
 /// 通算秒 → Tm（C の localtime 相当。負の値は None）
@@ -97,6 +98,7 @@ pub fn secs_to_tm(secs: i64) -> Option<Tm> {
         sec: rem % 60,
         wday: (days + 4).rem_euclid(7), // 1970-01-01 は木曜
         yday: days - days_from_civil(year, 1, 1),
+        msec: 0,
     })
 }
 
@@ -246,7 +248,7 @@ pub fn format_timestamp_axis(ts_ms: f64, fmt: &str) -> String {
         return ts_to_row(ts_ms).to_string();
     }
     match split_ms(ts_ms) {
-        Some((tm, _)) => strftime(fmt, &tm),
+        Some((tm, msec)) => strftime(fmt, &Tm { msec, ..tm }),
         None => "--/--".to_string(),
     }
 }
@@ -279,7 +281,8 @@ const MON_FULL: [&str; 12] = [
     "December",
 ];
 
-/// MSVC の strftime 相当（"C" ロケール）。`%#m` のように # を付けると先頭の 0 を省く
+/// MSVC の strftime 相当（"C" ロケール）。`%#m` のように # を付けると先頭の 0 を省く。
+/// `%f` は独自の指定子で、ミリ秒の 3 桁（# を付けても 0 を省かない）
 pub fn strftime(fmt: &str, tm: &Tm) -> String {
     let mut out = String::new();
     let mut chars = fmt.chars().peekable();
@@ -315,6 +318,7 @@ pub fn strftime(fmt: &str, tm: &Tm) -> String {
             'I' => out.push_str(&num(hour12, 2)),
             'M' => out.push_str(&num(tm.min, 2)),
             'S' => out.push_str(&num(tm.sec, 2)),
+            'f' => out.push_str(&format!("{:03}", tm.msec)),
             'j' => out.push_str(&num(tm.yday + 1, 3)),
             'w' => out.push_str(&tm.wday.to_string()),
             'p' => out.push_str(if tm.hour < 12 { "AM" } else { "PM" }),
@@ -392,6 +396,14 @@ mod tests {
         assert_eq!(strftime("%Y/%#m/%#d %#H:%M:%S", &tm), "2026/9/4 3:05:07");
         assert_eq!(strftime("%M:%S", &tm), "05:07");
         assert_eq!(strftime("%a %b %j %%", &tm), "Fri Sep 247 %");
+    }
+
+    #[test]
+    fn millisecond_specifier() {
+        let ms = parse_datetime_to_ms(b"2026/09/04 03:05:07.042");
+        assert_eq!(format_timestamp_axis(ms, "%#H:%M:%S.%f"), "3:05:07.042");
+        // 桁数は常に 3 桁（# を付けても 0 を省かない）
+        assert_eq!(format_timestamp_axis(ms, "%S.%#f"), "07.042");
     }
 
     #[test]

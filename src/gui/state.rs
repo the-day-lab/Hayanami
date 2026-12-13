@@ -36,13 +36,15 @@ pub const XAXIS_FORMAT_DEFAULT: &str = "%#m/%#d %#H:%M:%S";
 /// グラフの幅と表示期間に合わせて書式と目盛りの本数を選ぶ指定（既定）
 pub const XAXIS_AUTO: &str = "auto";
 /// X 軸書式のプリセット（表示名, 書式）
-pub const XAXIS_PRESETS: [(&str, &str); 6] = [
+pub const XAXIS_PRESETS: [(&str, &str); 8] = [
     ("自動（幅に合わせる）", XAXIS_AUTO),
     ("yyyy/m/d h:mm:ss", "%Y/%#m/%#d %#H:%M:%S"),
     ("m/d h:mm:ss", XAXIS_FORMAT_DEFAULT),
     ("d h:mm:ss", "%#d %#H:%M:%S"),
     ("h:mm:ss", "%#H:%M:%S"),
     ("mm:ss", "%M:%S"),
+    ("h:mm:ss.000（ミリ秒）", "%#H:%M:%S.%f"),
+    ("mm:ss.000（ミリ秒）", "%M:%S.%f"),
 ];
 
 /// 読み込み済み（または読み込み中）のソース 1 つ
