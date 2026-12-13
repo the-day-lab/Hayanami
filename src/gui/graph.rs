@@ -457,6 +457,20 @@ impl DrawState<'_> {
         r
     }
 
+    /// 重ねた線の見出しの上にマウスがあるとき、線ごとの説明の全文（1 行に 1 本）
+    pub fn legend_tip(&self, area: Rect, mouse: Pos2) -> Option<String> {
+        let gi = graph_index_at(area, mouse, self.graphs, self.graph_count);
+        let row = row_rect(area, gi, self.graphs, self.graph_count);
+        if !legend_area(row, self.plot_of(gi, row)).contains(mouse) {
+            return None;
+        }
+        let lines: Vec<String> = legend_entries(self, gi)
+            .iter()
+            .map(LegendEntry::text)
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
     /// 見出しの項目と行分け。描画欄が低くなりすぎるグラフは段を増やさない
     fn legend_layout(
         &self,
@@ -1094,11 +1108,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         }
     }
 
-    // 波形と重ならないよう、プロット領域の上の余白に置く
-    let lr = Rect::from_min_max(
-        pos2(gr.left() + LEGEND_PAD, rect.top()),
-        pos2(gr.right() - LEGEND_PAD, gr.top() - 1.0),
-    );
+    let lr = legend_area(rect, gr);
     let (legend, lines) = st.legend_layout(gi, rect.height(), gr.width());
     if !legend.is_empty() {
         let size = vec2(lr.width(), lr.height() / lines.len() as f32);
@@ -1121,6 +1131,14 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         let r = Rect::from_min_max(pos2(left, lr.top()), lr.right_bottom());
         c.text_in(r, Align2::LEFT_CENTER, &s, ui_font(), theme::axis_label());
     }
+}
+
+/// 見出しの置き場所。波形と重ならないよう、プロット領域の上の余白に置く
+fn legend_area(row: Rect, gr: Rect) -> Rect {
+    Rect::from_min_max(
+        pos2(gr.left() + LEGEND_PAD, row.top()),
+        pos2(gr.right() - LEGEND_PAD, gr.top() - 1.0),
+    )
 }
 
 /// 見出しに並べる 1 本の線の説明
@@ -1994,6 +2012,24 @@ mod tests {
             state(&sources, &graphs, &settings).y_range(0),
             (lo - 100.0 - (hi - lo), lo - 100.0)
         );
+    }
+
+    #[test]
+    fn hovering_the_legend_shows_every_line_in_full() {
+        let (sources, graphs) = merged(0.0);
+        let settings = DisplaySettings::default();
+        let st = state(&sources, &graphs, &settings);
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0));
+        let row = row_rect(area, 0, &graphs, st.graph_count);
+        let gr = st.plot_of(0, row);
+        let want: Vec<String> = legend_entries(&st, 0)
+            .iter()
+            .map(LegendEntry::text)
+            .collect();
+        assert_eq!(want.len(), 2);
+        let tip = st.legend_tip(area, pos2(gr.center().x, gr.top() - 3.0));
+        assert_eq!(tip, Some(want.join("\n")));
+        assert_eq!(st.legend_tip(area, gr.center()), None);
     }
 
     #[test]

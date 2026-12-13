@@ -590,7 +590,10 @@ impl App {
                 }
             }
             if let Some(m) = self.mouse
-                && let Some(tip) = graph::tooltip_text(&st, area, m, self.cursor2)
+                // 見出しの上では線の説明の全文、それ以外では指している時刻と値
+                && let Some(tip) = st
+                    .legend_tip(area, m)
+                    .or_else(|| graph::tooltip_text(&st, area, m, self.cursor2))
             {
                 // 左パネルの上にはみ出してもよいよう、最前面の層に描く
                 let layer =

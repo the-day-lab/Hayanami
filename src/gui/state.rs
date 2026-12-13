@@ -43,23 +43,45 @@ pub fn source_label(sources: &[Source], i: usize) -> String {
     }
 }
 
-/// ファイル名。同じ名前の別のソースがあるときは、見分けられるようにフォルダ名を付ける
+/// ファイル名。同じ名前の別のソースがあるときは、見分けられるようにフォルダ名を付ける。
+/// フォルダ名まで同じときは、2 つ目以降に番号を付ける
 pub fn file_label(sources: &[Source], path: &str) -> String {
     let name = text::base_name(path);
-    let shared = sources
-        .iter()
-        .filter_map(|s| s.data.as_ref())
-        .any(|d| d.filepath != path && d.display_name().to_lowercase() == name.to_lowercase());
+    let lower = name.to_lowercase();
+    let same_name = |d: &LogData| d.filepath != path && d.display_name().to_lowercase() == lower;
+    let mut loaded = sources.iter().filter_map(|s| s.data.as_deref());
+    if !loaded.clone().any(same_name) {
+        return name.to_string();
+    }
+    let folder = shown_folder(path);
+    let key = folder.to_lowercase();
+    // 自分より前にある、同じ表示になるソースの数
+    let before = loaded
+        .by_ref()
+        .take_while(|d| d.filepath != path)
+        .filter(|d| same_name(d) && shown_folder(&d.filepath).to_lowercase() == key)
+        .count();
+    let number = if before > 0 {
+        format!("({})", before + 1)
+    } else {
+        String::new()
+    };
+    match (folder.is_empty(), number.is_empty()) {
+        (false, _) => format!("{folder}{number}\\{name}"),
+        (true, false) => format!("{number} {name}"),
+        (true, true) => name.to_string(),
+    }
+}
+
+/// 表示に使うフォルダ名。ZIP を展開した一時フォルダ（Hayanami_ と 16 進 8 桁）の名前は、
+/// 見ても分からないので使わない（空を返す）
+fn shown_folder(path: &str) -> &str {
+    let name = text::base_name(path);
     let folder = text::base_name(path[..path.len() - name.len()].trim_end_matches(['\\', '/']));
-    // ZIP を展開した一時フォルダ（Hayanami_ と 16 進 8 桁）の名前は、見ても分からないので付けない
     let temp = folder
         .strip_prefix("Hayanami_")
         .is_some_and(|id| id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()));
-    if shared && !folder.is_empty() && !temp {
-        format!("{folder}\\{name}")
-    } else {
-        name.to_string()
-    }
+    if temp { "" } else { folder }
 }
 
 /// 重ね表示のスケール
@@ -459,6 +481,19 @@ mod tests {
         ];
         assert_eq!(source_label(&s, 0), "t.csv");
         assert_eq!(source_label(&s, 1), r"Hayanami_data\t.csv");
+        // フォルダ名まで同じときは、2 つ目以降に番号を付ける
+        let s = [
+            source(r"C:\a\data\t.csv"),
+            source(r"C:\b\Data\t.csv"),
+            source(r"C:\c\data\t.csv"),
+            source(r"C:\tmp\Hayanami_0A1B2C3D\u.csv"),
+            source(r"C:\tmp\Hayanami_4E5F6A7B\u.csv"),
+        ];
+        assert_eq!(source_label(&s, 0), r"data\t.csv");
+        assert_eq!(source_label(&s, 1), r"Data(2)\t.csv");
+        assert_eq!(source_label(&s, 2), r"data(3)\t.csv");
+        assert_eq!(source_label(&s, 3), "u.csv");
+        assert_eq!(source_label(&s, 4), "(2) u.csv");
     }
 
     #[test]
