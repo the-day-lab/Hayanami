@@ -289,6 +289,7 @@ impl App {
 
     /// 指定位置（グラフ幅に対する割合）を中心に factor 倍ズームする
     fn apply_zoom(&mut self, zoom_gi: usize, ratio: f64, factor: f64) {
+        let zoom_gi = self.draw_state().view_owner(zoom_gi);
         let range = |s: &Self, gi: usize| s.draw_state().range_with_fallback(gi);
         if self.sync_time {
             if let Some(r) = range(self, zoom_gi) {
@@ -388,6 +389,7 @@ impl App {
                     // マウスの左ドラッグと同じ向き（←キー＝波形が左へ）
                     let dir = if key == Key::ArrowLeft { 1.0 } else { -1.0 };
                     let (tgi, _) = self.target_from_mouse();
+                    let tgi = self.draw_state().view_owner(tgi);
                     if self.sync_time {
                         if let Some((a, b)) = self.draw_state().range_with_fallback(tgi) {
                             let dt = (b - a) * KEY_PAN_STEP_RATIO * dir;
@@ -662,9 +664,10 @@ impl App {
                 let start = (0..self.graph_count)
                     .map(|gi| st.range_with_fallback(gi))
                     .collect();
+                let gi = st.view_owner(self.graph_at(p));
                 self.drag = Some(PanDrag {
                     start_x: p.x,
-                    gi: self.graph_at(p),
+                    gi,
                     start,
                 });
             }

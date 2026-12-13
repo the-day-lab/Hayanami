@@ -501,6 +501,15 @@ impl DrawState<'_> {
         }
     }
 
+    /// グラフ gi の横軸を動かす操作を受けるグラフ。列がないグラフの横軸は重ねた線の範囲なので、
+    /// その線のグラフが表示中なら、そちらを動かす（非表示なら、重ね先の操作に付いてくる）
+    pub fn view_owner(&self, gi: usize) -> usize {
+        match (self.data_col(gi), self.first_overlaid(gi)) {
+            (None, Some(oi)) if self.graphs[oi].is_visible(oi) => oi,
+            _ => gi,
+        }
+    }
+
     /// 差分(A-B)を描くときの (A, B)。描くのはグラフ 1 だけ
     fn diff_pair(&self) -> Option<(SeriesRef<'_>, SeriesRef<'_>)> {
         let ok = self.diff_enabled
@@ -2313,6 +2322,20 @@ mod tests {
         }
         assert!(super::super::state::merge_graph(&mut graphs, 1, 0));
         (sources, graphs)
+    }
+
+    #[test]
+    fn unselected_graph_moves_the_visible_line_it_mirrors() {
+        let (sources, mut graphs) = merged(1_000_000.0);
+        let settings = DisplaySettings::default();
+        graphs[0].col = None;
+        // 合体（重ねた側は非表示）では、自分の範囲を動かすと重ねた線が付いてくる
+        assert_eq!(state(&sources, &graphs, &settings).view_owner(0), 0);
+        // 重ねた側も表示している時は、横軸はそちらの範囲なので、そちらを動かす
+        graphs[1].visible = true;
+        let st = state(&sources, &graphs, &settings);
+        assert_eq!(st.view_owner(0), 1);
+        assert_eq!(st.view_owner(1), 1);
     }
 
     #[test]
