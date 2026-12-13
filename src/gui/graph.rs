@@ -1410,6 +1410,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     if let Some(to) = st.overlay_target(gi) {
         label += &format!("（G{}に重ね）", to + 1);
     }
+    let label = fit_label(&label, lr.width(), |s| c.text_width(s, ui_font()));
     c.text_in(lr, Align2::LEFT_CENTER, &label, ui_font(), theme::label());
     // 後ろに、薄い色でファイル名を添える
     let left = lr.left() + c.text_width(&label, ui_font()) + 10.0;
@@ -1582,16 +1583,40 @@ fn fit_file_name(name: &str, avail: f32, width: impl Fn(&str) -> f32) -> Option<
     let (stem, ext) = chars.split_at(dot.unwrap_or(chars.len()));
     let ext: String = ext.iter().collect();
     let ext_len = chars.len() - stem.len();
-    // n は残す文字数（拡張子を含む）。拡張子以外は前後に半分ずつ、奇数なら後ろを 1 文字多く
+    // n は残す文字数（拡張子を含む）
     ((ext_len + 2).max(4)..chars.len())
         .rev()
         .map(|n| {
             let rest = n - ext_len;
-            let head: String = stem[..rest / 2].iter().collect();
-            let tail: String = stem[stem.len() - rest.div_ceil(2)..].iter().collect();
-            format!("- {head}…{tail}{ext}")
+            format!("- {}{ext}", cut_middle(stem, rest))
         })
         .find(|s| width(s) <= avail)
+}
+
+/// keep 文字だけ残して、真ん中を「…」にする。前後に半分ずつ、奇数なら後ろを 1 文字多く
+fn cut_middle(chars: &[char], keep: usize) -> String {
+    let head = &chars[..keep / 2];
+    let tail = &chars[chars.len() - keep.div_ceil(2)..];
+    head.iter().chain(&['…']).chain(tail).collect()
+}
+
+/// 名前を幅 avail に合わせる。入らなければ真ん中を「…」にする
+fn fit_label(label: &str, avail: f32, width: impl Fn(&str) -> f32) -> String {
+    if width(label) <= avail {
+        return label.to_string();
+    }
+    let chars: Vec<char> = label.chars().collect();
+    // 残せる文字数を二分探索する（長い列名で、毎回 1 文字ずつ測らない）
+    let (mut fits, mut over) = (0, chars.len());
+    while fits + 1 < over {
+        let mid = (fits + over) / 2;
+        if width(&cut_middle(&chars, mid)) <= avail {
+            fits = mid;
+        } else {
+            over = mid;
+        }
+    }
+    cut_middle(&chars, fits)
 }
 
 /// グラフ ti へ他のグラフを重ねて描く
@@ -1944,16 +1969,10 @@ pub fn draw_tooltip(p: &Painter, client: Rect, mouse: Pos2, tip: &Tip) {
         .iter()
         .map(|s| text(s, theme::axis_label()))
         .collect();
-    let rows: Vec<_> = tip
+    let values: Vec<_> = tip
         .rows
         .iter()
-        .map(|r| {
-            (
-                r.color,
-                text(&r.label, theme::text()),
-                text(&r.value, theme::text()),
-            )
-        })
+        .map(|r| text(&r.value, theme::text()))
         .collect();
     // 色の印がある行が 1 つでもあれば、全部の行の名前を同じ位置にそろえる
     let mark_w = if tip.rows.iter().any(|r| r.color.is_some()) {
@@ -1962,13 +1981,24 @@ pub fn draw_tooltip(p: &Painter, client: Rect, mouse: Pos2, tip: &Tip) {
         0.0
     };
     let max = |w: &mut dyn Iterator<Item = f32>| w.fold(0.0, f32::max);
-    let label_w = max(&mut rows.iter().map(|r| r.1.size().x));
-    let value_w = max(&mut rows.iter().map(|r| r.2.size().x));
+    let value_w = max(&mut values.iter().map(|g| g.size().x));
     let value_col = if value_w > 0.0 {
         TIP_VALUE_GAP + value_w
     } else {
         0.0
     };
+    // 長い名前は、値が窓の外へ出ない幅に縮める
+    let label_max = client.width() - TIP_PAD.x * 2.0 - mark_w - value_col;
+    let rows: Vec<_> = tip
+        .rows
+        .iter()
+        .zip(values)
+        .map(|(r, value)| {
+            let label = fit_label(&r.label, label_max, |s| text(s, theme::text()).size().x);
+            (r.color, text(&label, theme::text()), value)
+        })
+        .collect();
+    let label_w = max(&mut rows.iter().map(|r| r.1.size().x));
     let inner_w = max(&mut head.iter().map(|g| g.size().x)).max(mark_w + label_w + value_col);
     let rule_h = if head.is_empty() || rows.is_empty() {
         0.0
@@ -2045,7 +2075,7 @@ pub fn draw_tooltip(p: &Painter, client: Rect, mouse: Pos2, tip: &Tip) {
 
 #[cfg(test)]
 mod axis_tests {
-    use super::{auto_axis, fit_file_name};
+    use super::{auto_axis, fit_file_name, fit_label};
 
     #[test]
     fn file_name_is_shortened_to_fit() {
@@ -2066,6 +2096,15 @@ mod axis_tests {
             fit_file_name("測定データ_02.csv", 12.0, w).as_deref(),
             Some("- 測定…_02.csv")
         );
+    }
+
+    #[test]
+    fn long_label_is_cut_in_the_middle() {
+        let w = |s: &str| s.chars().count() as f32;
+        assert_eq!(fit_label("G1 volt", 7.0, w), "G1 volt");
+        assert_eq!(fit_label("G1 CH00100000(G2)", 12.0, w), "G1 CH…00(G2)");
+        assert_eq!(fit_label("温度センサー_01", 6.0, w), "温度…_01");
+        assert_eq!(fit_label("abc", 0.5, w), "…");
     }
 
     #[test]
@@ -2403,6 +2442,38 @@ mod tests {
             ctx
         });
         &CTX
+    }
+
+    #[test]
+    fn tooltip_keeps_the_value_inside_the_window_with_a_long_name() {
+        let client = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 200.0));
+        let tip = Tip {
+            head: Vec::new(),
+            rows: vec![TipRow {
+                color: Some(Color32::BLACK),
+                label: format!("G1 CH001{}", "0".repeat(200)),
+                value: "95.9".to_string(),
+            }],
+        };
+        let mut out = test_ctx().run_ui(Default::default(), |ui| {
+            let p = ui.painter().with_clip_rect(client);
+            draw_tooltip(&p, client, pos2(150.0, 100.0), &tip);
+        });
+        out.textures_delta.clear();
+        let texts: Vec<(String, f32)> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Text(t) => Some((t.galley.text().to_string(), t.pos.x + t.galley.size().x)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        for (text, right) in &texts {
+            assert!(*right <= client.right(), "{text} が窓の外 ({right})");
+        }
+        assert!(texts[0].0.contains('…'), "{texts:?}");
+        assert!(texts[0].0.starts_with("G1 CH") && texts[0].0.ends_with('0'));
     }
 
     /// 0〜100 秒のグラフ 1 に、非表示にして重ねたグラフ 2（t0 から同じ長さ）
