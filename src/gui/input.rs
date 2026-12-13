@@ -595,13 +595,14 @@ impl App {
                 egui::ScrollArea::vertical()
                     .max_height(320.0)
                     .show(ui, |ui| {
+                        // 列が多くてもすぐ届くよう、線の切り替えは一番上に置く
+                        let mut chosen = ui.checkbox(line, t_xy_line()).changed();
+                        ui.separator();
                         let time = tr!("時刻（標準）", "Time (default)");
-                        let mut chosen = ui.radio_value(x_col, None, time).clicked();
+                        chosen |= ui.radio_value(x_col, None, time).clicked();
                         for (c, name) in data.names.iter().enumerate() {
                             chosen |= ui.radio_value(x_col, Some(c), name).clicked();
                         }
-                        ui.separator();
-                        chosen |= ui.checkbox(line, t_xy_line()).changed();
                         if chosen {
                             ui.close();
                         }
