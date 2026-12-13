@@ -4,6 +4,7 @@ use super::config::{self, Config, LanguageMode};
 use super::dialogs::Modal;
 use super::graph::{DrawCaches, DrawState, column_count};
 use super::import::{ImportEvent, ImportManager};
+use super::layout::{self, Layout, LayoutGraph};
 use super::state::{
     DisplaySettings, GraphState, MAX_GRAPHS, MAX_SOURCES, OUTLIER_SIGMA_DEFAULT, OverlayMode,
     Source, file_stamps, format_elapsed,
@@ -141,6 +142,8 @@ pub struct App {
     pub follow: bool,
     /// 最後にファイルを調べた時刻
     follow_checked: std::time::Instant,
+    /// レイアウトの保存（真）・読込（偽）が選ばれた（ファイル選択は ui の最後で開く）
+    layout_request: Option<bool>,
     /// 起動時の位置合わせが済んだか
     placed: bool,
     /// 表示言語の選び方（設定ファイルに保存する）
@@ -205,6 +208,7 @@ impl App {
             open_requested: false,
             follow: false,
             follow_checked: std::time::Instant::now(),
+            layout_request: None,
             placed: false,
             language: config.language,
             window: config.window,
@@ -774,6 +778,121 @@ impl App {
     }
 
     // ------------------------------------------------------------
+    // レイアウト
+    // ------------------------------------------------------------
+
+    /// 今のレイアウト
+    fn layout(&self) -> Layout {
+        let graphs = self.graphs[..self.graph_count]
+            .iter()
+            .map(|g| {
+                let data = g.src.and_then(|i| self.sources.get(i)?.data.as_ref());
+                LayoutGraph {
+                    state: g.clone(),
+                    source: g
+                        .src
+                        .zip(data)
+                        .map(|(i, d)| (i, d.display_name().to_string())),
+                    column: g.col.zip(data).and_then(|(c, d)| d.names.get(c).cloned()),
+                }
+            })
+            .collect();
+        Layout {
+            graph_count: self.graph_count,
+            overlay_mode: self.overlay_mode,
+            sync_scale: self.sync_scale,
+            sync_timescale: self.sync_timescale,
+            sync_pan: self.sync_pan,
+            sync_time: self.sync_time,
+            grid_x: self.grid_x,
+            grid_y: self.grid_y,
+            sigma_text: self.sigma_text.clone(),
+            diff_enabled: self.diff_enabled,
+            diff_a: self.diff_a,
+            diff_b: self.diff_b,
+            graphs,
+        }
+    }
+
+    /// レイアウトを当てはめる。データが見つからなかったグラフは未選択にする
+    fn apply_layout(&mut self, layout: Layout) -> usize {
+        self.graph_count = layout.graph_count;
+        self.overlay_mode = layout.overlay_mode;
+        self.sync_scale = layout.sync_scale;
+        self.sync_timescale = layout.sync_timescale;
+        self.sync_pan = layout.sync_pan;
+        self.sync_time = layout.sync_time;
+        self.grid_x = layout.grid_x;
+        self.grid_y = layout.grid_y;
+        if let Ok(v) = layout.sigma_text.trim().parse::<f64>()
+            && v >= 0.0
+        {
+            self.outlier_sigma = v;
+            self.sigma_text = layout.sigma_text.clone();
+        }
+        self.diff_enabled = layout.diff_enabled;
+        self.diff_a = layout.diff_a;
+        self.diff_b = layout.diff_b;
+        let mut missing = 0;
+        for (i, saved) in layout.graphs.into_iter().enumerate() {
+            let (src, col) = layout::resolve(&self.sources, &saved);
+            if saved.column.is_some() && col.is_none() {
+                missing += 1;
+            }
+            self.graphs[i] = GraphState {
+                src,
+                col,
+                ..saved.state
+            };
+        }
+        // 先頭のグラフは常に表示で、左の列、ほかへ重ねない
+        self.graphs[0].visible = true;
+        self.graphs[0].overlay = false;
+        self.graphs[0].column = 0;
+        self.reset_view();
+        if self.sync_time {
+            self.sync_all_to_top();
+        }
+        missing
+    }
+
+    fn save_layout(&mut self, path: &std::path::Path) {
+        match std::fs::write(path, self.layout().to_text()) {
+            Ok(()) => {
+                self.status = tr!("レイアウトを保存しました", "Layout saved").to_string();
+            }
+            Err(e) => platform::warn(&tr!(
+                format!("レイアウトを保存できませんでした。\n{e}"),
+                format!("Could not save the layout.\n{e}")
+            )),
+        }
+    }
+
+    fn load_layout(&mut self, path: &std::path::Path) {
+        let Some(layout) = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| Layout::parse(&t))
+        else {
+            platform::warn(tr!(
+                "レイアウトのファイルを読み込めませんでした。",
+                "Could not read the layout file."
+            ));
+            return;
+        };
+        let missing = self.apply_layout(layout);
+        self.status = if missing == 0 {
+            tr!("レイアウトを読み込みました", "Layout loaded").to_string()
+        } else {
+            tr!(
+                format!(
+                    "レイアウトを読み込みました（{missing} 個のグラフは該当する列がありません）"
+                ),
+                format!("Layout loaded ({missing} graph(s) have no matching column)")
+            )
+        };
+    }
+
+    // ------------------------------------------------------------
     // 画像（BMP・PDF・クリップボード）
     // ------------------------------------------------------------
 
@@ -1120,6 +1239,16 @@ impl App {
                     self.request_capture(CaptureTarget::Main, CaptureAction::Pdf, self.graph_area);
                 }
                 ui.separator();
+                for (label, save) in [
+                    (tr!("レイアウトを保存", "Save layout"), true),
+                    (tr!("レイアウトを読み込む", "Load layout"), false),
+                ] {
+                    if ui.button(label).clicked() {
+                        ui.close();
+                        self.layout_request = Some(save);
+                    }
+                }
+                ui.separator();
                 if ui.button(tr!("終了(X)", "Exit (X)")).clicked() {
                     ui.close();
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1387,6 +1516,15 @@ impl eframe::App for App {
         if std::mem::take(&mut self.open_requested) {
             let files = platform::open_file_dialog(frame);
             self.load_paths(files);
+        }
+        if let Some(save) = self.layout_request.take() {
+            if save {
+                if let Some(path) = platform::save_layout_dialog(frame) {
+                    self.save_layout(&path);
+                }
+            } else if let Some(path) = platform::open_layout_dialog(frame) {
+                self.load_layout(&path);
+            }
         }
         // メッセージは最後に描く（このフレームで積まれたものもすぐ出す）
         msgbox::show(&ctx);

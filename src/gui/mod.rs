@@ -7,6 +7,7 @@ pub mod help_text;
 pub mod icon;
 pub mod import;
 pub mod input;
+pub mod layout;
 pub mod msgbox;
 pub mod panel;
 pub mod platform;

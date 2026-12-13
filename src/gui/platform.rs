@@ -124,6 +124,25 @@ pub fn open_file_dialog(parent: &eframe::Frame) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// レイアウトの保存先を選ぶ。キャンセル時は None
+pub fn save_layout_dialog(parent: &eframe::Frame) -> Option<PathBuf> {
+    layout_dialog(parent)
+        .set_file_name(format!("layout.{}", super::layout::EXTENSION))
+        .save_file()
+}
+
+/// 読み込むレイアウトを選ぶ。キャンセル時は None
+pub fn open_layout_dialog(parent: &eframe::Frame) -> Option<PathBuf> {
+    layout_dialog(parent).pick_file()
+}
+
+fn layout_dialog(parent: &eframe::Frame) -> rfd::FileDialog {
+    rfd::FileDialog::new().set_parent(parent).add_filter(
+        tr!("Hayanami レイアウト", "Hayanami layout"),
+        &[super::layout::EXTENSION],
+    )
+}
+
 /// テキストをクリップボードへ
 pub fn clipboard_set_text(text: &str) -> bool {
     arboard::Clipboard::new()
