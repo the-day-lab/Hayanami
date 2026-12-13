@@ -6,6 +6,7 @@
 //! `take_answer` で受け取って続きを行う。
 //!
 
+use hayanami::tr;
 use std::collections::VecDeque;
 use std::sync::{Mutex, MutexGuard};
 
@@ -157,7 +158,13 @@ pub fn show(ctx: &egui::Context) {
     let builder = super::dialogs::centered_builder(ctx, id, &title, w, h, false);
     let (esc, ids): (Answer, &[(&str, Answer)]) = match buttons {
         Buttons::Ok => (Answer::Ok, &[("OK", Answer::Ok)]),
-        Buttons::YesNo => (Answer::No, &[("はい", Answer::Yes), ("いいえ", Answer::No)]),
+        Buttons::YesNo => (
+            Answer::No,
+            &[
+                (tr!("はい", "Yes"), Answer::Yes),
+                (tr!("いいえ", "No"), Answer::No),
+            ],
+        ),
     };
     let enter = ids[0].1;
     let mut answer: Option<Answer> = None;

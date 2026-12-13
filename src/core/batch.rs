@@ -7,6 +7,7 @@ use super::export::{ExportBlock, ExportProgress, write_blocks};
 use super::grouping::{MAX_SOURCES, group_files};
 use super::parser::parse_files;
 use super::scan::{expand_paths, extract_zip_loadable};
+use crate::tr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -63,7 +64,9 @@ pub fn export_all(out: &str, inputs: &[String]) -> Result<(), String> {
             return Err(e);
         }
         if blocks.is_empty() {
-            return Err("出力対象のデータがありません".to_string());
+            return Err(
+                tr!("出力対象のデータがありません", "There is no data to export").to_string(),
+            );
         }
         let f = std::fs::File::create(out).map_err(|e| e.to_string())?;
         let mut w = std::io::BufWriter::with_capacity(1 << 20, f);

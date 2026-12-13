@@ -3,6 +3,7 @@
 //! 日時は「現地時刻をそのまま UTC とみなした通算ミリ秒」で持つ。取り込みと表示の両方で
 //! 同じ扱いにするため、画面・出力ファイルの日時文字列は入力と一致する
 
+use crate::tr;
 // ------------------------------------------------------------
 // 行番号軸（日時の列がない CSV）
 // ------------------------------------------------------------
@@ -213,7 +214,10 @@ fn split_ms(ts_ms: f64) -> Option<(Tm, i64)> {
 /// "MM/DD HH:MM:SS.mmm"
 pub fn format_timestamp_ms(ts_ms: f64) -> String {
     if is_row_ts(ts_ms) {
-        return format!("{}行目", ts_to_row(ts_ms));
+        return tr!(
+            format!("{}行目", ts_to_row(ts_ms)),
+            format!("Row {}", ts_to_row(ts_ms))
+        );
     }
     match split_ms(ts_ms) {
         Some((tm, ms)) => format!(

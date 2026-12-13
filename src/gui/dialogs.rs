@@ -7,7 +7,7 @@
 use super::app::{App, CaptureAction, Confirm};
 use super::state::{
     ColorPreset, DisplaySettings, MAX_SOURCES, PALETTE, XAXIS_AUTO, XAXIS_FORMAT_DEFAULT,
-    XAXIS_PRESETS, source_label,
+    source_label, xaxis_presets,
 };
 use super::subwin::CaptureTarget;
 use super::theme::{self, ThemeMode};
@@ -20,6 +20,7 @@ use hayanami::core::stats::{
 };
 use hayanami::core::text::{atoi, base_name, encode_cp932};
 use hayanami::core::time::{Tm, days_from_civil, secs_to_tm, strftime};
+use hayanami::tr;
 use std::collections::BTreeSet;
 
 /// データ整理ダイアログの状態
@@ -73,11 +74,21 @@ pub enum Modal {
 // 題名を直に書いたり Modal を通さずに出したりすると、win32::sync_owned_windows が見分けられず、
 // 窓はメイン画面より手前には出るが、開いている間もメイン画面を操作できてしまう
 // （Modal に種類を足して titles を書き忘れた場合は、match が網羅されずビルドが止まる）
-const T_DATA_MANAGE: &str = "データ整理";
-const T_REORDER: &str = "結合順の確認";
-const T_DISPLAY: &str = "表示設定";
-pub(super) const T_STATS: &str = "統計情報";
-const T_COMPARE: &str = "区間A/B比較統計";
+fn t_data_manage() -> &'static str {
+    tr!("データ整理", "Data Management")
+}
+fn t_reorder() -> &'static str {
+    tr!("結合順の確認", "Merge Order")
+}
+fn t_display() -> &'static str {
+    tr!("表示設定", "Display Settings")
+}
+pub(super) fn t_stats() -> &'static str {
+    tr!("統計情報", "Statistics")
+}
+fn t_compare() -> &'static str {
+    tr!("区間A/B比較統計", "A/B Range Comparison")
+}
 
 impl DataManage {
     /// 選択を外す（ソースを消して番号がずれたとき）
@@ -106,11 +117,11 @@ impl Modal {
     /// 開いているモーダルの題名（下から順。データ整理で結合順の確認を出していればその 2 つ）
     pub fn titles(&self) -> Vec<&'static str> {
         match self {
-            Modal::DataManage(s) if s.reorder.is_some() => vec![T_DATA_MANAGE, T_REORDER],
-            Modal::DataManage(_) => vec![T_DATA_MANAGE],
-            Modal::DisplaySettings(_) => vec![T_DISPLAY],
-            Modal::Stats(_) => vec![T_STATS],
-            Modal::Compare(_) => vec![T_COMPARE],
+            Modal::DataManage(s) if s.reorder.is_some() => vec![t_data_manage(), t_reorder()],
+            Modal::DataManage(_) => vec![t_data_manage()],
+            Modal::DisplaySettings(_) => vec![t_display()],
+            Modal::Stats(_) => vec![t_stats()],
+            Modal::Compare(_) => vec![t_compare()],
         }
     }
     pub fn stats(graph_idx: usize, column: String, text: String, stats: SelectionStats) -> Self {
@@ -240,7 +251,7 @@ impl App {
         let builder = dialog_builder(
             ctx,
             ViewportId::from_hash_of("data_manage"),
-            T_DATA_MANAGE,
+            t_data_manage(),
             480.0,
             360.0,
             false,
@@ -255,7 +266,10 @@ impl App {
                 .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(8.0))
                 .show(ui, |ui| {
                     ui.add_enabled_ui(!in_reorder, |ui| {
-                        ui.label("読み込み済みデータ（複数選択可）");
+                        ui.label(tr!(
+                            "読み込み済みデータ（複数選択可）",
+                            "Loaded data (multiple selection)"
+                        ));
                         let avail = ui.available_size();
                         let list_w = avail.x - 8.0 - 90.0;
                         let list_h = avail.y - 8.0 - 30.0;
@@ -299,14 +313,20 @@ impl App {
                                 });
                             ui.vertical(|ui| {
                                 if ui
-                                    .add_sized([90.0, 28.0], egui::Button::new("結合"))
+                                    .add_sized(
+                                        [90.0, 28.0],
+                                        egui::Button::new(tr!("結合", "Merge")),
+                                    )
                                     .clicked()
                                 {
                                     self.dm_merge(s);
                                 }
                                 ui.add_space(8.0);
                                 if ui
-                                    .add_sized([90.0, 28.0], egui::Button::new("削除"))
+                                    .add_sized(
+                                        [90.0, 28.0],
+                                        egui::Button::new(tr!("削除", "Delete")),
+                                    )
                                     .clicked()
                                 {
                                     self.dm_delete(s);
@@ -315,7 +335,10 @@ impl App {
                         });
                         ui.add_space(8.0);
                         if ui
-                            .add_sized([ui.available_width(), 30.0], egui::Button::new("閉じる"))
+                            .add_sized(
+                                [ui.available_width(), 30.0],
+                                egui::Button::new(tr!("閉じる", "Close")),
+                            )
                             .clicked()
                         {
                             open = false;
@@ -331,12 +354,21 @@ impl App {
 
     fn dm_delete(&mut self, s: &mut DataManage) {
         if s.selected.is_empty() {
-            platform::warn("削除するデータを1つ以上選択してください。");
+            platform::warn(tr!(
+                "削除するデータを1つ以上選択してください。",
+                "Select at least one data item to delete."
+            ));
             return;
         }
-        let msg = format!(
-            "選択した{}件のデータを一覧から削除します。よろしいですか？",
-            s.selected.len()
+        let msg = tr!(
+            format!(
+                "選択した{}件のデータを一覧から削除します。よろしいですか？",
+                s.selected.len()
+            ),
+            format!(
+                "Remove the {} selected item(s) from the list?",
+                s.selected.len()
+            )
         );
         // 答えは確認を閉じたフレームで App::poll_confirm が受け取り、「はい」なら消して選択を外す
         let idx: Vec<usize> = s.selected.iter().copied().collect();
@@ -346,7 +378,10 @@ impl App {
 
     fn dm_merge(&mut self, s: &mut DataManage) {
         if s.selected.len() < 2 {
-            platform::warn("結合するデータを2つ以上選択してください。");
+            platform::warn(tr!(
+                "結合するデータを2つ以上選択してください。",
+                "Select at least two data items to merge."
+            ));
             return;
         }
         let idx: Vec<usize> = s.selected.iter().copied().collect();
@@ -355,16 +390,18 @@ impl App {
             .map(|&i| self.sources.get(i).and_then(|x| x.data.clone()))
             .collect();
         if datas.iter().any(Option::is_none) {
-            platform::warn(
+            platform::warn(tr!(
                 "読込中のデータが含まれているため結合できません。\n読込完了後に再度お試しください。",
-            );
+                "Cannot merge because some data is still loading.\nTry again after loading finishes."
+            ));
             return;
         }
         let datas: Vec<_> = datas.into_iter().flatten().collect();
         if datas[1..].iter().any(|d| !columns_match(&datas[0], d)) {
-            platform::warn(
+            platform::warn(tr!(
                 "選択したデータの列構成が一致しないため結合できません。\n列構成が同じデータ同士のみ結合できます。",
-            );
+                "Cannot merge because the column layouts differ.\nOnly data with the same columns can be merged."
+            ));
             return;
         }
         // ファイル名順に並べてから結合順の確認へ
@@ -389,7 +426,7 @@ impl App {
         let builder = dialog_builder(
             ctx,
             ViewportId::from_hash_of("reorder"),
-            T_REORDER,
+            t_reorder(),
             380.0,
             320.0,
             false,
@@ -401,7 +438,10 @@ impl App {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(8.0))
                 .show(ui, |ui| {
-                    ui.label("この順番で結合します（並べ替え可）");
+                    ui.label(tr!(
+                        "この順番で結合します（並べ替え可）",
+                        "Data will be merged in this order (reorderable)"
+                    ));
                     let avail = ui.available_size();
                     ui.horizontal_top(|ui| {
                         let lw = avail.x - 8.0 - 70.0;
@@ -429,7 +469,7 @@ impl App {
                             });
                         ui.vertical(|ui| {
                             if ui
-                                .add_sized([70.0, 26.0], egui::Button::new("上へ"))
+                                .add_sized([70.0, 26.0], egui::Button::new(tr!("上へ", "Up")))
                                 .clicked()
                                 && let Some(p) = *sel
                                 && p > 0
@@ -439,7 +479,7 @@ impl App {
                             }
                             ui.add_space(8.0);
                             if ui
-                                .add_sized([70.0, 26.0], egui::Button::new("下へ"))
+                                .add_sized([70.0, 26.0], egui::Button::new(tr!("下へ", "Down")))
                                 .clicked()
                                 && let Some(p) = *sel
                                 && p + 1 < order.len()
@@ -457,7 +497,7 @@ impl App {
                             open = false;
                         }
                         if ui
-                            .add_sized([w, 28.0], egui::Button::new("キャンセル"))
+                            .add_sized([w, 28.0], egui::Button::new(tr!("キャンセル", "Cancel")))
                             .clicked()
                         {
                             open = false;
@@ -474,7 +514,10 @@ impl App {
 
     fn dm_do_merge(&mut self, order: &[usize], s: &mut DataManage) {
         if self.sources.len() >= MAX_SOURCES {
-            platform::warn("ソースの最大数（32）に達しているため、結合データを追加できません。");
+            platform::warn(tr!(
+                "ソースの最大数（32）に達しているため、結合データを追加できません。",
+                "Cannot add the merged data: the maximum number of sources (32) has been reached."
+            ));
             return;
         }
         let parts: Vec<_> = order
@@ -483,13 +526,19 @@ impl App {
             .collect();
         let refs: Vec<&hayanami::core::data::LogData> = parts.iter().map(|a| a.as_ref()).collect();
         let Some(merged) = merge_sources(&refs) else {
-            platform::error("結合に失敗しました（メモリ不足の可能性があります）。");
+            platform::error(tr!(
+                "結合に失敗しました（メモリ不足の可能性があります）。",
+                "Merge failed (possibly out of memory)."
+            ));
             return;
         };
         self.add_source(merged);
         // 答えは確認を閉じたフレームで App::poll_confirm が受け取る
         self.pending_confirm = Some(Confirm::RemoveMerged(order.to_vec()));
-        platform::confirm("結合が完了しました。\n結合に使用した元データを一覧から削除しますか？");
+        platform::confirm(tr!(
+            "結合が完了しました。\n結合に使用した元データを一覧から削除しますか？",
+            "Merge complete.\nRemove the original data used for the merge from the list?"
+        ));
         s.clear_selection();
     }
 
@@ -504,7 +553,7 @@ impl App {
         let builder = dialog_builder(
             ctx,
             ViewportId::from_hash_of("display_settings"),
-            T_DISPLAY,
+            t_display(),
             360.0,
             408.0,
             false,
@@ -521,18 +570,21 @@ impl App {
                     .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(10.0))
                     .show(ui, |ui| {
                         let w = ui.available_width();
-                        ui.label("テーマ");
+                        ui.label(tr!("テーマ", "Theme"));
                         ui.horizontal(|ui| {
-                            for (mode, text) in ThemeMode::CHOICES {
+                            for (mode, text) in ThemeMode::choices() {
                                 if ui.radio(self.settings.theme == mode, text).clicked() {
                                     self.settings.theme = mode;
                                 }
                             }
                         });
                         ui.add_space(14.0);
-                        ui.label("グラフの色");
+                        ui.label(tr!("グラフの色", "Graph colors"));
                         let varied = self.settings.color == ColorPreset::Varied;
-                        if ui.radio(varied, "グラフ別配色").clicked() {
+                        if ui
+                            .radio(varied, tr!("グラフ別配色", "Color per graph"))
+                            .clicked()
+                        {
                             self.settings.color = ColorPreset::Varied;
                         }
                         // 色 1〜10（5 列 × 2 行）
@@ -572,23 +624,32 @@ impl App {
                             });
                         }
                         ui.add_space(14.0);
-                        ui.label("X軸の時刻表示形式");
-                        let preset_idx =
-                            XAXIS_PRESETS.iter().position(|(_, f)| *f == s.format_text);
-                        let mut sel = preset_idx.unwrap_or(XAXIS_PRESETS.len());
+                        ui.label(tr!("X軸の時刻表示形式", "X axis time format"));
+                        let preset_idx = xaxis_presets()
+                            .iter()
+                            .position(|(_, f)| *f == s.format_text);
+                        let mut sel = preset_idx.unwrap_or(xaxis_presets().len());
                         let before = sel;
                         egui::ComboBox::from_id_salt("xfmt_preset")
                             .width(w - 8.0)
-                            .selected_text(XAXIS_PRESETS.get(sel).map_or("(カスタム)", |p| p.0))
+                            .selected_text(
+                                xaxis_presets()
+                                    .get(sel)
+                                    .map_or(tr!("(カスタム)", "(custom)"), |p| p.0),
+                            )
                             .show_ui(ui, |ui| {
-                                for (i, (label, _)) in XAXIS_PRESETS.iter().enumerate() {
+                                for (i, (label, _)) in xaxis_presets().iter().enumerate() {
                                     ui.selectable_value(&mut sel, i, *label);
                                 }
-                                ui.selectable_value(&mut sel, XAXIS_PRESETS.len(), "(カスタム)");
+                                ui.selectable_value(
+                                    &mut sel,
+                                    xaxis_presets().len(),
+                                    tr!("(カスタム)", "(custom)"),
+                                );
                             });
                         if sel != before {
                             // 「自動」から(カスタム)へ移る時は、編集の元になる書式を入れる
-                            let f = match XAXIS_PRESETS.get(sel) {
+                            let f = match xaxis_presets().get(sel) {
                                 Some((_, f)) => Some(*f),
                                 None if s.format_text == XAXIS_AUTO => Some(XAXIS_FORMAT_DEFAULT),
                                 None => None,
@@ -600,7 +661,7 @@ impl App {
                         }
                         // 「自動」の間は書式の欄を使わない（高さは変えない）
                         let auto = s.format_text == XAXIS_AUTO;
-                        let mut auto_text = String::from("（自動）");
+                        let mut auto_text = String::from(tr!("（自動）", "(auto)"));
                         let edit = if auto {
                             &mut auto_text
                         } else {
@@ -613,14 +674,23 @@ impl App {
                             self.settings.xaxis_format = s.format_text.clone();
                         }
                         if auto {
-                            ui.label("グラフの幅と表示期間に合わせて変える");
+                            ui.label(tr!(
+                                "グラフの幅と表示期間に合わせて変える",
+                                "Adapts to graph width and time span"
+                            ));
                         } else {
-                            ui.label(format!("表示例: {}", strftime(&s.format_text, &now_tm())));
+                            ui.label(tr!(
+                                format!("表示例: {}", strftime(&s.format_text, &now_tm())),
+                                format!("Example: {}", strftime(&s.format_text, &now_tm()))
+                            ));
                         }
                         ui.add_space(14.0);
-                        ui.label("マウスホイールズームの刻み幅（1回転あたり）");
+                        ui.label(tr!(
+                            "マウスホイールズームの刻み幅（1回転あたり）",
+                            "Mouse wheel zoom step (per notch)"
+                        ));
                         ui.horizontal(|ui| {
-                            ui.label("通常：");
+                            ui.label(tr!("通常：", "Normal:"));
                             if ui
                                 .add(
                                     TextEdit::singleline(&mut s.wheel_normal_text)
@@ -632,7 +702,7 @@ impl App {
                             }
                             ui.label("%");
                             ui.add_space(10.0);
-                            ui.label("Shift併用：");
+                            ui.label(tr!("Shift併用：", "With Shift:"));
                             if ui
                                 .add(
                                     TextEdit::singleline(&mut s.wheel_fine_text)
@@ -645,7 +715,13 @@ impl App {
                             ui.label("%");
                         });
                         ui.add_space(14.0);
-                        ui.checkbox(&mut self.settings.break_gaps, "値がない所で線を切る");
+                        ui.checkbox(
+                            &mut self.settings.break_gaps,
+                            tr!(
+                                "値がない所で線を切る",
+                                "Break lines where values are missing"
+                            ),
+                        );
                         ui.add_space(14.0);
                         ui.horizontal(|ui| {
                             let bw = (w - 8.0) / 2.0;
@@ -653,7 +729,10 @@ impl App {
                                 open = false;
                             }
                             if ui
-                                .add_sized([bw, 26.0], egui::Button::new("キャンセル"))
+                                .add_sized(
+                                    [bw, 26.0],
+                                    egui::Button::new(tr!("キャンセル", "Cancel")),
+                                )
                                 .clicked()
                             {
                                 open = false;
@@ -684,7 +763,7 @@ impl App {
         let mut act = Act::None;
         let mut image_rect = None;
         let id = CaptureTarget::Stats.viewport_id();
-        let builder = dialog_builder(ctx, id, T_STATS, 430.0, 640.0, true);
+        let builder = dialog_builder(ctx, id, t_stats(), 430.0, 640.0, true);
         let has_a = self.region_a.is_some();
         ctx.show_viewport_immediate(id, builder, |ui, _| {
             if ui.input(|i| i.viewport().close_requested()) {
@@ -703,29 +782,29 @@ impl App {
                     ui.horizontal(|ui| {
                         let bw = ((avail.x - 6.0 * 3.0) / 4.0).max(50.0);
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        if ui.add_sized([bw, 30.0], egui::Button::new("統計をコピー")).clicked() {
+                        if ui.add_sized([bw, 30.0], egui::Button::new(tr!("統計をコピー", "Copy stats"))).clicked() {
                             if platform::clipboard_set_text(&s.text) {
-                                platform::info_titled("統計情報をクリップボードにコピーしました。", "コピー完了");
+                                platform::info_titled(tr!("統計情報をクリップボードにコピーしました。", "Statistics copied to the clipboard."), tr!("コピー完了", "Copied"));
                             } else {
-                                platform::error_titled(platform::CLIPBOARD_FAILED, "エラー");
+                                platform::error_titled(platform::clipboard_failed(), tr!("エラー", "Error"));
                             }
                         }
-                        if ui.add_sized([bw, 30.0], egui::Button::new("生データもコピー")).clicked() {
+                        if ui.add_sized([bw, 30.0], egui::Button::new(tr!("生データもコピー", "Copy raw data too"))).clicked() {
                             match build_raw_data_text(&s.text, &s.column, &s.stats) {
-                                None => platform::info_titled("コピーできる生データがありません。", "情報"),
+                                None => platform::info_titled(tr!("コピーできる生データがありません。", "There is no raw data to copy."), tr!("情報", "Information")),
                                 Some(raw) if platform::clipboard_set_text(&raw) => platform::info_titled(
-                                    "統計情報と選択範囲の生データ（時刻・値）をクリップボードにコピーしました。\nExcel等にそのまま貼り付けできます。",
-                                    "コピー完了",
+                                    tr!("統計情報と選択範囲の生データ（時刻・値）をクリップボードにコピーしました。\nExcel等にそのまま貼り付けできます。", "Statistics and the raw data of the selection (time and values) were copied to the clipboard.\nYou can paste them directly into Excel and similar apps."),
+                                    tr!("コピー完了", "Copied"),
                                 ),
-                                Some(_) => platform::error_titled(platform::CLIPBOARD_FAILED, "エラー"),
+                                Some(_) => platform::error_titled(platform::clipboard_failed(), tr!("エラー", "Error")),
                             }
                         }
-                        if ui.add_sized([bw, 30.0], egui::Button::new("画像をコピー")).clicked()
+                        if ui.add_sized([bw, 30.0], egui::Button::new(tr!("画像をコピー", "Copy image"))).clicked()
                             && let Some(r) = image_rect
                         {
                             self.request_capture(CaptureTarget::Stats, CaptureAction::Clipboard, r);
                         }
-                        if ui.add_sized([ui.available_width(), 30.0], egui::Button::new("閉じる")).clicked() {
+                        if ui.add_sized([ui.available_width(), 30.0], egui::Button::new(tr!("閉じる", "Close"))).clicked() {
                             act = Act::Close;
                         }
                     });
@@ -734,13 +813,13 @@ impl App {
                         if has_a {
                             let bw = (avail.x - 6.0) / 2.0;
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            if ui.add_sized([bw, 30.0], egui::Button::new("区間Aとして記録")).clicked() {
+                            if ui.add_sized([bw, 30.0], egui::Button::new(tr!("区間Aとして記録", "Record as A"))).clicked() {
                                 act = Act::SetA;
                             }
-                            if ui.add_sized([ui.available_width(), 30.0], egui::Button::new("区間Bとして記録・比較")).clicked() {
+                            if ui.add_sized([ui.available_width(), 30.0], egui::Button::new(tr!("区間Bとして記録・比較", "Record as B & compare"))).clicked() {
                                 act = Act::SetB;
                             }
-                        } else if ui.add_sized([avail.x, 30.0], egui::Button::new("区間Aとして記録")).clicked() {
+                        } else if ui.add_sized([avail.x, 30.0], egui::Button::new(tr!("区間Aとして記録", "Record as A"))).clicked() {
                             act = Act::SetA;
                         }
                     });
@@ -753,16 +832,19 @@ impl App {
                 self.region_a = Some(RegionSnapshot::new(s.graph_idx, &s.column, &s.stats));
                 self.right_drag = None;
                 platform::info_titled(
-                    "区間Aとして記録しました。\n比較したい範囲を右クリックドラッグして選択してください。",
-                    "記録完了",
+                    tr!(
+                        "区間Aとして記録しました。\n比較したい範囲を右クリックドラッグして選択してください。",
+                        "Recorded as range A.\nRight-drag to select the range to compare."
+                    ),
+                    tr!("記録完了", "Recorded"),
                 );
                 None
             }
             Act::SetB => {
                 let a = self.region_a.take()?;
                 let b = RegionSnapshot::new(s.graph_idx, &s.column, &s.stats);
-                let text_a = build_region_column_text("区間A", &a);
-                let text_b = build_region_column_text("区間B", &b);
+                let text_a = build_region_column_text(tr!("区間A", "Range A"), &a);
+                let text_b = build_region_column_text(tr!("区間B", "Range B"), &b);
                 let text_cmp = build_comparison_text(&a, &b);
                 self.modal = Some(Modal::Compare(CompareDlg {
                     text_a,
@@ -779,7 +861,7 @@ impl App {
         let builder = dialog_builder(
             ctx,
             ViewportId::from_hash_of("compare"),
-            T_COMPARE,
+            t_compare(),
             760.0,
             820.0,
             true,
@@ -806,20 +888,32 @@ impl App {
                     ui.horizontal(|ui| {
                         let bw = (avail.x - 6.0) / 2.0;
                         if ui
-                            .add_sized([bw, 30.0], egui::Button::new("統計をコピー"))
+                            .add_sized(
+                                [bw, 30.0],
+                                egui::Button::new(tr!("統計をコピー", "Copy stats")),
+                            )
                             .clicked()
                         {
                             if platform::clipboard_set_text(&s.summary()) {
                                 platform::info_titled(
-                                    "統計情報をクリップボードにコピーしました。",
-                                    "コピー完了",
+                                    tr!(
+                                        "統計情報をクリップボードにコピーしました。",
+                                        "Statistics copied to the clipboard."
+                                    ),
+                                    tr!("コピー完了", "Copied"),
                                 );
                             } else {
-                                platform::error_titled(platform::CLIPBOARD_FAILED, "エラー");
+                                platform::error_titled(
+                                    platform::clipboard_failed(),
+                                    tr!("エラー", "Error"),
+                                );
                             }
                         }
                         if ui
-                            .add_sized([ui.available_width(), 30.0], egui::Button::new("閉じる"))
+                            .add_sized(
+                                [ui.available_width(), 30.0],
+                                egui::Button::new(tr!("閉じる", "Close")),
+                            )
                             .clicked()
                         {
                             open = false;
@@ -842,7 +936,7 @@ impl App {
         let id = ViewportId::from_hash_of("help");
         let builder = super::icon::with_app_icon(
             ViewportBuilder::default()
-                .with_title("ヘルプ")
+                .with_title(tr!("ヘルプ", "Help"))
                 .with_inner_size([600.0, 500.0])
                 .with_visible(viewport_exists(ctx, id)),
         );
@@ -854,16 +948,22 @@ impl App {
                 .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(5.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        for (i, name) in ["使い方", "特徴", "基本情報"].iter().enumerate()
+                        for (i, name) in [
+                            tr!("使い方", "Usage"),
+                            tr!("特徴", "Features"),
+                            tr!("基本情報", "About"),
+                        ]
+                        .iter()
+                        .enumerate()
                         {
                             ui.selectable_value(&mut tab, i, *name);
                         }
                     });
                     ui.separator();
                     let text = match tab {
-                        0 => super::help_text::USAGE,
-                        1 => super::help_text::FEATURES,
-                        _ => super::help_text::VERSION,
+                        0 => super::help_text::usage(),
+                        1 => super::help_text::features(),
+                        _ => super::help_text::version(),
                     };
                     ScrollArea::vertical().show(ui, |ui| {
                         ui.set_min_width(ui.available_width());

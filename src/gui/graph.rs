@@ -13,6 +13,7 @@ use hayanami::core::data::{BLOCK_ROWS, Block, LogData};
 use hayanami::core::numfmt::{determine_axis_decimals_for_ticks, fmt_g, format_axis_number_fixed};
 use hayanami::core::ticks::{nice_ticks, place_ticks, time_ticks};
 use hayanami::core::time::{format_timestamp_axis, format_timestamp_ms, is_row_ts};
+use hayanami::tr;
 use std::ops::Range;
 use std::sync::{Arc, Weak};
 
@@ -1200,9 +1201,9 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             Align2::CENTER_CENTER,
             // 狭い列では隣へはみ出すので短くする
             if rect.width() < 280.0 {
-                "未選択"
+                tr!("未選択", "Not selected")
             } else {
-                "データを選択してください"
+                tr!("データを選択してください", "Select data")
             },
             FontId::proportional(21.0),
             theme::text(),
@@ -1406,9 +1407,15 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         return;
     };
     // グラフ名＋列名（重ねている側は、重ね先も添える）
-    let mut label = format!("グラフ{}  {}", gi + 1, data.names[col]);
+    let mut label = tr!(
+        format!("グラフ{}  {}", gi + 1, data.names[col]),
+        format!("Graph {}  {}", gi + 1, data.names[col])
+    );
     if let Some(to) = st.overlay_target(gi) {
-        label += &format!("（G{}に重ね）", to + 1);
+        label += &tr!(
+            format!("（G{}に重ね）", to + 1),
+            format!(" (on G{})", to + 1)
+        );
     }
     let label = fit_label(&label, lr.width(), |s| c.text_width(s, ui_font()));
     c.text_in(lr, Align2::LEFT_CENTER, &label, ui_font(), theme::label());
@@ -1464,7 +1471,10 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
     if gi == 0 && st.diff_pair().is_some() {
         entries.push(LegendEntry {
             color: theme::diff(),
-            label: format!("差分(G{}−G{})", st.diff_a + 1, st.diff_b + 1),
+            label: tr!(
+                format!("差分(G{}−G{})", st.diff_a + 1, st.diff_b + 1),
+                format!("Diff (G{}−G{})", st.diff_a + 1, st.diff_b + 1)
+            ),
             file: None,
         });
     }
@@ -1752,9 +1762,12 @@ pub fn draw_merge_frame(p: &egui::Painter, row: Rect) {
 
 /// データ未読込時の案内
 pub fn draw_drop_hint(c: &mut Canvas, area: Rect) {
-    let msg = "CSV / TSV ファイルをドロップしてください。\n\n\
+    let msg = tr!(
+        "CSV / TSV ファイルをドロップしてください。\n\n\
                ファイル単体・フォルダ・ZIPに対応。\n\
-               連番ファイルは自動的に連結されます。";
+               連番ファイルは自動的に連結されます。",
+        "Drop CSV / TSV files here.\n\nSingle files, folders and ZIP are supported.\nNumbered files are joined automatically."
+    );
     let font = FontId::proportional(26.0);
     let galley = c
         .painter
@@ -1913,11 +1926,14 @@ pub fn tooltip_text(st: &DrawState, area: Rect, mouse: Pos2, cursor2: Option<f64
     if let Some(c2) = cursor2.filter(|&c| is_row_ts(c) == row_axis) {
         let delta = (ts - c2) / 1000.0;
         let delta = if row_axis {
-            format!("{delta:.0}行")
+            tr!(format!("{delta:.0}行"), format!("{delta:.0} rows"))
         } else {
-            format!("{delta:.3}秒")
+            tr!(format!("{delta:.3}秒"), format!("{delta:.3} s"))
         };
-        head.push(format!("基準: {} (ΔT: {delta})", format_timestamp_ms(c2)));
+        head.push(tr!(
+            format!("基準: {} (ΔT: {delta})", format_timestamp_ms(c2)),
+            format!("Ref: {} (ΔT: {delta})", format_timestamp_ms(c2))
+        ));
     }
     let mut rows = Vec::with_capacity(st.graph_count);
     for gi in 0..st.graph_count {

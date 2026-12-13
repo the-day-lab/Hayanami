@@ -1,6 +1,7 @@
 //! 散布図・ヒストグラム・FFT の集計
 
 use super::data::{LogData, compute_mean_std, compute_raw_min_max};
+use crate::tr;
 
 // ------------------------------------------------------------
 // 散布図
@@ -257,8 +258,9 @@ pub fn compute_fft(
 ) -> Result<FftResult, String> {
     let count = end.saturating_sub(start);
     if count < 4 {
-        return Err(format!(
-            "FFT分析にはデータが少なすぎます（対象区間内で{count}件）"
+        return Err(tr!(
+            format!("FFT分析にはデータが少なすぎます（対象区間内で{count}件）"),
+            format!("Too little data for FFT analysis ({count} points in the range)")
         ));
     }
     let mut n = 1usize;
@@ -267,7 +269,7 @@ pub fn compute_fft(
     }
     let duration = (d.ts[start + n - 1] - d.ts[start]) / 1000.0;
     if duration <= 0.0 {
-        return Err("タイムスタンプの範囲が不正です".to_string());
+        return Err(tr!("タイムスタンプの範囲が不正です", "Invalid timestamp range").to_string());
     }
     let fs = (n - 1) as f64 / duration;
     let mut interp = Vec::with_capacity(n);

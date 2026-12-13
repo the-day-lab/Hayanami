@@ -142,9 +142,18 @@ fn setup_style(ctx: &egui::Context) {
 fn main() -> eframe::Result {
     // 試験用：画面を出さずに「ファイルを開く → CSV/TSV 形式で保存 → すべて保存」と同じ処理をする
     //   hayanami.exe --export-all <出力.csv|.tsv> <ファイル/フォルダ/ZIP>...
-    let args: Vec<String> = std::env::args_os()
+    let mut args: Vec<String> = std::env::args_os()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    // 表示言語は Windows の表示言語に合わせる。--lang=ja / --lang=en で指定もできる
+    let english = match args.iter().skip(1).find_map(|a| a.strip_prefix("--lang=")) {
+        Some(lang) => lang.eq_ignore_ascii_case("en"),
+        None => !gui::platform::ui_language_is_japanese(),
+    };
+    hayanami::core::lang::set_english(english);
+    // 残りの引数の並びが変わらないように、言語の指定は取り除く
+    args.retain(|a| !a.starts_with("--lang="));
+
     if args.get(1).map(String::as_str) == Some("--export-all") && args.len() >= 4 {
         let code = match hayanami::core::batch::export_all(&args[2], &args[3..]) {
             Ok(()) => 0,
@@ -170,11 +179,7 @@ fn main() -> eframe::Result {
     }
 
     let viewport = egui::ViewportBuilder::default()
-        .with_title(format!(
-            "{} - {}",
-            gui::platform::APP_NAME_EN,
-            gui::platform::APP_NAME_JP
-        ))
+        .with_title(gui::platform::window_title())
         .with_inner_size([1200.0, 680.0])
         .with_drag_and_drop(true);
     let viewport = gui::icon::with_app_icon(viewport);

@@ -9,6 +9,7 @@ use super::text::{
     strip_bom,
 };
 use super::time::{parse_datetime_to_ms, row_to_ts};
+use crate::tr;
 use std::borrow::Cow;
 use std::fs::File;
 use std::io::{self, Read};
@@ -245,9 +246,12 @@ fn start_table(rows: &[&[u8]], layout: &Layout, tab: bool, t: &mut Table) -> Opt
         .unwrap_or_default();
     let sample = split(rows[layout.data], tab);
     // 本アプリが行番号軸のデータを出力したファイルは、1 列目が行番号
-    let row_column = header
-        .first()
-        .is_some_and(|h| eq_ignore_case(h, "行番号") || **h == *text::encode_cp932("行番号"));
+    // 表示言語が違っても読めるよう、日本語版と英語版の両方の見出しを認める
+    let row_column = header.first().is_some_and(|h| {
+        eq_ignore_case(h, "行番号")
+            || **h == *text::encode_cp932("行番号")
+            || eq_ignore_case(h, "Row No.")
+    });
     let time_column = (0..sample.len()).find(|&i| datetime(sample[i]).is_some());
     // 値の列：日付以外で、最初のデータが数値か空欄のもの
     let keep: Vec<usize> = (0..sample.len())
@@ -258,7 +262,7 @@ fn start_table(rows: &[&[u8]], layout: &Layout, tab: bool, t: &mut Table) -> Opt
         .iter()
         .map(|&i| match header.get(i) {
             Some(h) if !h.is_empty() => decode(h),
-            _ => format!("列{}", i + 1),
+            _ => tr!(format!("列{}", i + 1), format!("Col{}", i + 1)),
         })
         .collect();
     if t.names.is_empty() {

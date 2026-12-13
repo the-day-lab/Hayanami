@@ -2,6 +2,7 @@
 
 use super::state::{Source, source_label};
 use egui::{ComboBox, PopupCloseBehavior, Response, ScrollArea, TextEdit, Ui};
+use hayanami::tr;
 
 /// ソースの選択コンボ（先頭は「(未選択)」）。選択が変わったら戻り値の changed() が true
 pub fn source_combo(
@@ -13,7 +14,7 @@ pub fn source_combo(
 ) -> Response {
     let text = match sel.filter(|&i| i < sources.len()) {
         Some(i) => source_label(sources, i),
-        None => "(未選択)".to_string(),
+        None => tr!("(未選択)", "(none)").to_string(),
     };
     let before = *sel;
     let mut resp = ComboBox::from_id_salt(id)
@@ -22,7 +23,7 @@ pub fn source_combo(
         .truncate()
         .show_ui(ui, |ui| {
             ui.set_min_width(width.max(200.0));
-            ui.selectable_value(sel, None, "(未選択)");
+            ui.selectable_value(sel, None, tr!("(未選択)", "(none)"));
             for i in 0..sources.len() {
                 ui.selectable_value(sel, Some(i), source_label(sources, i));
             }
@@ -46,7 +47,7 @@ pub fn column_combo(
     let id = ui.make_persistent_id(id);
     let text = match (names, *sel) {
         (Some(n), Some(c)) if c < n.len() => n[c].clone(),
-        _ => "(未選択)".to_string(),
+        _ => tr!("(未選択)", "(none)").to_string(),
     };
     let before = *sel;
     let filter_id = id.with("filter");
@@ -61,7 +62,7 @@ pub fn column_combo(
             let mut filter: String = ui.data_mut(|d| d.get_temp(filter_id).unwrap_or_default());
             let edit = ui.add(
                 TextEdit::singleline(&mut filter)
-                    .hint_text("入力で絞り込み")
+                    .hint_text(tr!("入力で絞り込み", "Type to filter"))
                     .desired_width(f32::INFINITY),
             );
             // 開いた直後は入力欄にフォーカスを移す
@@ -73,7 +74,11 @@ pub fn column_combo(
             ui.data_mut(|d| d.insert_temp(filter_id, filter.clone()));
             let lower = filter.to_ascii_lowercase();
             ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                if lower.is_empty() && ui.selectable_label(sel.is_none(), "(未選択)").clicked() {
+                if lower.is_empty()
+                    && ui
+                        .selectable_label(sel.is_none(), tr!("(未選択)", "(none)"))
+                        .clicked()
+                {
                     *sel = None;
                     ui.close();
                 }

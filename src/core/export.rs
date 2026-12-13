@@ -8,6 +8,7 @@ use super::data::LogData;
 use super::numfmt::fmt_g_into;
 use super::text::encode_cp932;
 use super::time::format_timestamp_full_into;
+use crate::tr;
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -132,7 +133,11 @@ pub fn write_blocks(
     let mut line: Vec<u8> = Vec::with_capacity(4096);
 
     let all_rows = blocks.iter().all(|b| b.data.is_row_axis());
-    let time_header = if all_rows { "行番号" } else { "時刻" };
+    let time_header = if all_rows {
+        tr!("行番号", "Row No.")
+    } else {
+        tr!("時刻", "Time")
+    };
     write_field(&mut line, time_header, is_csv);
     for blk in blocks {
         for &c in &blk.cols {

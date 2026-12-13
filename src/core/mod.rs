@@ -5,6 +5,7 @@ pub mod data;
 pub mod export;
 pub mod grouping;
 pub mod image;
+pub mod lang;
 pub mod memory;
 pub mod numfmt;
 pub mod parser;

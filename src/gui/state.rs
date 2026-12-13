@@ -4,6 +4,7 @@ use hayanami::core::data::LogData;
 pub use hayanami::core::grouping::MAX_SOURCES;
 use hayanami::core::scan::is_temp_dir_name;
 use hayanami::core::text;
+use hayanami::tr;
 use std::sync::Arc;
 
 pub const MAX_GRAPHS: usize = 10;
@@ -11,14 +12,16 @@ pub const GRID_LINES_MIN: usize = 1;
 pub const GRID_LINES_MAX: usize = 10;
 /// 目盛り線の本数の「自動」。グラフの大きさで本数を決める
 pub const GRID_AUTO: usize = 0;
-pub const GRID_AUTO_LABEL: &str = "自動";
+pub fn grid_auto_label() -> &'static str {
+    tr!("自動", "Auto")
+}
 
 /// 本数の選択欄の表示
 pub fn grid_label(lines: usize) -> String {
     if lines == GRID_AUTO {
-        GRID_AUTO_LABEL.to_string()
+        grid_auto_label().to_string()
     } else {
-        format!("{lines}本")
+        tr!(format!("{lines}本"), format!("{lines} lines"))
     }
 }
 
@@ -38,16 +41,21 @@ pub const XAXIS_FORMAT_DEFAULT: &str = "%#m/%#d %#H:%M:%S";
 /// グラフの幅と表示期間に合わせて書式と目盛りの本数を選ぶ指定（既定）
 pub const XAXIS_AUTO: &str = "auto";
 /// X 軸書式のプリセット（表示名, 書式）
-pub const XAXIS_PRESETS: [(&str, &str); 8] = [
-    ("自動（幅に合わせる）", XAXIS_AUTO),
-    ("yyyy/m/d h:mm:ss", "%Y/%#m/%#d %#H:%M:%S"),
-    ("m/d h:mm:ss", XAXIS_FORMAT_DEFAULT),
-    ("d h:mm:ss", "%#d %#H:%M:%S"),
-    ("h:mm:ss", "%#H:%M:%S"),
-    ("mm:ss", "%M:%S"),
-    ("h:mm:ss.000（ミリ秒）", "%#H:%M:%S.%f"),
-    ("mm:ss.000（ミリ秒）", "%M:%S.%f"),
-];
+pub fn xaxis_presets() -> [(&'static str, &'static str); 8] {
+    [
+        (tr!("自動（幅に合わせる）", "Auto (fit width)"), XAXIS_AUTO),
+        ("yyyy/m/d h:mm:ss", "%Y/%#m/%#d %#H:%M:%S"),
+        ("m/d h:mm:ss", XAXIS_FORMAT_DEFAULT),
+        ("d h:mm:ss", "%#d %#H:%M:%S"),
+        ("h:mm:ss", "%#H:%M:%S"),
+        ("mm:ss", "%M:%S"),
+        (
+            tr!("h:mm:ss.000（ミリ秒）", "h:mm:ss.000 (ms)"),
+            "%#H:%M:%S.%f",
+        ),
+        (tr!("mm:ss.000（ミリ秒）", "mm:ss.000 (ms)"), "%M:%S.%f"),
+    ]
+}
 
 /// 読み込み済み（または読み込み中）のソース 1 つ
 #[derive(Clone)]
@@ -62,7 +70,7 @@ pub struct Source {
 pub fn source_label(sources: &[Source], i: usize) -> String {
     match sources.get(i).map(|s| &s.data) {
         Some(Some(d)) => file_label(sources, d),
-        Some(None) => "(読込中...)".to_string(),
+        Some(None) => tr!("(読込中...)", "(loading...)").to_string(),
         None => String::new(),
     }
 }
@@ -130,9 +138,12 @@ impl OverlayMode {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            OverlayMode::Absolute => "絶対値統一（グラフ1含む単一軸）",
-            OverlayMode::Shared => "実数値共有（投影のみ右軸）",
-            OverlayMode::Normalize => "正規化（0〜100%）",
+            OverlayMode::Absolute => tr!(
+                "絶対値統一（グラフ1含む単一軸）",
+                "Single axis (with Graph 1)"
+            ),
+            OverlayMode::Shared => tr!("実数値共有（投影のみ右軸）", "Right axis (overlay only)"),
+            OverlayMode::Normalize => tr!("正規化（0〜100%）", "Normalized (0-100%)"),
         }
     }
 }
@@ -475,10 +486,13 @@ pub fn overlay_line_color(settings: &DisplaySettings, color: usize, order: usize
 /// 経過秒を「12.3秒」「1分05秒」にする
 pub fn format_elapsed(seconds: f64) -> String {
     if seconds < 60.0 {
-        format!("{seconds:.1}秒")
+        tr!(format!("{seconds:.1}秒"), format!("{seconds:.1} s"))
     } else {
         let total = (seconds + 0.5) as i64;
-        format!("{}分{:02}秒", total / 60, total % 60)
+        tr!(
+            format!("{}分{:02}秒", total / 60, total % 60),
+            format!("{} min {:02} s", total / 60, total % 60)
+        )
     }
 }
 

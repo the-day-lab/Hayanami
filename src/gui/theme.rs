@@ -4,6 +4,7 @@
 //! 毎フレームの先頭で `set_dark` を呼び、egui 側の明暗と合わせる。
 
 use egui::Color32;
+use hayanami::tr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static DARK: AtomicBool = AtomicBool::new(false);
@@ -19,11 +20,16 @@ pub enum ThemeMode {
 
 impl ThemeMode {
     /// 選択肢（メニューと表示設定で同じ並び・名前）
-    pub const CHOICES: [(ThemeMode, &'static str); 3] = [
-        (ThemeMode::System, "Windowsに合わせる"),
-        (ThemeMode::Light, "ライト"),
-        (ThemeMode::Dark, "ダーク"),
-    ];
+    pub fn choices() -> [(ThemeMode, &'static str); 3] {
+        [
+            (
+                ThemeMode::System,
+                tr!("Windowsに合わせる", "Follow Windows"),
+            ),
+            (ThemeMode::Light, tr!("ライト", "Light")),
+            (ThemeMode::Dark, tr!("ダーク", "Dark")),
+        ]
+    }
 }
 
 pub fn set_dark(dark: bool) {

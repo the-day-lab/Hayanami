@@ -1,7 +1,21 @@
-//! ヘルプの本文
+//! ヘルプの本文（日本語と英語。片方を直すときは、もう片方も直す）
+
+use hayanami::tr;
+
+pub fn usage() -> &'static str {
+    tr!(USAGE_JA, USAGE_EN)
+}
+
+pub fn features() -> &'static str {
+    tr!(FEATURES_JA, FEATURES_EN)
+}
+
+pub fn version() -> &'static str {
+    tr!(VERSION_JA, VERSION_EN)
+}
 
 /// 「使い方」タブ
-pub const USAGE: &str = concat!(
+const USAGE_JA: &str = concat!(
     "\n",
     "【1. 基本的な使い方】\n",
     "・メニュー「ファイル → ファイルを開く」からデータファイルを読み込みます。\n",
@@ -202,7 +216,7 @@ pub const USAGE: &str = concat!(
 );
 
 /// 「特徴」タブ
-pub const FEATURES: &str = concat!(
+const FEATURES_JA: &str = concat!(
     "\n",
     "【特徴】\n",
     "・最大 32個 のデータファイル（グループ）をまとめて読み込めます\n",
@@ -256,7 +270,7 @@ pub const FEATURES: &str = concat!(
 );
 
 /// 「基本情報」タブ
-pub const VERSION: &str = concat!(
+const VERSION_JA: &str = concat!(
     "\n",
     "Hayanami（波形ビューア）
 ",
@@ -273,3 +287,217 @@ pub const VERSION: &str = concat!(
     "本ツールの利用により生じた直接的、間接的な損害について、開発者は一切の責任を負いません。\n",
     "解析結果は参考値としてご利用ください。\n",
 );
+
+const USAGE_EN: &str = r#"
+[1. Basics]
+- Load data files from the menu "File > Open file".
+- Or drag and drop files onto the graph area.
+- Drop a folder to load all data files in it (up to 2 levels deep).
+- Pass a ZIP file as it is and it is extracted and parsed automatically
+  (folders inside the ZIP are also searched up to 2 levels).
+- Files whose names differ only in a trailing "_number" are joined into one data set.
+  When the same file name exists in several folders, each folder is kept separate.
+- Supported formats: CSV (comma separated), TSV (tab separated)
+  (see "Supported file formats" on the Features tab)
+
+[2. Working with graphs]
+- Hover over items and buttons in the side panel to see a short description.
+- The "Graphs" box stacks 1 to 10 graphs vertically.
+- Choose the file and column of each graph with its Source and Data boxes.
+- The "X grid" and "Y grid" boxes set the number of dotted grid lines, "Auto" or 1-10.
+  Auto picks the count from the graph size and draws lines at round values
+  (90, 95, 100 ...) or round times (every 10 minutes ...). A number divides the axis evenly.
+- Graph 2 and later have an "On" check box. Uncheck it to hide the graph
+  (the space is given to the other graphs).
+- Graph 2 and later have an "Ov" (overlay) check box. When checked, the line is drawn
+  inside Graph 1. Choose how it is scaled with the "Overlay scale" box.
+  * Single axis: drawn on the same axis as Graph 1.
+  * Right axis: the overlaid line gets its own axis on the right.
+  * Normalized: every line is scaled to 0-100% to compare shapes only.
+- Above an overlaid graph, the names of the lines are listed with color marks.
+  Overlaid lines get different colors even when a single graph color is selected.
+  Hover over a shortened heading to see the full name.
+- Drag the divider between graphs to change their heights.
+  "Reset Heights" makes them equal again.
+- Drag the handle (dots) at the top left of a graph to reorder graphs.
+  Drop it at the center of a row (blue frame) to overlay it onto that graph.
+  Uncheck "Ov" to put it back in its own row (Esc cancels a drag).
+  Drop it at the right edge of a column (blue band) to move it to a new column on the right.
+  It can also go between columns (up to 10; empty columns are removed). The menu
+  "View > Back to 1 column" puts all graphs back into one column.
+- Common actions are also in the "Actions" and "View" menus.
+- The arrow button at the top right of the side panel (or Ctrl+B) closes the panel, leaving a
+  narrow strip (reset scale and heights, plot windows, Save BMP, Copy).
+  Press it again (or Ctrl+B) to reopen the panel.
+- "Limit (hi/lo)" has an upper and a lower field, used independently.
+  Ranges above the upper or below the lower limit turn red, and red dotted
+  threshold lines are drawn. Fill both to detect values leaving a band
+  (empty a field to disable it).
+- With thresholds set, "< Prev violation" and "Next violation >"
+  (or Ctrl+Left/Right after clicking a graph) jump to violations outside the view.
+  The target is the graph under the mouse.
+- Enter a window size (integer, 2 or more) in "Mov.avg" to draw a moving average
+  as a black line (empty to disable).
+- Enter values in "Y range (hi/lo)" (max on the left, min on the right) to fix the top
+  or bottom of the Y axis. One side alone also works; the empty side stays automatic
+  (if the value is outside the automatic range, the same span is shown).
+  Fixed values take priority, also while overlaying.
+
+[3. Zoom and pan]
+- Mouse wheel: zoom in or out around the cursor
+- Left drag: scroll (pan) sideways
+- "Sync zoom": zooming one graph zooms all graphs by the same ratio.
+- "Sync time scale": all graphs take the time per grid division of the top graph
+  (each center time is kept), and follow later zooms. Use it to compare wave shapes of data
+  whose start times differ. "Sync zoom" is unavailable meanwhile.
+- "Sync pan": dragging one graph moves all graphs by the same amount.
+- "Sync date/time": all graphs take the date/time range of the top graph and follow later
+  zooms and pans. Use it to view data at the same date and time. "Sync zoom",
+  "Sync time scale" and "Sync pan" are unavailable meanwhile. "Reset Scale" undoes it.
+- "Reset Scale": shows the whole data in all graphs.
+- After clicking a graph once, the keyboard also works.
+  Left/Right: pan / +,-: zoom (finer steps with Shift) / Home: show all
+  Ctrl+Left/Right: jump to the previous or next threshold violation
+
+[4. Tooltip and crosshair]
+- Hovering over the graph area shows a vertical guide line across all graphs.
+- The tooltip shows the time at the cursor and the value of each graph.
+- Middle click (wheel click) pins a reference point (blue dashed line). The tooltip then
+  also shows the elapsed time (dT) and each value difference (dY) from it.
+  Middle click again to remove it. It stays at the same time while panning and zooming.
+
+[5. Statistics of a selection]
+- Right-drag on a graph to select a range with a blue dotted rectangle.
+- On release, a dialog shows for the selection:
+  * Start and end date/time
+  * Count, max, min, mean, median, standard deviation
+  * Change (end minus start) and change per second / minute / hour
+  * Slope, intercept and R^2 of the least-squares line, and the change derived from it
+- The rectangle stays until the dialog is closed, and the wheel does not move the graphs.
+- Buttons in the dialog:
+  * Copy stats: copies the statistics text to the clipboard.
+  * Copy raw data too: also copies the times and values as tab-separated text
+    (paste directly into Excel and similar apps).
+  * Copy image: copies the dialog itself as an image.
+  * Record as A: keeps the selection as range A. Select another range and press
+    "Record as B & compare" to see both side by side with differences and change rates.
+
+[6. Data Management and Clear Data]
+- "Data Management": merge or delete loaded data from a list.
+- "Clear Data": removes all loaded data and returns to the initial state.
+
+[7. Display Settings]
+- "Break lines where values are missing": breaks the line at empty or non-numeric values
+  (off by default, neighbors are connected). Short gaps may be invisible in wide views.
+- "Display Settings": graph colors (per graph or a single color) and the X axis time format
+  (preset or free text).
+  In free text, %H = hour, %M = minute, %S = second, %f = milliseconds (3 digits).
+- The "Auto" time format (default) adapts the format and the number of ticks to the graph
+  width and time span (a number in "X grid" becomes the upper limit).
+  Below 1 second per division, milliseconds are shown.
+- There, or in the menu "View > Theme", choose Follow Windows (default) / Light / Dark.
+- The language is in the menu "View > Language". It follows Windows at startup.
+
+[8. Scatter plot (XY correlation)]
+- "Scatter Plot" opens a modeless window: choose any two columns (also from different
+  files) for the X and Y axes to see their correlation.
+- "Visible range only" limits the data to the range shown in the top graph and follows
+  zoom and pan. When off (default), all data of the X column's source is used.
+- The time range actually used is shown on the window.
+- Point count, correlation r, R^2 and the least-squares line (red) are calculated.
+- The main window can still be used while the window is open.
+- "Grid lines" with its count box sets the dotted grid. "Color..." changes its color.
+- While calculating, the status bar shows the elapsed time.
+- "Save CSV" / "Save TSV" save all shown points to the Desktop. "Save BMP" and
+  "Copy to Clipboard" save or copy the window as an image.
+
+[9. Histogram]
+- "Histogram" opens a modeless window showing the value distribution of one column.
+- The number of bins follows Sturges' formula and can be overwritten
+  (the last valid value is kept while the field is empty or invalid).
+- "Visible range only" limits the data to the range shown in the top graph.
+- The time range actually used is shown on the window.
+- "Grid lines" and "Color..." work as in the scatter plot.
+- Count, bins, mean and standard deviation are shown.
+- "Save CSV" / "Save TSV" save the bin limits and counts to the Desktop. "Save BMP" and
+  "Copy to Clipboard" save or copy the window as an image.
+
+[10. FFT (frequency analysis)]
+- "FFT" opens a modeless window showing the frequency spectrum of one column.
+- Window functions: Rectangular (raw), Hanning, Flat top.
+- "Visible range only" works as in the histogram.
+- Wheel zooms the frequency axis, left drag pans, "Reset zoom" restores it.
+  Hover to read frequency and amplitude.
+- Grid lines work as in the scatter plot and histogram.
+- Sampling frequency, FFT size (N) and number of spectrum points are shown.
+- "Save CSV" / "Save TSV" save frequencies and amplitudes to the Desktop. "Save BMP" and
+  "Copy to Clipboard" save or copy the window as an image.
+
+[11. Saving files]
+- "File > Save as BMP" or the "Save BMP" button in the side panel saves the graph area.
+- "File > Save as PDF" saves it as a PDF (a single page with an embedded image).
+- "Copy to Clipboard" copies the graph image for pasting into other apps.
+- "File > Save as CSV / Save as TSV" writes the data as text. Three choices:
+  * Everything: all sources and columns, whole period.
+  * All data in the visible time range: all sources and columns, limited to the X range
+    of the top graph.
+  * Visible graphs only: only the graphs on screen, each limited to its own X range.
+- "CSV (visible)" / "TSV (visible)" at the bottom of the side panel save
+  "Visible graphs only" in one click.
+- Column 1 is the time, the rest are the values. Data with the same time share a row;
+  missing cells are left empty.
+- The status bar shows the progress (%) while exporting.
+
+[12. Status bar]
+- Shows loading progress: file count and elapsed time, ZIP extraction,
+  the time each file took and the number of files remaining, and export progress.
+"#;
+
+const FEATURES_EN: &str = r#"
+[Features]
+- Load up to 32 data sets at once (processed one at a time to save memory).
+- Show up to 10 graphs, each with its own source and column.
+- Drop folders or ZIP files (searched up to 2 levels).
+- Zoom with the wheel, pan by dragging, and sync graphs.
+- Right-drag a range for statistics (max, min, mean, median, standard deviation, change, fit).
+- Save the graph area as BMP or PDF, or copy it to the clipboard.
+- Export data as CSV / TSV (everything / visible time range / visible graphs).
+- Set the number of grid lines for each axis.
+- Hide graphs or overlay them on Graph 1 (single axis / right axis / normalized).
+- Drag dividers to adjust graph heights.
+- Upper and lower thresholds per graph with highlighting and jump to violations.
+- Moving average and fixed Y range per graph.
+- Merge, delete and clear loaded data.
+- Copy statistics as text, raw data or image.
+- Compare two ranges (A and B).
+- Scatter plot, histogram and FFT windows.
+- Reference point by middle click to read dT and dY.
+- High DPI support, also across monitors with different scaling.
+- No settings file; the single exe runs as it is.
+- Japanese and English user interface.
+
+[Supported file formats]
+- CSV (.csv, comma separated) and TSV (.tsv, tab separated).
+- The first date column from the left becomes the X axis.
+  e.g. 2026/01/31, 2026-01-31 12:34, 2026/01/31 12:34:56.789
+- Without a date column, the X axis is the row number (first data row = 1).
+  Rates are then "per row" and FFT frequencies "cycles/row". Such data cannot be matched
+  with dated data in date/time sync, difference or scatter plot.
+- A header row is used for column names. Lines before the table are skipped.
+- Non-numeric columns (text, second and later date columns) are not shown.
+"#;
+
+const VERSION_EN: &str = r#"
+Hayanami (Waveform Viewer)
+
+A Windows viewer for comparing time series from multiple data files as graphs.
+Just drag and drop files to draw waveforms, overlay two data sets,
+or compare different columns of the same file.
+
+Built with: Rust / egui (eframe)
+Compiler: rustc (GNU toolchain)
+
+Disclaimer
+The developer accepts no liability for any direct or indirect damage caused by using
+this tool. Treat analysis results as reference values.
+"#;

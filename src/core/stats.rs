@@ -4,6 +4,7 @@ use super::analysis::regression;
 use super::data::{LogData, median_in_place};
 use super::numfmt::{fmt_f, fmt_g};
 use super::time::{format_timestamp_ms, is_row_ts};
+use crate::tr;
 
 /// 画面上の矩形（クライアント座標。left<right, top<bottom）
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,64 +163,158 @@ fn g6(v: f64) -> String {
 /// 統計ダイアログの本文
 pub fn build_stats_text(graph_no: usize, column: &str, st: &SelectionStats) -> String {
     let mut m = String::new();
-    m += "選択範囲の統計情報\r\n";
-    m += &format!("開始点：{}\r\n", format_timestamp_ms(st.start_time_ms));
-    m += &format!("終了点：{}\r\n\r\n", format_timestamp_ms(st.end_time_ms));
-    m += &format!("[グラフ{graph_no}] {column} (データ数={})\r\n", st.count);
-    m += &format!("  最大値: {}\r\n", f4(st.max));
-    m += &format!("  最小値: {}\r\n", f4(st.min));
-    m += &format!("  平均値: {}\r\n", f4(st.avg));
-    m += &format!("  中央値: {}\r\n", f4(st.median));
-    m += &format!("  標準偏差: {}\r\n\r\n", f4(st.std_dev));
+    m += tr!("選択範囲の統計情報\r\n", "Statistics of the selection\r\n");
+    m += &tr!(
+        format!("開始点：{}\r\n", format_timestamp_ms(st.start_time_ms)),
+        format!("Start: {}\r\n", format_timestamp_ms(st.start_time_ms))
+    );
+    m += &tr!(
+        format!("終了点：{}\r\n\r\n", format_timestamp_ms(st.end_time_ms)),
+        format!("End: {}\r\n\r\n", format_timestamp_ms(st.end_time_ms))
+    );
+    m += &tr!(
+        format!("[グラフ{graph_no}] {column} (データ数={})\r\n", st.count),
+        format!("[Graph {graph_no}] {column} (count={})\r\n", st.count)
+    );
+    m += &tr!(
+        format!("  最大値: {}\r\n", f4(st.max)),
+        format!("  Max: {}\r\n", f4(st.max))
+    );
+    m += &tr!(
+        format!("  最小値: {}\r\n", f4(st.min)),
+        format!("  Min: {}\r\n", f4(st.min))
+    );
+    m += &tr!(
+        format!("  平均値: {}\r\n", f4(st.avg)),
+        format!("  Mean: {}\r\n", f4(st.avg))
+    );
+    m += &tr!(
+        format!("  中央値: {}\r\n", f4(st.median)),
+        format!("  Median: {}\r\n", f4(st.median))
+    );
+    m += &tr!(
+        format!("  標準偏差: {}\r\n\r\n", f4(st.std_dev)),
+        format!("  Std dev: {}\r\n\r\n", f4(st.std_dev))
+    );
     if st.has_change() {
-        m += "変化量（開始点→終了点）\r\n";
-        m += &format!("  開始点: {}\r\n", f4(st.start_value));
-        m += &format!("  終了点: {}\r\n", f4(st.end_value));
-        m += &format!("  変化量: {}\r\n", f4(st.change));
+        m += tr!("変化量（開始点→終了点）\r\n", "Change (start to end)\r\n");
+        m += &tr!(
+            format!("  開始点: {}\r\n", f4(st.start_value)),
+            format!("  Start value: {}\r\n", f4(st.start_value))
+        );
+        m += &tr!(
+            format!("  終了点: {}\r\n", f4(st.end_value)),
+            format!("  End value: {}\r\n", f4(st.end_value))
+        );
+        m += &tr!(
+            format!("  変化量: {}\r\n", f4(st.change)),
+            format!("  Change: {}\r\n", f4(st.change))
+        );
         let e = st.elapsed_seconds;
         if e > 1e-9 && is_row_ts(st.start_time_ms) {
-            m += &format!("  経過行数: {} 行\r\n", g6(e));
-            m += &format!("  1行当たり変化量: {}\r\n\r\n", g6(st.change / e));
-        } else if e > 1e-9 {
-            m += &format!(
-                "  経過時間: {} 秒 ({} 分 / {} 時)\r\n",
-                f4(e),
-                f4(e / 60.0),
-                f4(e / 3600.0)
+            m += &tr!(
+                format!("  経過行数: {} 行\r\n", g6(e)),
+                format!("  Elapsed rows: {}\r\n", g6(e))
             );
-            m += "  時間当たり変化量:\r\n";
-            m += &format!("    {} /秒\r\n", g6(st.change / e));
-            m += &format!("    {} /分\r\n", g6(st.change / e * 60.0));
-            m += &format!("    {} /時\r\n\r\n", g6(st.change / e * 3600.0));
+            m += &tr!(
+                format!("  1行当たり変化量: {}\r\n\r\n", g6(st.change / e)),
+                format!("  Change per row: {}\r\n\r\n", g6(st.change / e))
+            );
+        } else if e > 1e-9 {
+            m += &tr!(
+                format!(
+                    "  経過時間: {} 秒 ({} 分 / {} 時)\r\n",
+                    f4(e),
+                    f4(e / 60.0),
+                    f4(e / 3600.0)
+                ),
+                format!(
+                    "  Elapsed time: {} s ({} min / {} h)\r\n",
+                    f4(e),
+                    f4(e / 60.0),
+                    f4(e / 3600.0)
+                )
+            );
+            m += tr!("  時間当たり変化量:\r\n", "  Change per unit time:\r\n");
+            m += &tr!(
+                format!("    {} /秒\r\n", g6(st.change / e)),
+                format!("    {} /s\r\n", g6(st.change / e))
+            );
+            m += &tr!(
+                format!("    {} /分\r\n", g6(st.change / e * 60.0)),
+                format!("    {} /min\r\n", g6(st.change / e * 60.0))
+            );
+            m += &tr!(
+                format!("    {} /時\r\n\r\n", g6(st.change / e * 3600.0)),
+                format!("    {} /h\r\n\r\n", g6(st.change / e * 3600.0))
+            );
         } else {
-            m += "  経過時間: 0秒のため時間当たり変化量は計算できません\r\n\r\n";
+            m += tr!(
+                "  経過時間: 0秒のため時間当たり変化量は計算できません\r\n\r\n",
+                "  Elapsed time is 0 s, so the change per unit time cannot be calculated\r\n\r\n"
+            );
         }
     } else {
-        m += "変化量: データ点が2点未満のため計算できません\r\n\r\n";
+        m += tr!(
+            "変化量: データ点が2点未満のため計算できません\r\n\r\n",
+            "Change: cannot be calculated with fewer than 2 data points\r\n\r\n"
+        );
     }
     if st.has_regression {
         let x_unit = if is_row_ts(st.start_time_ms) {
-            "行数"
+            tr!("行数", "rows")
         } else {
-            "秒"
+            tr!("秒", "seconds")
         };
-        m += &format!("近似直線（x=選択範囲内の最初のデータ点からの経過{x_unit}）\r\n");
+        m += &tr!(
+            format!("近似直線（x=選択範囲内の最初のデータ点からの経過{x_unit}）\r\n"),
+            format!(
+                "Linear fit (x = {x_unit} elapsed from the first data point in the selection)\r\n"
+            )
+        );
         m += &format!("  y = {} x + {}\r\n", g6(st.slope), g6(st.intercept));
-        m += &format!("  傾き: {}\r\n", g6(st.slope));
-        m += &format!("  切片: {}\r\n", g6(st.intercept));
+        m += &tr!(
+            format!("  傾き: {}\r\n", g6(st.slope)),
+            format!("  Slope: {}\r\n", g6(st.slope))
+        );
+        m += &tr!(
+            format!("  切片: {}\r\n", g6(st.intercept)),
+            format!("  Intercept: {}\r\n", g6(st.intercept))
+        );
         m += &format!("  R^2: {}\r\n\r\n", f4(st.r_squared));
-        m += "近似直線による変化量（全データの傾向から算出）\r\n";
-        m += &format!("  変化量: {}\r\n", f4(st.slope * st.elapsed_seconds));
+        m += tr!(
+            "近似直線による変化量（全データの傾向から算出）\r\n",
+            "Change by linear fit (from the trend of all data)\r\n"
+        );
+        m += &tr!(
+            format!("  変化量: {}\r\n", f4(st.slope * st.elapsed_seconds)),
+            format!("  Change: {}\r\n", f4(st.slope * st.elapsed_seconds))
+        );
         if is_row_ts(st.start_time_ms) {
-            m += &format!("  1行当たり変化量: {}\r\n", g6(st.slope));
+            m += &tr!(
+                format!("  1行当たり変化量: {}\r\n", g6(st.slope)),
+                format!("  Change per row: {}\r\n", g6(st.slope))
+            );
         } else {
-            m += "  時間当たり変化量:\r\n";
-            m += &format!("    {} /秒\r\n", g6(st.slope));
-            m += &format!("    {} /分\r\n", g6(st.slope * 60.0));
-            m += &format!("    {} /時\r\n", g6(st.slope * 3600.0));
+            m += tr!("  時間当たり変化量:\r\n", "  Change per unit time:\r\n");
+            m += &tr!(
+                format!("    {} /秒\r\n", g6(st.slope)),
+                format!("    {} /s\r\n", g6(st.slope))
+            );
+            m += &tr!(
+                format!("    {} /分\r\n", g6(st.slope * 60.0)),
+                format!("    {} /min\r\n", g6(st.slope * 60.0))
+            );
+            m += &tr!(
+                format!("    {} /時\r\n", g6(st.slope * 3600.0)),
+                format!("    {} /h\r\n", g6(st.slope * 3600.0))
+            );
         }
     } else {
-        m += "近似直線: データ点が2点未満のため計算できません\r\n";
+        m += tr!(
+            "近似直線: データ点が2点未満のため計算できません\r\n",
+            "Linear fit: cannot be calculated with fewer than 2 data points\r\n"
+        );
     }
     m
 }
@@ -234,9 +329,9 @@ pub fn build_raw_data_text(summary: &str, column: &str, st: &SelectionStats) -> 
     s += "\r\n";
     s += "----------------------------------------\r\n";
     let head = if is_row_ts(st.start_time_ms) {
-        "行番号"
+        tr!("行番号", "Row No.")
     } else {
-        "時刻"
+        tr!("時刻", "Time")
     };
     s += &format!("{head}\t{column}\r\n");
     for (t, v) in st.raw_ts.iter().zip(&st.raw_values) {
@@ -274,74 +369,171 @@ pub fn build_region_column_text(label: &str, r: &RegionSnapshot) -> String {
     let st = &r.stats;
     let mut s = String::new();
     s += &format!("{label}\r\n\r\n");
-    s += &format!(
-        "グラフ{}\r\n{}\r\n(データ数={})\r\n\r\n",
-        r.graph_idx + 1,
-        r.column,
-        st.count
+    s += &tr!(
+        format!(
+            "グラフ{}\r\n{}\r\n(データ数={})\r\n\r\n",
+            r.graph_idx + 1,
+            r.column,
+            st.count
+        ),
+        format!(
+            "Graph {}\r\n{}\r\n(count={})\r\n\r\n",
+            r.graph_idx + 1,
+            r.column,
+            st.count
+        )
     );
-    s += &format!(
-        "期間：\r\n{}\r\n～{}\r\n\r\n",
-        format_timestamp_ms(st.start_time_ms),
-        format_timestamp_ms(st.end_time_ms)
+    s += &tr!(
+        format!(
+            "期間：\r\n{}\r\n～{}\r\n\r\n",
+            format_timestamp_ms(st.start_time_ms),
+            format_timestamp_ms(st.end_time_ms)
+        ),
+        format!(
+            "Period:\r\n{}\r\n- {}\r\n\r\n",
+            format_timestamp_ms(st.start_time_ms),
+            format_timestamp_ms(st.end_time_ms)
+        )
     );
-    s += &format!("平均値：{}\r\n", f4(st.avg));
-    s += &format!("最大値：{}\r\n", f4(st.max));
-    s += &format!("最小値：{}\r\n", f4(st.min));
-    s += &format!("中央値：{}\r\n", f4(st.median));
-    s += &format!("標準偏差：{}\r\n\r\n", f4(st.std_dev));
+    s += &tr!(
+        format!("平均値：{}\r\n", f4(st.avg)),
+        format!("Mean: {}\r\n", f4(st.avg))
+    );
+    s += &tr!(
+        format!("最大値：{}\r\n", f4(st.max)),
+        format!("Max: {}\r\n", f4(st.max))
+    );
+    s += &tr!(
+        format!("最小値：{}\r\n", f4(st.min)),
+        format!("Min: {}\r\n", f4(st.min))
+    );
+    s += &tr!(
+        format!("中央値：{}\r\n", f4(st.median)),
+        format!("Median: {}\r\n", f4(st.median))
+    );
+    s += &tr!(
+        format!("標準偏差：{}\r\n\r\n", f4(st.std_dev)),
+        format!("Std dev: {}\r\n\r\n", f4(st.std_dev))
+    );
     if st.has_change() {
-        s += "変化量(開始→終了)\r\n";
-        s += &format!("開始点：{}\r\n", f4(st.start_value));
-        s += &format!("終了点：{}\r\n", f4(st.end_value));
-        s += &format!("変化量：{}\r\n", f4(st.change));
+        s += tr!("変化量(開始→終了)\r\n", "Change (start to end)\r\n");
+        s += &tr!(
+            format!("開始点：{}\r\n", f4(st.start_value)),
+            format!("Start: {}\r\n", f4(st.start_value))
+        );
+        s += &tr!(
+            format!("終了点：{}\r\n", f4(st.end_value)),
+            format!("End: {}\r\n", f4(st.end_value))
+        );
+        s += &tr!(
+            format!("変化量：{}\r\n", f4(st.change)),
+            format!("Change: {}\r\n", f4(st.change))
+        );
         let e = st.elapsed_seconds;
         if e > 1e-9 && is_row_ts(st.start_time_ms) {
-            s += &format!(
-                "経過行数：{}行\r\n1行当たり変化量：\r\n{}\r\n\r\n",
-                g6(e),
-                g6(st.change / e)
+            s += &tr!(
+                format!(
+                    "経過行数：{}行\r\n1行当たり変化量：\r\n{}\r\n\r\n",
+                    g6(e),
+                    g6(st.change / e)
+                ),
+                format!(
+                    "Elapsed rows: {}\r\nChange per row:\r\n{}\r\n\r\n",
+                    g6(e),
+                    g6(st.change / e)
+                )
             );
         } else if e > 1e-9 {
-            s += &format!(
-                "経過時間：\r\n{}秒\r\n({}分/{}時)\r\n",
-                f4(e),
-                f4(e / 60.0),
-                f4(e / 3600.0)
+            s += &tr!(
+                format!(
+                    "経過時間：\r\n{}秒\r\n({}分/{}時)\r\n",
+                    f4(e),
+                    f4(e / 60.0),
+                    f4(e / 3600.0)
+                ),
+                format!(
+                    "Elapsed time:\r\n{} s\r\n({} min / {} h)\r\n",
+                    f4(e),
+                    f4(e / 60.0),
+                    f4(e / 3600.0)
+                )
             );
-            s += &format!(
-                "時間当たり変化量：\r\n{} /秒\r\n{} /分\r\n{} /時\r\n\r\n",
-                g6(st.change / e),
-                g6(st.change / e * 60.0),
-                g6(st.change / e * 3600.0)
+            s += &tr!(
+                format!(
+                    "時間当たり変化量：\r\n{} /秒\r\n{} /分\r\n{} /時\r\n\r\n",
+                    g6(st.change / e),
+                    g6(st.change / e * 60.0),
+                    g6(st.change / e * 3600.0)
+                ),
+                format!(
+                    "Change per unit time:\r\n{} /s\r\n{} /min\r\n{} /h\r\n\r\n",
+                    g6(st.change / e),
+                    g6(st.change / e * 60.0),
+                    g6(st.change / e * 3600.0)
+                )
             );
         } else {
-            s += "経過0秒のため\r\n時間当たり変化量は\r\n計算できません\r\n\r\n";
+            s += tr!(
+                "経過0秒のため\r\n時間当たり変化量は\r\n計算できません\r\n\r\n",
+                "Elapsed time is 0 s,\r\nso the change per\r\nunit time cannot\r\nbe calculated\r\n\r\n"
+            );
         }
     } else {
-        s += "変化量：\r\nデータ点が2点未満のため\r\n計算できません\r\n\r\n";
+        s += tr!(
+            "変化量：\r\nデータ点が2点未満のため\r\n計算できません\r\n\r\n",
+            "Change:\r\nfewer than 2 data\r\npoints, cannot\r\nbe calculated\r\n\r\n"
+        );
     }
     if st.has_regression {
-        s += "近似直線\r\n";
-        s += &format!("傾き：{}\r\n", g6(st.slope));
-        s += &format!("切片：{}\r\n", g6(st.intercept));
-        s += &format!("R^2：{}\r\n\r\n", f4(st.r_squared));
-        s += &format!(
-            "近似直線による\r\n変化量：{}\r\n",
-            f4(st.slope * st.elapsed_seconds)
+        s += tr!("近似直線\r\n", "Linear fit\r\n");
+        s += &tr!(
+            format!("傾き：{}\r\n", g6(st.slope)),
+            format!("Slope: {}\r\n", g6(st.slope))
+        );
+        s += &tr!(
+            format!("切片：{}\r\n", g6(st.intercept)),
+            format!("Intercept: {}\r\n", g6(st.intercept))
+        );
+        s += &tr!(
+            format!("R^2：{}\r\n\r\n", f4(st.r_squared)),
+            format!("R^2: {}\r\n\r\n", f4(st.r_squared))
+        );
+        s += &tr!(
+            format!(
+                "近似直線による\r\n変化量：{}\r\n",
+                f4(st.slope * st.elapsed_seconds)
+            ),
+            format!(
+                "Change by\r\nlinear fit: {}\r\n",
+                f4(st.slope * st.elapsed_seconds)
+            )
         );
         if is_row_ts(st.start_time_ms) {
-            s += &format!("{} /行\r\n", g6(st.slope));
+            s += &tr!(
+                format!("{} /行\r\n", g6(st.slope)),
+                format!("{} /row\r\n", g6(st.slope))
+            );
         } else {
-            s += &format!(
-                "{} /秒\r\n{} /分\r\n{} /時\r\n",
-                g6(st.slope),
-                g6(st.slope * 60.0),
-                g6(st.slope * 3600.0)
+            s += &tr!(
+                format!(
+                    "{} /秒\r\n{} /分\r\n{} /時\r\n",
+                    g6(st.slope),
+                    g6(st.slope * 60.0),
+                    g6(st.slope * 3600.0)
+                ),
+                format!(
+                    "{} /s\r\n{} /min\r\n{} /h\r\n",
+                    g6(st.slope),
+                    g6(st.slope * 60.0),
+                    g6(st.slope * 3600.0)
+                )
             );
         }
     } else {
-        s += "近似直線：\r\nデータ点が2点未満のため\r\n計算できません\r\n";
+        s += tr!(
+            "近似直線：\r\nデータ点が2点未満のため\r\n計算できません\r\n",
+            "Linear fit:\r\nfewer than 2 data\r\npoints, cannot\r\nbe calculated\r\n"
+        );
     }
     s
 }
@@ -350,46 +542,103 @@ pub fn build_region_column_text(label: &str, r: &RegionSnapshot) -> String {
 pub fn build_comparison_text(a: &RegionSnapshot, b: &RegionSnapshot) -> String {
     let (sa, sb) = (&a.stats, &b.stats);
     let mut c = String::new();
-    c += "比較統計\r\n(B − A)\r\n\r\n";
+    c += tr!(
+        "比較統計\r\n(B − A)\r\n\r\n",
+        "Comparison\r\n(B − A)\r\n\r\n"
+    );
     let avg_diff = sb.avg - sa.avg;
-    c += &format!("平均値の差分：\r\n{}\r\n", f4(avg_diff));
+    c += &tr!(
+        format!("平均値の差分：\r\n{}\r\n", f4(avg_diff)),
+        format!("Mean difference:\r\n{}\r\n", f4(avg_diff))
+    );
     if sa.avg.abs() > 1e-9 {
-        c += &format!(
-            "平均値の変化率：\r\n{}%\r\n\r\n",
-            fmt_f(avg_diff / sa.avg * 100.0, 2)
+        c += &tr!(
+            format!(
+                "平均値の変化率：\r\n{}%\r\n\r\n",
+                fmt_f(avg_diff / sa.avg * 100.0, 2)
+            ),
+            format!(
+                "Mean change rate:\r\n{}%\r\n\r\n",
+                fmt_f(avg_diff / sa.avg * 100.0, 2)
+            )
         );
     } else {
-        c += "平均値の変化率：\r\nAが0近傍のため計算不可\r\n\r\n";
+        c += tr!(
+            "平均値の変化率：\r\nAが0近傍のため計算不可\r\n\r\n",
+            "Mean change rate:\r\nnot computable\r\n(A is near 0)\r\n\r\n"
+        );
     }
-    c += &format!("最大値の差分：\r\n{}\r\n\r\n", f4(sb.max - sa.max));
-    c += &format!("最小値の差分：\r\n{}\r\n\r\n", f4(sb.min - sa.min));
-    c += &format!("中央値の差分：\r\n{}\r\n\r\n", f4(sb.median - sa.median));
-    c += &format!(
-        "標準偏差の差分：\r\n{}\r\n\r\n",
-        f4(sb.std_dev - sa.std_dev)
+    c += &tr!(
+        format!("最大値の差分：\r\n{}\r\n\r\n", f4(sb.max - sa.max)),
+        format!("Max difference:\r\n{}\r\n\r\n", f4(sb.max - sa.max))
+    );
+    c += &tr!(
+        format!("最小値の差分：\r\n{}\r\n\r\n", f4(sb.min - sa.min)),
+        format!("Min difference:\r\n{}\r\n\r\n", f4(sb.min - sa.min))
+    );
+    c += &tr!(
+        format!("中央値の差分：\r\n{}\r\n\r\n", f4(sb.median - sa.median)),
+        format!(
+            "Median difference:\r\n{}\r\n\r\n",
+            f4(sb.median - sa.median)
+        )
+    );
+    c += &tr!(
+        format!(
+            "標準偏差の差分：\r\n{}\r\n\r\n",
+            f4(sb.std_dev - sa.std_dev)
+        ),
+        format!(
+            "Std dev difference:\r\n{}\r\n\r\n",
+            f4(sb.std_dev - sa.std_dev)
+        )
     );
     if sa.has_change() && sb.has_change() {
         let d = sb.change - sa.change;
-        c += &format!("変化量の差分：\r\n{}\r\n", f4(d));
+        c += &tr!(
+            format!("変化量の差分：\r\n{}\r\n", f4(d)),
+            format!("Difference in change:\r\n{}\r\n", f4(d))
+        );
         if sa.change.abs() > 1e-9 {
-            c += &format!(
-                "変化量の変化率：\r\n{}%\r\n\r\n",
-                fmt_f(d / sa.change.abs() * 100.0, 2)
+            c += &tr!(
+                format!(
+                    "変化量の変化率：\r\n{}%\r\n\r\n",
+                    fmt_f(d / sa.change.abs() * 100.0, 2)
+                ),
+                format!(
+                    "Change rate of change:\r\n{}%\r\n\r\n",
+                    fmt_f(d / sa.change.abs() * 100.0, 2)
+                )
             );
         } else {
-            c += "変化量の変化率：\r\nAが0近傍のため計算不可\r\n\r\n";
+            c += tr!(
+                "変化量の変化率：\r\nAが0近傍のため計算不可\r\n\r\n",
+                "Change rate of change:\r\nnot computable\r\n(A is near 0)\r\n\r\n"
+            );
         }
     } else {
-        c += "変化量の差分：\r\nA/Bいずれかがデータ2点未満\r\nのため計算不可\r\n\r\n";
+        c += tr!(
+            "変化量の差分：\r\nA/Bいずれかがデータ2点未満\r\nのため計算不可\r\n\r\n",
+            "Difference in change:\r\nnot computable\r\n(A or B has fewer\r\nthan 2 points)\r\n\r\n"
+        );
     }
     if sa.has_regression && sb.has_regression {
-        c += &format!(
-            "近似直線の傾きの差分：\r\n{}\r\n\r\n",
-            g6(sb.slope - sa.slope)
+        c += &tr!(
+            format!(
+                "近似直線の傾きの差分：\r\n{}\r\n\r\n",
+                g6(sb.slope - sa.slope)
+            ),
+            format!("Slope difference:\r\n{}\r\n\r\n", g6(sb.slope - sa.slope))
         );
-        c += &format!("R^2の差分：\r\n{}\r\n", f4(sb.r_squared - sa.r_squared));
+        c += &tr!(
+            format!("R^2の差分：\r\n{}\r\n", f4(sb.r_squared - sa.r_squared)),
+            format!("R^2 difference:\r\n{}\r\n", f4(sb.r_squared - sa.r_squared))
+        );
     } else {
-        c += "近似直線の差分：\r\nA/Bいずれかがデータ2点未満\r\nのため計算不可\r\n";
+        c += tr!(
+            "近似直線の差分：\r\nA/Bいずれかがデータ2点未満\r\nのため計算不可\r\n",
+            "Linear fit difference:\r\nnot computable\r\n(A or B has fewer\r\nthan 2 points)\r\n"
+        );
     }
     c
 }

@@ -14,8 +14,10 @@ use egui::{Button, Pos2, Rect};
 use hayanami::core::export::{ExportBlock, ExportProgress, ExportScope, write_blocks};
 use hayanami::core::grouping::group_files;
 use hayanami::core::image::RgbImage;
+use hayanami::core::lang::{is_english, set_english};
 use hayanami::core::scan::expand_paths;
 use hayanami::core::stats::RegionSnapshot;
+use hayanami::tr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -162,7 +164,7 @@ impl App {
             diff_a: 0,
             diff_b: 1,
             settings: DisplaySettings::default(),
-            status: "準備完了".to_string(),
+            status: tr!("準備完了", "Ready").to_string(),
             import: ImportManager::new(ctx.clone()),
             export: None,
             mouse: None,
@@ -274,15 +276,24 @@ impl App {
             return;
         }
         if self.sources.len() >= MAX_SOURCES {
-            platform::warn("ソースの最大数（32）に達しました。");
+            platform::warn(tr!(
+                "ソースの最大数（32）に達しました。",
+                "The maximum number of sources (32) has been reached."
+            ));
             return;
         }
         let mut groups = group_files(files);
         let room = MAX_SOURCES - self.sources.len();
         if groups.len() > room {
-            platform::warn(&format!(
-                "ソースの最大数（{MAX_SOURCES}）を超えるため、{}件は読み込みませんでした。",
-                groups.len() - room
+            platform::warn(&tr!(
+                format!(
+                    "ソースの最大数（{MAX_SOURCES}）を超えるため、{}件は読み込みませんでした。",
+                    groups.len() - room
+                ),
+                format!(
+                    "{} file(s) were not loaded because the maximum number of sources ({MAX_SOURCES}) would be exceeded.",
+                    groups.len() - room
+                )
             ));
             groups.truncate(room);
         }
@@ -316,9 +327,15 @@ impl App {
             Ok(Some(d)) => {
                 let name = d.display_name().to_string();
                 self.status = if remaining > 0 {
-                    format!("{name} 読込完了({time}) / 残り{remaining}件読み込み中...")
+                    tr!(
+                        format!("{name} 読込完了({time}) / 残り{remaining}件読み込み中..."),
+                        format!("{name} loaded ({time}) / loading {remaining} more...")
+                    )
                 } else {
-                    format!("{name} 読込完了({time})")
+                    tr!(
+                        format!("{name} 読込完了({time})"),
+                        format!("{name} loaded ({time})")
+                    )
                 };
                 let has_rows = d.count() > 0;
                 self.sources[idx].data = Some(Arc::new(d));
@@ -335,13 +352,22 @@ impl App {
                 self.subs.sources_changed();
             }
             Ok(None) => {
-                self.status = format!("読込失敗（対応形式のデータなし）({time})");
+                self.status = tr!(
+                    format!("読込失敗（対応形式のデータなし）({time})"),
+                    format!("Load failed (no data in a supported format) ({time})")
+                );
                 self.remove_sources(&[idx]);
             }
             Err(e) => {
-                self.status = format!("読込中止（メモリ不足）({time})");
-                platform::warn(&format!(
-                    "{e}\n他のアプリや読み込み済みのデータを閉じてから、もう一度読み込んでください。"
+                self.status = tr!(
+                    format!("読込中止（メモリ不足）({time})"),
+                    format!("Load canceled (out of memory) ({time})")
+                );
+                platform::warn(&tr!(
+                    format!(
+                        "{e}\n他のアプリや読み込み済みのデータを閉じてから、もう一度読み込んでください。"
+                    ),
+                    format!("{e}\nClose other applications or loaded data, then try again.")
                 ));
                 self.remove_sources(&[idx]);
             }
@@ -388,18 +414,25 @@ impl App {
             return;
         }
         if self.import.is_busy() {
-            platform::warn(
+            platform::warn(tr!(
                 "データ読み込み中はクリアできません。\n読み込み完了後に再度お試しください。",
-            );
+                "Cannot clear while data is loading.\nTry again after loading finishes."
+            ));
             return;
         }
         if self.export.is_some() {
-            platform::warn("CSV/TSV出力中はクリアできません。\n出力完了後に再度お試しください。");
+            platform::warn(tr!(
+                "CSV/TSV出力中はクリアできません。\n出力完了後に再度お試しください。",
+                "Cannot clear while exporting CSV/TSV.\nTry again after the export finishes."
+            ));
             return;
         }
         // 答えは確認を閉じたフレームで poll_confirm が受け取り、「はい」なら do_clear_data へ
         self.pending_confirm = Some(Confirm::Clear);
-        platform::confirm("読み込んだデータを全て消去します。よろしいですか？");
+        platform::confirm(tr!(
+            "読み込んだデータを全て消去します。よろしいですか？",
+            "All loaded data will be cleared. Continue?"
+        ));
     }
 
     /// データクリアの本体（確認で「はい」のとき）
@@ -421,19 +454,24 @@ impl App {
     /// 「データ整理」を開く前の確認
     pub fn check_can_manage(&self) -> bool {
         if self.sources.is_empty() {
-            platform::info("読み込み済みのデータがありません。");
+            platform::info(tr!(
+                "読み込み済みのデータがありません。",
+                "No data is loaded."
+            ));
             return false;
         }
         if self.import.is_busy() {
-            platform::warn(
+            platform::warn(tr!(
                 "データ読み込み中はデータ整理を開けません。\n読み込み完了後に再度お試しください。",
-            );
+                "Cannot open Data Management while data is loading.\nTry again after loading finishes."
+            ));
             return false;
         }
         if self.export.is_some() {
-            platform::warn(
+            platform::warn(tr!(
                 "CSV/TSV出力中はデータ整理を開けません。\n出力完了後に再度お試しください。",
-            );
+                "Cannot open Data Management while exporting CSV/TSV.\nTry again after the export finishes."
+            ));
             return false;
         }
         true
@@ -461,17 +499,24 @@ impl App {
     /// 「CSV/TSV 形式で保存」
     pub fn export_data(&mut self, is_csv: bool, scope: ExportScope) {
         if self.export.is_some() {
-            platform::warn("CSV/TSV出力を実行中です。完了までお待ちください。");
+            platform::warn(tr!(
+                "CSV/TSV出力を実行中です。完了までお待ちください。",
+                "A CSV/TSV export is running. Please wait until it finishes."
+            ));
             return;
         }
         if self.import.is_busy() {
-            platform::warn(
+            platform::warn(tr!(
                 "データ読み込み中は出力できません。\n読み込み完了後に再度お試しください。",
-            );
+                "Cannot export while data is loading.\nTry again after loading finishes."
+            ));
             return;
         }
         if self.sources.is_empty() {
-            platform::info("読み込み済みのデータがありません。");
+            platform::info(tr!(
+                "読み込み済みのデータがありません。",
+                "No data is loaded."
+            ));
             return;
         }
         let mut blocks = Vec::new();
@@ -481,7 +526,10 @@ impl App {
                     match self.top_visible_graph_range() {
                         Some(r) => Some(r),
                         None => {
-                            platform::info("表示中のグラフがありません。");
+                            platform::info(tr!(
+                                "表示中のグラフがありません。",
+                                "No graph is visible."
+                            ));
                             return;
                         }
                     }
@@ -517,7 +565,10 @@ impl App {
             }
         }
         if blocks.is_empty() {
-            platform::info("出力対象のデータがありません（指定範囲内にデータがありません）。");
+            platform::info(tr!(
+                "出力対象のデータがありません（指定範囲内にデータがありません）。",
+                "There is no data to export (no data in the selected range)."
+            ));
             return;
         }
         let kind = if is_csv { "csv" } else { "tsv" };
@@ -531,11 +582,16 @@ impl App {
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
             let result = (|| {
-                let f = std::fs::File::create(&path)
-                    .map_err(|_| "ファイルを開けませんでした。".to_string())?;
+                let f = std::fs::File::create(&path).map_err(|_| {
+                    tr!("ファイルを開けませんでした。", "Could not open the file.").to_string()
+                })?;
                 let mut w = std::io::BufWriter::with_capacity(1 << 20, f);
-                write_blocks(&mut w, &blocks, is_csv, &p2)
-                    .map_err(|e| format!("書き込みに失敗しました。\n{e}"))?;
+                write_blocks(&mut w, &blocks, is_csv, &p2).map_err(|e| {
+                    tr!(
+                        format!("書き込みに失敗しました。\n{e}"),
+                        format!("Writing failed.\n{e}")
+                    )
+                })?;
                 Ok(path)
             })();
             let _ = tx.send(result);
@@ -626,33 +682,49 @@ impl App {
             CaptureAction::Bmp => save(
                 "bmp",
                 hayanami::core::image::encode_bmp(&rgb),
-                "BMPファイルの保存に失敗しました。",
+                tr!(
+                    "BMPファイルの保存に失敗しました。",
+                    "Failed to save the BMP file."
+                ),
             ),
             CaptureAction::Pdf => save(
                 "pdf",
                 hayanami::core::image::encode_pdf(&rgb),
-                "PDFファイルの保存に失敗しました。",
+                tr!(
+                    "PDFファイルの保存に失敗しました。",
+                    "Failed to save the PDF file."
+                ),
             ),
             CaptureAction::Clipboard if req.target == CaptureTarget::Stats => {
                 // 統計ダイアログの「画像をコピー」
                 if platform::clipboard_set_image(&rgb) {
                     platform::info_titled(
-                        "統計情報欄の画像をクリップボードにコピーしました。",
-                        "コピー完了",
+                        tr!(
+                            "統計情報欄の画像をクリップボードにコピーしました。",
+                            "The statistics image was copied to the clipboard."
+                        ),
+                        tr!("コピー完了", "Copied"),
                     );
                 } else {
-                    platform::error_titled("画像のコピーに失敗しました。", "エラー");
+                    platform::error_titled(
+                        tr!("画像のコピーに失敗しました。", "Failed to copy the image."),
+                        tr!("エラー", "Error"),
+                    );
                 }
             }
             CaptureAction::Clipboard => {
                 if platform::clipboard_set_image(&rgb) {
-                    let msg = "グラフ画像をクリップボードにコピーしました".to_string();
+                    let msg = tr!(
+                        "グラフ画像をクリップボードにコピーしました",
+                        "Graph image copied to the clipboard"
+                    )
+                    .to_string();
                     match req.target {
                         CaptureTarget::Sub(k) => self.subs.set_status(k, msg),
                         CaptureTarget::Main | CaptureTarget::Stats => self.status = msg,
                     }
                 } else {
-                    platform::warn(platform::CLIPBOARD_FAILED);
+                    platform::warn(platform::clipboard_failed());
                 }
             }
         }
@@ -682,11 +754,11 @@ impl App {
             self.export = None;
             match res {
                 Ok(path) => {
-                    self.status = "CSV/TSV出力完了".to_string();
+                    self.status = tr!("CSV/TSV出力完了", "CSV/TSV export finished").to_string();
                     platform::info(&platform::saved_message(&path));
                 }
                 Err(e) => {
-                    self.status = "CSV/TSV出力失敗".to_string();
+                    self.status = tr!("CSV/TSV出力失敗", "CSV/TSV export failed").to_string();
                     platform::error(&e);
                 }
             }
@@ -701,7 +773,10 @@ impl App {
                 Some(img) => self.finish_capture(req, &img),
                 None => {
                     self.capture_pending = None;
-                    platform::warn("画像の取り込みに失敗しました。");
+                    platform::warn(tr!(
+                        "画像の取り込みに失敗しました。",
+                        "Failed to capture the image."
+                    ));
                 }
             }
         }
@@ -717,19 +792,34 @@ impl App {
     /// ステータスバーの文言（読込中・ZIP 展開中・出力中は経過・進捗を出す）
     fn status_text(&self) -> String {
         if let Some((n, start)) = self.import.active_info() {
-            return format!(
-                "読み込み中... ({n}件) 経過 {}",
-                format_elapsed(start.elapsed().as_secs_f64())
+            return tr!(
+                format!(
+                    "読み込み中... ({n}件) 経過 {}",
+                    format_elapsed(start.elapsed().as_secs_f64())
+                ),
+                format!(
+                    "Loading... ({n} files) {} elapsed",
+                    format_elapsed(start.elapsed().as_secs_f64())
+                )
             );
         }
         if let Some((n, start)) = self.import.zip_info() {
-            return format!(
-                "ZIP展開中... ({n}件) 経過 {}",
-                format_elapsed(start.elapsed().as_secs_f64())
+            return tr!(
+                format!(
+                    "ZIP展開中... ({n}件) 経過 {}",
+                    format_elapsed(start.elapsed().as_secs_f64())
+                ),
+                format!(
+                    "Extracting ZIP... ({n} files) {} elapsed",
+                    format_elapsed(start.elapsed().as_secs_f64())
+                )
             );
         }
         if let Some(job) = &self.export {
-            return format!("CSV/TSV出力中... {}%", job.progress.percent());
+            return tr!(
+                format!("CSV/TSV出力中... {}%", job.progress.percent()),
+                format!("Exporting CSV/TSV... {}%", job.progress.percent())
+            );
         }
         self.status.clone()
     }
@@ -759,21 +849,42 @@ impl App {
         }
     }
 
+    /// 表示言語を切り替える（窓の題名と、下の状態欄も合わせる）
+    fn set_language(&mut self, ctx: &egui::Context, english: bool) {
+        set_english(english);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(platform::window_title()));
+        self.status = tr!("準備完了", "Ready").to_string();
+    }
+
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("ファイル(F)", |ui| {
-                if ui.button("ファイルを開く(O)").clicked() {
+            ui.menu_button(tr!("ファイル(F)", "File (F)"), |ui| {
+                if ui
+                    .button(tr!("ファイルを開く(O)", "Open file (O)"))
+                    .clicked()
+                {
                     ui.close();
                     self.open_requested = true;
                 }
                 ui.separator();
-                for (title, is_csv) in [("CSV形式で保存(C)", true), ("TSV形式で保存(T)", false)]
-                {
+                for (title, is_csv) in [
+                    (tr!("CSV形式で保存(C)", "Save as CSV (C)"), true),
+                    (tr!("TSV形式で保存(T)", "Save as TSV (T)"), false),
+                ] {
                     ui.menu_button(title, |ui| {
                         for (label, scope) in [
-                            ("すべて保存", ExportScope::All),
-                            ("表示中の時間軸区間ですべて", ExportScope::ViewRange),
-                            ("表示中グラフのみ", ExportScope::VisibleGraphs),
+                            (tr!("すべて保存", "Everything"), ExportScope::All),
+                            (
+                                tr!(
+                                    "表示中の時間軸区間ですべて",
+                                    "All data in the visible time range"
+                                ),
+                                ExportScope::ViewRange,
+                            ),
+                            (
+                                tr!("表示中グラフのみ", "Visible graphs only"),
+                                ExportScope::VisibleGraphs,
+                            ),
                         ] {
                             if ui.button(label).clicked() {
                                 ui.close();
@@ -782,41 +893,52 @@ impl App {
                         }
                     });
                 }
-                if ui.button("BMP形式で保存(B)").clicked() {
+                if ui
+                    .button(tr!("BMP形式で保存(B)", "Save as BMP (B)"))
+                    .clicked()
+                {
                     ui.close();
                     self.request_capture(CaptureTarget::Main, CaptureAction::Bmp, self.graph_area);
                 }
-                if ui.button("PDF形式で保存(P)").clicked() {
+                if ui
+                    .button(tr!("PDF形式で保存(P)", "Save as PDF (P)"))
+                    .clicked()
+                {
                     ui.close();
                     self.request_capture(CaptureTarget::Main, CaptureAction::Pdf, self.graph_area);
                 }
                 ui.separator();
-                if ui.button("終了(X)").clicked() {
+                if ui.button(tr!("終了(X)", "Exit (X)")).clicked() {
                     ui.close();
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
-            ui.menu_button("操作(O)", |ui| {
-                if ui.button("データ整理").clicked() {
+            ui.menu_button(tr!("操作(O)", "Actions (O)"), |ui| {
+                if ui.button(tr!("データ整理", "Data Management")).clicked() {
                     ui.close();
                     if self.check_can_manage() {
                         self.modal = Some(Modal::data_manage());
                     }
                 }
-                if ui.button("データクリア").clicked() {
+                if ui.button(tr!("データクリア", "Clear Data")).clicked() {
                     ui.close();
                     self.clear_data();
                 }
                 ui.separator();
-                for (label, forward) in [("前の超過区間", false), ("次の超過区間", true)]
-                {
+                for (label, forward) in [
+                    (tr!("前の超過区間", "Previous violation"), false),
+                    (tr!("次の超過区間", "Next violation"), true),
+                ] {
                     if ui.button(label).clicked() {
                         ui.close();
                         self.jump_threshold(forward);
                     }
                 }
                 ui.separator();
-                if ui.button("クリップボード転送").clicked() {
+                if ui
+                    .button(tr!("クリップボード転送", "Copy to Clipboard"))
+                    .clicked()
+                {
                     ui.close();
                     self.request_capture(
                         CaptureTarget::Main,
@@ -825,39 +947,54 @@ impl App {
                     );
                 }
             });
-            ui.menu_button("表示(V)", |ui| {
-                ui.menu_button("テーマ", |ui| {
-                    for (mode, text) in ThemeMode::CHOICES {
+            ui.menu_button(tr!("表示(V)", "View (V)"), |ui| {
+                ui.menu_button(tr!("テーマ", "Theme"), |ui| {
+                    for (mode, text) in ThemeMode::choices() {
                         if ui.radio(self.settings.theme == mode, text).clicked() {
                             ui.close();
                             self.settings.theme = mode;
                         }
                     }
                 });
+                // どちらの言語の画面でも探せるよう、項目名は 2 言語で出す
+                ui.menu_button("言語 / Language", |ui| {
+                    for (english, text) in [(false, "日本語"), (true, "English")] {
+                        if ui.radio(is_english() == english, text).clicked() {
+                            ui.close();
+                            self.set_language(ui.ctx(), english);
+                        }
+                    }
+                });
                 let label = if self.panel_open {
-                    "操作パネルを閉じる (Ctrl+B)"
+                    tr!("操作パネルを閉じる (Ctrl+B)", "Close side panel (Ctrl+B)")
                 } else {
-                    "操作パネルを開く (Ctrl+B)"
+                    tr!("操作パネルを開く (Ctrl+B)", "Open side panel (Ctrl+B)")
                 };
                 if ui.button(label).clicked() {
                     ui.close();
                     self.panel_open = !self.panel_open;
                 }
-                if ui.button("表示設定").clicked() {
+                if ui.button(tr!("表示設定", "Display Settings")).clicked() {
                     ui.close();
                     self.modal = Some(Modal::display_settings(&self.settings));
                 }
                 ui.separator();
-                if ui.button("スケールリセット").clicked() {
+                if ui.button(tr!("スケールリセット", "Reset Scale")).clicked() {
                     ui.close();
                     self.reset_view();
                 }
-                if ui.button("グラフ高さリセット").clicked() {
+                if ui
+                    .button(tr!("グラフ高さリセット", "Reset Heights"))
+                    .clicked()
+                {
                     ui.close();
                     self.reset_heights();
                 }
                 let many = column_count(&self.graphs, self.graph_count) > 1;
-                if ui.add_enabled(many, Button::new("1列に戻す")).clicked() {
+                if ui
+                    .add_enabled(many, Button::new(tr!("1列に戻す", "Back to 1 column")))
+                    .clicked()
+                {
                     ui.close();
                     for g in &mut self.graphs {
                         g.column = 0;
@@ -865,8 +1002,8 @@ impl App {
                 }
                 ui.separator();
                 for (label, kind) in [
-                    ("散布図", SubKind::Scatter),
-                    ("ヒストグラム", SubKind::Histogram),
+                    (tr!("散布図", "Scatter Plot"), SubKind::Scatter),
+                    (tr!("ヒストグラム", "Histogram"), SubKind::Histogram),
                     ("FFT", SubKind::Fft),
                 ] {
                     if ui.button(label).clicked() {
@@ -875,7 +1012,7 @@ impl App {
                     }
                 }
             });
-            if ui.button("ヘルプ(H)").clicked() {
+            if ui.button(tr!("ヘルプ(H)", "Help (H)")).clicked() {
                 // 開いていれば前面へ出す（メイン画面を触ると裏に回り、押しても出てこなかった）
                 if self.help_open.is_some() {
                     ui.ctx().send_viewport_cmd_to(

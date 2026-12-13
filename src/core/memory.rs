@@ -1,5 +1,6 @@
 //! 読み込み前の空きメモリの確認
 
+use crate::tr;
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
 /// 画面の描画などに残しておく分
@@ -20,11 +21,16 @@ pub struct MemoryShortage {
 impl std::fmt::Display for MemoryShortage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
-        write!(
-            f,
-            "メモリが足りないため読み込みを中止しました。\n必要：約{:.1}GB／空き：約{:.1}GB",
-            gb(self.need),
-            gb(self.available)
+        let (need, available) = (gb(self.need), gb(self.available));
+        tr!(
+            write!(
+                f,
+                "メモリが足りないため読み込みを中止しました。\n必要：約{need:.1}GB／空き：約{available:.1}GB"
+            ),
+            write!(
+                f,
+                "Loading was canceled because of insufficient memory.\nRequired: about {need:.1} GB / Free: about {available:.1} GB"
+            ),
         )
     }
 }

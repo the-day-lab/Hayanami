@@ -32,6 +32,7 @@ arboard = "3"
 # Win32 API は、クレートに無い最小限だけ（警告音・exe のアイコン・別窓の持ち主と無効化）
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Storage_Xps",
     "Win32_System_LibraryLoader",

@@ -4,12 +4,15 @@
 use super::msgbox::{self, Answer, Buttons, Icon};
 use hayanami::core::image::RgbImage;
 use hayanami::core::parser::EXTENSIONS;
+use hayanami::tr;
 use std::path::PathBuf;
 
 /// アプリの英語名（メッセージボックスの題名・出力ファイル名に使う）
 pub const APP_NAME_EN: &str = "Hayanami";
 /// アプリの日本語名
-pub const APP_NAME_JP: &str = "波形ビューア";
+pub fn app_name() -> &'static str {
+    tr!("波形ビューア", "Waveform Viewer")
+}
 
 /// はい・いいえの確認の名札（答えは `confirm_answer` で受け取る）
 const CONFIRM_TAG: &str = "confirm";
@@ -25,6 +28,19 @@ pub fn info_titled(text: &str, title: &str) {
 }
 
 /// 警告（!）のメッセージ
+/// メイン画面の題名
+pub fn window_title() -> String {
+    format!("{APP_NAME_EN} - {}", app_name())
+}
+
+/// Windows の表示言語が日本語かどうか
+pub fn ui_language_is_japanese() -> bool {
+    // 言語 ID の下位 10 ビットが言語の種類（0x11 が日本語）
+    // SAFETY: 引数がなく、値を返すだけの関数
+    let id = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+    id & 0x3ff == 0x11
+}
+
 pub fn warn(text: &str) {
     msgbox::push(APP_NAME_EN, text, Icon::Warn);
 }
@@ -90,7 +106,10 @@ pub fn timestamped_desktop_path(prefix: &str, ext: &str) -> PathBuf {
 
 /// 「以下の場所にファイルを保存しました。」のメッセージ
 pub fn saved_message(path: &std::path::Path) -> String {
-    format!("以下の場所にファイルを保存しました。\n\n{}", path.display())
+    tr!(
+        format!("以下の場所にファイルを保存しました。\n\n{}", path.display()),
+        format!("The file was saved to:\n\n{}", path.display())
+    )
 }
 
 /// ファイルを開くダイアログ（Windows 標準の「開く」画面。複数選択可）。
@@ -99,8 +118,8 @@ pub fn open_file_dialog(parent: &eframe::Frame) -> Vec<PathBuf> {
     let tables: Vec<&str> = EXTENSIONS.iter().copied().chain(["zip"]).collect();
     rfd::FileDialog::new()
         .set_parent(parent)
-        .add_filter("CSV/TSV/ZIPファイル", &tables)
-        .add_filter("すべてのファイル", &["*"])
+        .add_filter(tr!("CSV/TSV/ZIPファイル", "CSV/TSV/ZIP files"), &tables)
+        .add_filter(tr!("すべてのファイル", "All files"), &["*"])
         .pick_files()
         .unwrap_or_default()
 }
@@ -132,5 +151,9 @@ pub fn clipboard_set_image(img: &RgbImage) -> bool {
 }
 
 /// 「クリップボードを開けませんでした」の文言
-pub const CLIPBOARD_FAILED: &str =
-    "クリップボードを開けませんでした（他のアプリが使用中の可能性があります）。";
+pub fn clipboard_failed() -> &'static str {
+    tr!(
+        "クリップボードを開けませんでした（他のアプリが使用中の可能性があります）。",
+        "Could not open the clipboard (another application may be using it)."
+    )
+}

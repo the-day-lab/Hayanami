@@ -1,71 +1,69 @@
-# Hayanami（波形ビューア）
+# Hayanami (Waveform Viewer)
 
-CSV / TSV の時系列データをすばやく読み込み、最大 10 個のグラフを並べて比較する Windows 用アプリです。
+English | [日本語](README.ja.md)
 
-## できること
-- CSV / TSV・フォルダ・ZIP をドラッグ＆ドロップで読み込み（最大 32 ソース）
-- ズーム・パン、グラフの同期、重ね表示、差分、しきい値、移動平均
-- 範囲を選んで統計・近似直線・区間比較
-- 散布図・ヒストグラム・FFT
-- BMP / PDF / クリップボードへの画像出力、CSV / TSV への書き出し
+A Windows app that loads CSV / TSV time series quickly and compares them in up to 10 graphs.
 
-## グラフの並べ方
-グラフが 2 つ以上あると、各グラフの左上につまみ（点が並んだ印）が出ます。ドラッグして落とす位置で動きが変わり、つまんでいる間はグラフの半透明の写しがマウスに付いてきます（Esc で取り消し）。
+## Features
+- Drag and drop CSV / TSV files, folders or ZIP files (up to 32 sources)
+- Zoom and pan, synced graphs, overlay, difference, thresholds, moving average
+- Statistics, linear fit and A/B comparison of a selected range
+- Scatter plot, histogram and FFT
+- Image output to BMP / PDF / clipboard, export to CSV / TSV
 
-| 落とす位置 | 動き |
+## Language
+The UI is Japanese when the Windows display language is Japanese, and English otherwise. You can also switch it in "View" → "言語 / Language" (the next start follows Windows again), or pass `--lang=ja` / `--lang=en` at startup.
+
+## Arranging graphs
+With two or more graphs, each has a handle (dots) at its top left. Drag it and drop (Esc cancels):
+
+| Drop position | Result |
 |---|---|
-| ほかのグラフの上や下 | 順番を入れ替える |
-| 行の中央（青い枠） | そのグラフに重ねて 1 つにまとめる（一番上のグラフは対象外） |
-| 列の右端（青い帯） | すぐ右の新しい列へ移す（列は最大 10） |
+| Above or below another graph | Reorder |
+| Center of a row (blue frame) | Overlay onto that graph (not for the top graph) |
+| Right edge of a column (blue band) | Move to a new column on the right (up to 10 columns) |
 
-- 「表示」→「1列に戻す」で、すべてのグラフを 1 列に戻せます。
-- グラフの上には、列名の後ろにファイル名が出ます。幅が足りないときは、末尾と拡張子を残して真ん中を省きます（例：`measure...test_02.csv`）。
-- 横軸の時刻は、既定の「自動」ではグラフの幅と表示期間に合わせて書式と目盛りの本数が変わります。「表示設定」で固定の書式も選べます。
+- "View" → "Back to 1 column" puts all graphs back into one column.
 
-## メニュー
-- 「操作」：データ整理、データクリア、前後のしきい値超過区間への移動、クリップボード転送
-- 「表示」：テーマ（Windows に合わせる／ライト／ダーク。起動時は Windows に合わせる）、操作パネルの開閉（Ctrl+B）、表示設定、スケールとグラフ高さのリセットなど
-
-値が空欄や数値でない所は、前後の点を線でつなぎます。「表示設定」の「値がない所で線を切る」をオンにすると途切れます（表示範囲が広いと、短い欠けは見えないことがあります）。
-
-## 読み込めるデータ
-| 項目 | 内容 |
+## Supported data
+| Item | Details |
 |---|---|
-| 形式 | `.csv`（カンマ区切り）、`.tsv`（タブ区切り） |
-| 文字コード | UTF-8、Shift_JIS（CP932） |
-| 横軸 | 左の列から見て最初の日付の列。なければ行番号 |
-| 日付の書き方 | `2026/01/31`、`2026-01-31 12:34`、`2026/01/31 12:34:56.789` など（年が先） |
-| 見出し行 | あれば列名に使用。表の前の行は読み飛ばし |
-| 列数 | 1,024 列まで |
-| 連番ファイル | 名前の末尾の `_数字` を除いて同じものは 1 つにつなぐ。同じファイル名が複数のフォルダにあるときは、フォルダごとに分ける |
+| Format | `.csv` (comma separated), `.tsv` (tab separated) |
+| Encoding | UTF-8, Shift_JIS (CP932) |
+| X axis | The first date column from the left, otherwise the row number |
+| Date format | `2026/01/31`, `2026-01-31 12:34`, `2026/01/31 12:34:56.789` (year first) |
+| Header row | Used for column names if present; lines before the table are skipped |
+| Columns | Up to 1,024 |
+| Numbered files | Files that differ only in a trailing `_number` are joined; the same name in different folders is kept separate |
 
-### ファイルの書き方
-次の形なら正しく読み込めます。
+### File layout
 
 ```
-計測メモなどの前置き（なくてもよい）
-DateTime,CH001,CH002          <- 見出し行（データの直前）
-2026/01/31 12:00:00.000,1,2   <- ここから下はデータだけ
+Optional preamble
+DateTime,CH001,CH002          <- header row (directly before the data)
+2026/01/31 12:00:00.000,1,2   <- data only from here
 2026/01/31 12:00:00.500,3,4
 ```
 
-- 見出し行はデータの直前に置き、最初のデータ行と同じ列数にします（間の空行は可）。間に別の行があると、列名が `列2`、`列3` のようになります。
-- 行末のカンマの後ろは列に数えません。最初のデータ行の最後の値が空欄だと、見出し行と列数が合わなくなります。
-- データの 1 行目と 2 行目の間に余分な行があると、1 行目は読み込まれません。
-- 前置きに「名前,数値」のような行が同じ列数で 2 行以上続くと、そこを表の始まりと判断することがあります。
-- データの途中の余分な行は、日付の列があれば読み飛ばします。日付の列がないファイルでは 1 行に数えるので、行番号がずれます。
+- Put the header row directly before the data, with the same number of columns as the first data row (blank lines in between are fine). Otherwise the columns are named `Col2`, `Col3` and so on.
+- A trailing comma does not add a column. If the last value of the first data row is empty, the header no longer matches.
+- An extra line between the first and second data rows drops the first row.
+- Two or more preamble lines like `name,number` with the same column count may be taken as the start of the table.
+- Extra lines in the data are skipped when there is a date column. Without one they count as rows, so row numbers shift.
 
-試すには `samples/` のファイルをドロップしてください。
+Empty or non-numeric values are bridged by a line. Turn on "Break lines where values are missing" in "Display Settings" to break the line instead.
 
-## ビルド
-Rust の GNU ツールチェイン（`stable-x86_64-pc-windows-gnu`）が必要です。
+Try it with the files in `samples/`.
+
+## Build
+Requires the Rust GNU toolchain (`stable-x86_64-pc-windows-gnu`).
 
 ```powershell
 rustup override set stable-x86_64-pc-windows-gnu
 cargo build --release
 ```
 
-実行ファイルは `target\release\hayanami.exe` です。
+The executable is `target\release\hayanami.exe`.
 
-## ライセンス
+## License
 MIT License

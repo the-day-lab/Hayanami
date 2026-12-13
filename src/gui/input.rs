@@ -15,6 +15,7 @@ use super::subwin::CaptureTarget;
 use super::{platform, win32};
 use egui::{CursorIcon, Key, PointerButton, Pos2, Rect, Sense, Ui};
 use hayanami::core::stats::{RectF, build_stats_text, calculate_selection_stats};
+use hayanami::tr;
 
 /// キーボードの矢印 1 回で動かす表示幅の割合
 const KEY_PAN_STEP_RATIO: f64 = 0.10;
@@ -433,7 +434,13 @@ impl App {
         let st = self.draw_state();
         let Some((d, col)) = st.data_col(gi) else {
             self.right_drag = None;
-            platform::info_titled("選択したグラフにはデータが表示されていません", "情報");
+            platform::info_titled(
+                tr!(
+                    "選択したグラフにはデータが表示されていません",
+                    "The selected graph shows no data"
+                ),
+                tr!("情報", "Information"),
+            );
             return;
         };
         let row = row_rect(self.graph_area, gi, &self.graphs, self.graph_count);
@@ -450,7 +457,13 @@ impl App {
             calculate_selection_stats(d, col, r(gr), r(sel), t_min, t_max, v_min, v_max)
         else {
             self.right_drag = None;
-            platform::info_titled("選択範囲内にデータがありません", "情報");
+            platform::info_titled(
+                tr!(
+                    "選択範囲内にデータがありません",
+                    "There is no data in the selected range"
+                ),
+                tr!("情報", "Information"),
+            );
             return;
         };
         let column = d.names[col].clone();

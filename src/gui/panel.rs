@@ -3,7 +3,7 @@
 use super::app::{App, CaptureAction};
 use super::dialogs::Modal;
 use super::state::{
-    GRID_AUTO, GRID_AUTO_LABEL, GRID_LINES_MAX, GRID_LINES_MIN, MAX_GRAPHS, OverlayMode,
+    GRID_AUTO, GRID_LINES_MAX, GRID_LINES_MIN, MAX_GRAPHS, OverlayMode, grid_auto_label,
     source_label,
 };
 use super::subwin::{CaptureTarget, SubKind};
@@ -14,6 +14,7 @@ use egui::{
 };
 use hayanami::core::export::ExportScope;
 use hayanami::core::text::strtod_prefix;
+use hayanami::tr;
 
 /// 左パネルの幅
 pub const LEFT_PANEL_W: f32 = 476.0;
@@ -86,20 +87,36 @@ impl App {
             ui,
             at(bx + combo_w + 4.0, y, toggle_w, BTN_H),
             "◀",
-            "操作パネルを閉じてグラフを広く表示（Ctrl+B）",
+            tr!(
+                "操作パネルを閉じてグラフを広く表示（Ctrl+B）",
+                "Close the side panel to widen the graphs (Ctrl+B)"
+            ),
         ) {
             self.panel_open = false;
         }
         place(ui, at(bx, y, combo_w, BTN_H), |ui| {
             let resp = ComboBox::from_id_salt("graph_count")
                 .width(combo_w)
-                .selected_text(format!("グラフ数: {count}"))
+                .selected_text(tr!(
+                    format!("グラフ数: {count}"),
+                    format!("Graphs: {count}")
+                ))
                 .show_ui(ui, |ui| {
                     for n in 1..=MAX_GRAPHS {
-                        ui.selectable_value(&mut count, n, format!("グラフ数: {n}"));
+                        ui.selectable_value(
+                            &mut count,
+                            n,
+                            tr!(format!("グラフ数: {n}"), format!("Graphs: {n}")),
+                        );
                     }
                 });
-            hint(resp.response, "縦に並べて表示するグラフの数（1〜10）");
+            hint(
+                resp.response,
+                tr!(
+                    "縦に並べて表示するグラフの数（1〜10）",
+                    "Number of graphs stacked vertically (1-10)"
+                ),
+            );
         });
         self.graph_count = count;
         y += BTN_H + 10.0;
@@ -132,76 +149,118 @@ impl App {
         let ymax_x = ma_x + ma_w + ygap;
         let ymin_x = ymax_x + ym_w + ygap;
 
-        const VIS: &str = "表示：チェックを外すと、そのグラフを隠す";
-        const OVERLAY: &str = "重ねる：このグラフの線をグラフ1の中に重ねて表示する";
-        const BASE_VIS: &str = "グラフ1は土台（重ね先と差分を描く場所）なので常に表示。\n\
-                                隠すときは、グラフ左上のつまみで下へ移す";
-        const BASE_OVERLAY: &str = "グラフ1は重ね先の土台なので、ほかへは重ねられない。\n\
-                                    重ねるときは、グラフ左上のつまみで下へ移す";
-        const OUTLIER: &str = "外れ値検知：平均から「倍率 × 標準偏差」より離れた区間を赤くする。\n\
-                               チェック中は、しきい値の入力は使わない";
-        const SOURCE: &str = "このグラフに表示する、読み込んだファイル";
-        const COLUMN: &str = "このグラフに表示する列（開くと名前で絞り込める）";
-        const TH_UPPER: &str = "しきい値の上限：これを超えた区間を赤くする（空欄で解除）";
-        const TH_LOWER: &str = "しきい値の下限：これを下回った区間を赤くする（空欄で解除）";
-        const MOVAVG: &str = "移動平均の区間数（2以上の整数）。平均の線を重ねて描く（空欄で解除）";
-        const Y_MAX: &str = "Y軸の上端の値（空欄は自動）";
-        const Y_MIN: &str = "Y軸の下端の値（空欄は自動）";
+        let tip_vis = tr!(
+            "表示：チェックを外すと、そのグラフを隠す",
+            "Show: uncheck to hide this graph"
+        );
+        let tip_overlay = tr!(
+            "重ねる：このグラフの線をグラフ1の中に重ねて表示する",
+            "Overlay: draw this graph's line inside Graph 1"
+        );
+        let tip_base_vis = tr!(
+            "グラフ1は土台（重ね先と差分を描く場所）なので常に表示。\n\
+                                隠すときは、グラフ左上のつまみで下へ移す",
+            "Graph 1 is the base (overlays and differences are drawn on it), so it is always shown.\nTo hide it, move it down with the handle at its top left."
+        );
+        let tip_base_overlay = tr!(
+            "グラフ1は重ね先の土台なので、ほかへは重ねられない。\n\
+                                    重ねるときは、グラフ左上のつまみで下へ移す",
+            "Graph 1 is the overlay base, so it cannot be overlaid onto another.\nTo overlay it, move it down with the handle at its top left."
+        );
+        let tip_outlier = tr!(
+            "外れ値検知：平均から「倍率 × 標準偏差」より離れた区間を赤くする。\n\
+                               チェック中は、しきい値の入力は使わない",
+            "Outlier detection: marks in red where values are more than (factor x standard deviation) from the mean.\nThreshold fields are ignored while checked."
+        );
+        let tip_source = tr!(
+            "このグラフに表示する、読み込んだファイル",
+            "Loaded file shown in this graph"
+        );
+        let tip_column = tr!(
+            "このグラフに表示する列（開くと名前で絞り込める）",
+            "Column shown in this graph (open and type to filter by name)"
+        );
+        let tip_th_upper = tr!(
+            "しきい値の上限：これを超えた区間を赤くする（空欄で解除）",
+            "Upper threshold: ranges above it turn red (empty to disable)"
+        );
+        let tip_th_lower = tr!(
+            "しきい値の下限：これを下回った区間を赤くする（空欄で解除）",
+            "Lower threshold: ranges below it turn red (empty to disable)"
+        );
+        let tip_movavg = tr!(
+            "移動平均の区間数（2以上の整数）。平均の線を重ねて描く（空欄で解除）",
+            "Moving average window (integer, 2 or more). Draws the average line (empty to disable)"
+        );
+        let tip_y_max = tr!(
+            "Y軸の上端の値（空欄は自動）",
+            "Top of the Y axis (empty = auto)"
+        );
+        let tip_y_min = tr!(
+            "Y軸の下端の値（空欄は自動）",
+            "Bottom of the Y axis (empty = auto)"
+        );
         label(
             ui,
             at(vis_x, y, vis_w, LBL_H),
-            "表",
+            tr!("表", "On"),
             Align2::LEFT_CENTER,
-            VIS,
+            tip_vis,
         );
         label(
             ui,
             at(chk_x, y, chk_w, LBL_H),
-            "重",
+            tr!("重", "Ov"),
             Align2::LEFT_CENTER,
-            OVERLAY,
+            tip_overlay,
         );
         label(
             ui,
             at(out_x, y, out_w, LBL_H),
-            "外",
+            tr!("外", "Out"),
             Align2::LEFT_CENTER,
-            OUTLIER,
+            tip_outlier,
         );
         label(
             ui,
             at(src_x, y, row_hw, LBL_H),
-            "ソース",
+            tr!("ソース", "Source"),
             Align2::CENTER_CENTER,
-            SOURCE,
+            tip_source,
         );
         label(
             ui,
             at(row_dx, y, row_hw, LBL_H),
-            "データ",
+            tr!("データ", "Data"),
             Align2::CENTER_CENTER,
-            COLUMN,
+            tip_column,
         );
         label(
             ui,
             at(th_x, y, th_w * 2.0 + th_gap, LBL_H),
-            "しきい値(上下)",
+            tr!("しきい値(上下)", "Limit (hi/lo)"),
             Align2::CENTER_CENTER,
-            "しきい値（左が上限、右が下限）：超えた区間を赤くする",
+            tr!(
+                "しきい値（左が上限、右が下限）：超えた区間を赤くする",
+                "Thresholds (upper on the left, lower on the right): exceeding ranges turn red"
+            ),
         );
         label(
             ui,
             at(ma_x, y, ma_w, LBL_H),
-            "移動平均",
+            tr!("移動平均", "Mov.avg"),
             Align2::CENTER_CENTER,
-            MOVAVG,
+            tip_movavg,
         );
         label(
             ui,
             at(ymax_x, y, ym_w * 2.0 + ygap, LBL_H),
-            "Y範囲(上下)",
+            tr!("Y範囲(上下)", "Y range (hi/lo)"),
             Align2::CENTER_CENTER,
-            "Y軸の範囲（左が最大値、右が最小値）。空欄の側は自動",
+            tr!(
+                "Y軸の範囲（左が最大値、右が最小値）。空欄の側は自動",
+                "Y axis range (max on the left, min on the right). Empty side is automatic"
+            ),
         );
         y += LBL_H + 2.0;
 
@@ -213,13 +272,13 @@ impl App {
                     at(vis_x, y, vis_w, BTN_H),
                     Checkbox::without_text(&mut g.visible),
                 );
-                hint(resp, VIS);
+                hint(resp, tip_vis);
                 let was_overlay = g.overlay;
                 let resp = ui.put(
                     at(chk_x, y, chk_w, BTN_H),
                     Checkbox::without_text(&mut g.overlay),
                 );
-                hint(resp, OVERLAY);
+                hint(resp, tip_overlay);
                 if g.overlay && !was_overlay {
                     // 「重」を入れたときの重ね先はグラフ 1
                     g.overlay_to = 0;
@@ -230,8 +289,8 @@ impl App {
             } else {
                 // グラフ 1 は固定。押せないことが分かるよう、灰色の欄と理由を出す
                 for (x, w, mut on, tip) in [
-                    (vis_x, vis_w, true, BASE_VIS),
-                    (chk_x, chk_w, false, BASE_OVERLAY),
+                    (vis_x, vis_w, true, tip_base_vis),
+                    (chk_x, chk_w, false, tip_base_overlay),
                 ] {
                     let resp = ui
                         .add_enabled_ui(false, |ui| {
@@ -245,17 +304,17 @@ impl App {
                 at(out_x, y, out_w, BTN_H),
                 Checkbox::without_text(&mut g.outlier),
             );
-            hint(resp, OUTLIER);
+            hint(resp, tip_outlier);
             let mut src = g.src;
             // 欄が狭く名前が切れるので、説明には選んでいる名前の全体も出す
             let src_changed = place(ui, at(src_x, y, row_hw, BTN_H), |ui| {
                 let resp = source_combo(ui, ("src", gi), row_hw - 8.0, sources, &mut src);
                 let changed = resp.changed();
                 match src.filter(|&i| i < sources.len()) {
-                    Some(i) => {
-                        hint_with(resp, || format!("{SOURCE}\n{}", source_label(sources, i)))
-                    }
-                    None => hint(resp, SOURCE),
+                    Some(i) => hint_with(resp, || {
+                        format!("{tip_source}\n{}", source_label(sources, i))
+                    }),
+                    None => hint(resp, tip_source),
                 };
                 changed
             });
@@ -278,24 +337,45 @@ impl App {
             place(ui, at(row_dx, y, row_hw, BTN_H), |ui| {
                 let resp = column_combo(ui, ("col", gi), row_hw - 8.0, names, &mut g.col);
                 match g.col.and_then(|c| names?.get(c)) {
-                    Some(name) => hint_with(resp, || format!("{COLUMN}\n{name}")),
-                    None => hint(resp, COLUMN),
+                    Some(name) => hint_with(resp, || format!("{tip_column}\n{name}")),
+                    None => hint(resp, tip_column),
                 };
             });
             let enabled = !g.outlier;
             for (x, w, text, placeholder, en, tip) in [
-                (th_x, th_w, &mut g.th_upper_text, "上限", enabled, TH_UPPER),
+                (
+                    th_x,
+                    th_w,
+                    &mut g.th_upper_text,
+                    tr!("上限", "Upper"),
+                    enabled,
+                    tip_th_upper,
+                ),
                 (
                     th_lo_x,
                     th_w,
                     &mut g.th_lower_text,
-                    "下限",
+                    tr!("下限", "Lower"),
                     enabled,
-                    TH_LOWER,
+                    tip_th_lower,
                 ),
-                (ma_x, ma_w, &mut g.movavg_text, "", true, MOVAVG),
-                (ymax_x, ym_w, &mut g.ymax_text, "最大", true, Y_MAX),
-                (ymin_x, ym_w, &mut g.ymin_text, "最小", true, Y_MIN),
+                (ma_x, ma_w, &mut g.movavg_text, "", true, tip_movavg),
+                (
+                    ymax_x,
+                    ym_w,
+                    &mut g.ymax_text,
+                    tr!("最大", "Max"),
+                    true,
+                    tip_y_max,
+                ),
+                (
+                    ymin_x,
+                    ym_w,
+                    &mut g.ymin_text,
+                    tr!("最小", "Min"),
+                    true,
+                    tip_y_min,
+                ),
             ] {
                 let r = at(x, y, w, BTN_H);
                 place(ui, r, |ui| {
@@ -317,9 +397,11 @@ impl App {
         {
             let sync_gap = 4.0;
             let area = bw - sync_gap * 3.0;
-            let w1 = (area * 7.0 / 22.0).trunc();
-            let w2 = w1;
-            let w3 = (area * 4.0 / 22.0).trunc();
+            // 4 つの幅の比は、各言語の文字の長さに合わせる（折り返さないように）
+            let (r1, r2, r3, total) = tr!((7.0, 7.0, 4.0, 22.0), (5.0, 6.0, 4.5, 21.5));
+            let w1 = (area * r1 / total).trunc();
+            let w2 = (area * r2 / total).trunc();
+            let w3 = (area * r3 / total).trunc();
             let w4 = area - w1 - w2 - w3;
             let x1 = bx;
             let x2 = x1 + w1 + sync_gap;
@@ -329,36 +411,60 @@ impl App {
             place(ui, at(x1, y, w1, BTN_H), |ui| {
                 let resp = ui.add_enabled(
                     !t && !ts,
-                    Checkbox::new(&mut self.sync_scale, "横軸ズーム同期"),
+                    Checkbox::new(&mut self.sync_scale, tr!("横軸ズーム同期", "Sync zoom")),
                 );
                 hint(
                     resp,
-                    "1つのグラフを拡大・縮小すると、全グラフが同じ倍率で連動する\n\
+                    tr!(
+                        "1つのグラフを拡大・縮小すると、全グラフが同じ倍率で連動する\n\
                      （時間スケール同期・日時同期の間は使えない）",
+                        "Zooming one graph zooms all graphs by the same ratio\n(unavailable while time scale sync or date/time sync is on)"
+                    ),
                 )
             });
             let ts_resp = place(ui, at(x2, y, w2, BTN_H), |ui| {
                 let resp = ui.add_enabled(
                     !t,
-                    Checkbox::new(&mut self.sync_timescale, "時間スケール同期"),
+                    Checkbox::new(
+                        &mut self.sync_timescale,
+                        tr!("時間スケール同期", "Sync time scale"),
+                    ),
                 );
                 hint(
                     resp,
-                    "全グラフの表示幅（1目盛りの時間）をそろえる。中心の時刻はそのまま\n\
+                    tr!(
+                        "全グラフの表示幅（1目盛りの時間）をそろえる。中心の時刻はそのまま\n\
                      （日時同期の間は使えない）",
+                        "Matches the time per grid division of all graphs. Each center time is kept\n(unavailable while date/time sync is on)"
+                    ),
                 )
             });
             place(ui, at(x3, y, w3, BTN_H), |ui| {
-                let resp = ui.add_enabled(!t, Checkbox::new(&mut self.sync_pan, "パン同期"));
+                let resp = ui.add_enabled(
+                    !t,
+                    Checkbox::new(&mut self.sync_pan, tr!("パン同期", "Sync pan")),
+                );
                 hint(
                     resp,
-                    "1つのグラフを左右に動かすと、全グラフが同じ量だけ動く\n\
+                    tr!(
+                        "1つのグラフを左右に動かすと、全グラフが同じ量だけ動く\n\
                      （日時同期の間は使えない）",
+                        "Panning one graph moves all graphs by the same amount\n(unavailable while date/time sync is on)"
+                    ),
                 )
             });
             let t_resp = place(ui, at(x4, y, w4, BTN_H), |ui| {
-                let resp = ui.add(Checkbox::new(&mut self.sync_time, "日時同期"));
-                hint(resp, "全グラフを同じ日時の範囲にそろえて表示する")
+                let resp = ui.add(Checkbox::new(
+                    &mut self.sync_time,
+                    tr!("日時同期", "Sync date/time"),
+                ));
+                hint(
+                    resp,
+                    tr!(
+                        "全グラフを同じ日時の範囲にそろえて表示する",
+                        "Shows the same date/time range in all graphs"
+                    ),
+                )
             });
             if t_resp.clicked() && self.sync_time {
                 self.sync_all_to_top();
@@ -376,36 +482,44 @@ impl App {
             let ov_w = (area * 45.0 / 100.0).trunc();
             let gx_w = (area * 275.0 / 1000.0).trunc();
             let gy_w = area - ov_w - gx_w;
-            const OVERLAY_SCALE: &str = "「重」で重ねた線の縦軸の決め方\n\
+            let tip_overlay_scale = tr!(
+                "「重」で重ねた線の縦軸の決め方\n\
                 絶対値統一：グラフ1と同じ目盛り\n\
                 実数値共有：重ねた線の目盛りを右側に表示\n\
-                正規化：各線を0〜100%にして形を比べる";
-            const GRID_X: &str = "縦の点線の本数。「自動」はグラフの幅に合わせ、きりのいい時刻に引く\n（X軸の表示形式が自動のときは、数字を選ぶと上限になる）";
-            const GRID_Y: &str =
-                "横の点線の本数。「自動」はグラフの高さに合わせ、きりのいい値に引く";
+                正規化：各線を0〜100%にして形を比べる",
+                "Y axis used by lines overlaid with Ov\nSingle axis: same scale as Graph 1\nRight axis: shows the overlaid line's scale on the right\nNormalized: scales each line to 0-100% to compare shapes"
+            );
+            let tip_grid_x = tr!(
+                "縦の点線の本数。「自動」はグラフの幅に合わせ、きりのいい時刻に引く\n（X軸の表示形式が自動のときは、数字を選ぶと上限になる）",
+                "Number of vertical grid lines. Auto fits the graph width and uses round times\n(with the automatic X axis format, a number becomes the upper limit)"
+            );
+            let tip_grid_y = tr!(
+                "横の点線の本数。「自動」はグラフの高さに合わせ、きりのいい値に引く",
+                "Number of horizontal grid lines. Auto fits the graph height and uses round values"
+            );
             let ov_x = bx;
             let gx_x = ov_x + ov_w + ov_gap;
             let gy_x = gx_x + gx_w + ov_gap;
             label(
                 ui,
                 at(ov_x, y, ov_w, LBL_H),
-                "重ね表示スケール",
+                tr!("重ね表示スケール", "Overlay scale"),
                 Align2::LEFT_CENTER,
-                OVERLAY_SCALE,
+                tip_overlay_scale,
             );
             label(
                 ui,
                 at(gx_x, y, gx_w, LBL_H),
-                "X軸目盛",
+                tr!("X軸目盛", "X grid"),
                 Align2::CENTER_CENTER,
-                GRID_X,
+                tip_grid_x,
             );
             label(
                 ui,
                 at(gy_x, y, gy_w, LBL_H),
-                "Y軸目盛",
+                tr!("Y軸目盛", "Y grid"),
                 Align2::CENTER_CENTER,
-                GRID_Y,
+                tip_grid_y,
             );
             y += LBL_H + 2.0;
             let mut mode = self.overlay_mode;
@@ -419,23 +533,23 @@ impl App {
                             ui.selectable_value(&mut mode, m, m.label());
                         }
                     });
-                hint(resp.response, OVERLAY_SCALE);
+                hint(resp.response, tip_overlay_scale);
             });
             self.overlay_mode = mode;
             for (x, w, val, id, tip) in [
-                (gx_x, gx_w, &mut self.grid_x, "grid_x", GRID_X),
-                (gy_x, gy_w + 2.0, &mut self.grid_y, "grid_y", GRID_Y),
+                (gx_x, gx_w, &mut self.grid_x, "grid_x", tip_grid_x),
+                (gy_x, gy_w + 2.0, &mut self.grid_y, "grid_y", tip_grid_y),
             ] {
                 place(ui, at(x, y, w, BTN_H), |ui| {
                     let resp = ComboBox::from_id_salt(id)
                         .width(w - 8.0)
                         .selected_text(if *val == GRID_AUTO {
-                            GRID_AUTO_LABEL.to_string()
+                            grid_auto_label().to_string()
                         } else {
                             val.to_string()
                         })
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(val, GRID_AUTO, GRID_AUTO_LABEL);
+                            ui.selectable_value(val, GRID_AUTO, grid_auto_label());
                             for n in GRID_LINES_MIN..=GRID_LINES_MAX {
                                 ui.selectable_value(val, n, n.to_string());
                             }
@@ -458,8 +572,11 @@ impl App {
         if button(
             ui,
             at(bx, y, half_w, BTN_H),
-            "データ整理",
-            "読み込んだデータの一覧から、結合や削除をする",
+            tr!("データ整理", "Data Management"),
+            tr!(
+                "読み込んだデータの一覧から、結合や削除をする",
+                "Merge or delete loaded data from a list"
+            ),
         ) && self.check_can_manage()
         {
             self.modal = Some(Modal::data_manage());
@@ -468,8 +585,11 @@ impl App {
         if button(
             ui,
             at(clear_x, y, bw - half_w - col3_gap, BTN_H),
-            "データクリア",
-            "読み込んだデータをすべて消して、最初の状態に戻す",
+            tr!("データクリア", "Clear Data"),
+            tr!(
+                "読み込んだデータをすべて消して、最初の状態に戻す",
+                "Clears all loaded data and returns to the initial state"
+            ),
         ) {
             self.clear_data();
         }
@@ -477,24 +597,33 @@ impl App {
         if button(
             ui,
             at(c1, y, col3_w, BTN_H),
-            "表示設定",
-            "グラフの色、時刻の書式、テーマなどを変える",
+            tr!("表示設定", "Display Settings"),
+            tr!(
+                "グラフの色、時刻の書式、テーマなどを変える",
+                "Change graph colors, time format, theme and more"
+            ),
         ) {
             self.modal = Some(Modal::display_settings(&self.settings));
         }
         if button(
             ui,
             at(c2, y, col3_w, BTN_H),
-            "スケールリセット",
-            "拡大や移動を戻して、データ全体を表示する",
+            tr!("スケールリセット", "Reset Scale"),
+            tr!(
+                "拡大や移動を戻して、データ全体を表示する",
+                "Undo zoom and pan to show all data"
+            ),
         ) {
             self.reset_view();
         }
         if button(
             ui,
             at(c3, y, col3_w3, BTN_H),
-            "グラフ高さリセット",
-            "境目のドラッグで変えた高さを、均等に戻す",
+            tr!("グラフ高さリセット", "Reset Heights"),
+            tr!(
+                "境目のドラッグで変えた高さを、均等に戻す",
+                "Restores equal heights after dragging the dividers"
+            ),
         ) {
             self.reset_heights();
         }
@@ -502,7 +631,10 @@ impl App {
 
         // 外れ値の倍率・超過区間ジャンプ
         {
-            const SIGMA: &str = "「外」の判定の幅。平均から「この値 × 標準偏差」より離れると外れ値";
+            let tip_sigma = tr!(
+                "「外」の判定の幅。平均から「この値 × 標準偏差」より離れると外れ値",
+                "Width of the Out check: values farther than (this x standard deviation) from the mean are outliers"
+            );
             let lbl_w = 124.0;
             let edit_w = 50.0;
             let og = 4.0;
@@ -513,14 +645,14 @@ impl App {
             label(
                 ui,
                 at(bx, y, lbl_w, BTN_H),
-                "外れ値検知の倍率(σ)",
+                tr!("外れ値検知の倍率(σ)", "Outlier factor (σ)"),
                 Align2::LEFT_CENTER,
-                SIGMA,
+                tip_sigma,
             );
             let resp = place(ui, at(edit_x, y, edit_w, BTN_H), |ui| {
                 let resp =
                     ui.add(TextEdit::singleline(&mut self.sigma_text).desired_width(edit_w - 8.0));
-                hint(resp, SIGMA)
+                hint(resp, tip_sigma)
             });
             if resp.changed() {
                 // 0 以上の数値だけ反映し、それ以外の間は直前の値のまま
@@ -533,16 +665,22 @@ impl App {
             if button(
                 ui,
                 at(prev_x, y, jump_w, BTN_H),
-                "＜前の超過区間",
-                "しきい値を超えた区間を、今の表示より前へ探して移動（Ctrl+←）",
+                tr!("＜前の超過区間", "< Prev violation"),
+                tr!(
+                    "しきい値を超えた区間を、今の表示より前へ探して移動（Ctrl+←）",
+                    "Jump to the previous threshold violation before the current view (Ctrl+Left)"
+                ),
             ) {
                 self.jump_threshold(false);
             }
             if button(
                 ui,
                 at(next_x, y, jump_w, BTN_H),
-                "次の超過区間＞",
-                "しきい値を超えた区間を、今の表示より後へ探して移動（Ctrl+→）",
+                tr!("次の超過区間＞", "Next violation >"),
+                tr!(
+                    "しきい値を超えた区間を、今の表示より後へ探して移動（Ctrl+→）",
+                    "Jump to the next threshold violation after the current view (Ctrl+Right)"
+                ),
             ) {
                 self.jump_threshold(true);
             }
@@ -556,13 +694,19 @@ impl App {
             let cmb_w = ((bw - chk_w - dg * 2.0) / 2.0).trunc();
             let ax = bx + chk_w + dg;
             let bxx = ax + cmb_w + dg;
-            const DIFF: &str = "2つのグラフの値の差（A − B）を、紫の線でグラフ1に描く";
+            let tip_diff = tr!(
+                "2つのグラフの値の差（A − B）を、紫の線でグラフ1に描く",
+                "Draws the difference (A - B) of two graphs on Graph 1 in purple"
+            );
             place(ui, at(bx, y, chk_w, BTN_H), |ui| {
                 let resp = ui.add(Checkbox::new(
                     &mut self.diff_enabled,
-                    "差分表示(A-B)をグラフ1に重ねる",
+                    tr!(
+                        "差分表示(A-B)をグラフ1に重ねる",
+                        "Show difference (A-B) on Graph 1"
+                    ),
                 ));
-                hint(resp, DIFF)
+                hint(resp, tip_diff)
             });
             for (x, w, val, prefix, id, tip) in [
                 (
@@ -571,7 +715,10 @@ impl App {
                     &mut self.diff_a,
                     "A",
                     "diff_a",
-                    "差分の引かれる側（A）のグラフ",
+                    tr!(
+                        "差分の引かれる側（A）のグラフ",
+                        "Graph to subtract from (A)"
+                    ),
                 ),
                 (
                     bxx,
@@ -579,16 +726,26 @@ impl App {
                     &mut self.diff_b,
                     "B",
                     "diff_b",
-                    "差分の引く側（B）のグラフ",
+                    tr!("差分の引く側（B）のグラフ", "Graph to subtract (B)"),
                 ),
             ] {
                 place(ui, at(x, y, w, BTN_H), |ui| {
                     let resp = ComboBox::from_id_salt(id)
                         .width(w - 8.0)
-                        .selected_text(format!("{prefix}:グラフ{}", *val + 1))
+                        .selected_text(tr!(
+                            format!("{prefix}:グラフ{}", *val + 1),
+                            format!("{prefix}: Graph {}", *val + 1)
+                        ))
                         .show_ui(ui, |ui| {
                             for n in 0..MAX_GRAPHS {
-                                ui.selectable_value(val, n, format!("{prefix}:グラフ{}", n + 1));
+                                ui.selectable_value(
+                                    val,
+                                    n,
+                                    tr!(
+                                        format!("{prefix}:グラフ{}", n + 1),
+                                        format!("{prefix}: Graph {}", n + 1)
+                                    ),
+                                );
                             }
                         });
                     hint(resp.response, tip);
@@ -598,16 +755,35 @@ impl App {
         y += BTN_H + 12.0;
 
         // 別窓ツール
-        const SCATTER: &str = "2つの列の関係を点で表示する別の窓を開く";
-        const HISTOGRAM: &str = "値のばらつきを棒グラフで表示する別の窓を開く";
-        const FFT: &str = "周波数の成分を表示する別の窓を開く";
-        if button(ui, at(c1, y, col3_w, BTN_H), "散布図", SCATTER) {
+        let tip_scatter = tr!(
+            "2つの列の関係を点で表示する別の窓を開く",
+            "Opens a window that plots two columns against each other"
+        );
+        let tip_histogram = tr!(
+            "値のばらつきを棒グラフで表示する別の窓を開く",
+            "Opens a window that shows the value distribution as bars"
+        );
+        let tip_fft = tr!(
+            "周波数の成分を表示する別の窓を開く",
+            "Opens a window that shows the frequency components"
+        );
+        if button(
+            ui,
+            at(c1, y, col3_w, BTN_H),
+            tr!("散布図", "Scatter Plot"),
+            tip_scatter,
+        ) {
             self.open_sub(SubKind::Scatter);
         }
-        if button(ui, at(c2, y, col3_w, BTN_H), "ヒストグラム", HISTOGRAM) {
+        if button(
+            ui,
+            at(c2, y, col3_w, BTN_H),
+            tr!("ヒストグラム", "Histogram"),
+            tip_histogram,
+        ) {
             self.open_sub(SubKind::Histogram);
         }
-        if button(ui, at(c3, y, col3_w3, BTN_H), "FFT", FFT) {
+        if button(ui, at(c3, y, col3_w3, BTN_H), "FFT", tip_fft) {
             self.open_sub(SubKind::Fft);
         }
         y += BTN_H + 12.0;
@@ -624,32 +800,44 @@ impl App {
             if button(
                 ui,
                 at(csv_x, y, csv_w, BTN_H),
-                "CSV(表示グラフ)",
-                "表示中のグラフの、今見えている範囲をCSVでデスクトップに保存",
+                tr!("CSV(表示グラフ)", "CSV (visible)"),
+                tr!(
+                    "表示中のグラフの、今見えている範囲をCSVでデスクトップに保存",
+                    "Saves the visible range of the shown graphs to the Desktop as CSV"
+                ),
             ) {
                 self.export_data(true, ExportScope::VisibleGraphs);
             }
             if button(
                 ui,
                 at(tsv_x, y, tsv_w, BTN_H),
-                "TSV(表示グラフ)",
-                "表示中のグラフの、今見えている範囲をTSVでデスクトップに保存",
+                tr!("TSV(表示グラフ)", "TSV (visible)"),
+                tr!(
+                    "表示中のグラフの、今見えている範囲をTSVでデスクトップに保存",
+                    "Saves the visible range of the shown graphs to the Desktop as TSV"
+                ),
             ) {
                 self.export_data(false, ExportScope::VisibleGraphs);
             }
             if button(
                 ui,
                 at(bmp_x, y, bmp_w, BTN_H),
-                "BMP保存",
-                "グラフの画像をデスクトップに保存",
+                tr!("BMP保存", "Save BMP"),
+                tr!(
+                    "グラフの画像をデスクトップに保存",
+                    "Saves an image of the graphs to the Desktop"
+                ),
             ) {
                 self.request_capture(CaptureTarget::Main, CaptureAction::Bmp, self.graph_area);
             }
             if button(
                 ui,
                 at(clip_x, y, clip_w, BTN_H),
-                "クリップボード転送",
-                "グラフの画像をコピー（他のアプリに貼り付けられる）",
+                tr!("クリップボード転送", "Copy to Clipboard"),
+                tr!(
+                    "グラフの画像をコピー（他のアプリに貼り付けられる）",
+                    "Copies an image of the graphs (paste it into other apps)"
+                ),
             ) {
                 self.request_capture(
                     CaptureTarget::Main,
@@ -670,23 +858,55 @@ impl App {
         let w = COMPACT_PANEL_W - 12.0;
         let at = |y: f32| Rect::from_min_size(o + vec2(6.0, y), vec2(w, BTN_H));
         let mut y = 8.0;
-        if button(ui, at(y), "▶", "操作パネルを開く（Ctrl+B）") {
+        if button(
+            ui,
+            at(y),
+            "▶",
+            tr!("操作パネルを開く（Ctrl+B）", "Open side panel (Ctrl+B)"),
+        ) {
             self.panel_open = true;
         }
         y += BTN_H + 12.0;
-        if button(ui, at(y), "縮尺", "スケールリセット：データ全体を表示する")
-        {
+        if button(
+            ui,
+            at(y),
+            tr!("縮尺", "Scale"),
+            tr!(
+                "スケールリセット：データ全体を表示する",
+                "Reset Scale: show all data"
+            ),
+        ) {
             self.reset_view();
         }
         y += BTN_H + 4.0;
-        if button(ui, at(y), "高さ", "グラフ高さリセット：高さを均等に戻す") {
+        if button(
+            ui,
+            at(y),
+            tr!("高さ", "Size"),
+            tr!(
+                "グラフ高さリセット：高さを均等に戻す",
+                "Reset Heights: make graph heights equal"
+            ),
+        ) {
             self.reset_heights();
         }
         y += BTN_H + 12.0;
         for (text, kind, tip) in [
-            ("散布", SubKind::Scatter, "散布図の窓を開く"),
-            ("ヒスト", SubKind::Histogram, "ヒストグラムの窓を開く"),
-            ("FFT", SubKind::Fft, "FFTの窓を開く"),
+            (
+                tr!("散布", "XY"),
+                SubKind::Scatter,
+                tr!("散布図の窓を開く", "Open the scatter plot window"),
+            ),
+            (
+                tr!("ヒスト", "Hist"),
+                SubKind::Histogram,
+                tr!("ヒストグラムの窓を開く", "Open the histogram window"),
+            ),
+            (
+                "FFT",
+                SubKind::Fft,
+                tr!("FFTの窓を開く", "Open the FFT window"),
+            ),
         ] {
             if button(ui, at(y), text, tip) {
                 self.open_sub(kind);
@@ -694,11 +914,24 @@ impl App {
             y += BTN_H + 4.0;
         }
         y += 8.0;
-        if button(ui, at(y), "BMP", "グラフの画像をデスクトップに保存") {
+        if button(
+            ui,
+            at(y),
+            "BMP",
+            tr!(
+                "グラフの画像をデスクトップに保存",
+                "Saves an image of the graphs to the Desktop"
+            ),
+        ) {
             self.request_capture(CaptureTarget::Main, CaptureAction::Bmp, self.graph_area);
         }
         y += BTN_H + 4.0;
-        if button(ui, at(y), "コピー", "グラフの画像をコピー") {
+        if button(
+            ui,
+            at(y),
+            tr!("コピー", "Copy"),
+            tr!("グラフの画像をコピー", "Copy an image of the graphs"),
+        ) {
             self.request_capture(
                 CaptureTarget::Main,
                 CaptureAction::Clipboard,

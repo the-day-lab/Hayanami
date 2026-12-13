@@ -3,7 +3,7 @@
 //! 集計は別スレッドで行い、世代番号で古い結果を捨てる（実行中に来た要求は完了後に最新の選択でやり直す）。
 
 use super::app::{App, CaptureAction};
-use super::dialogs::T_STATS;
+use super::dialogs::t_stats;
 use super::graph::AUTO_Y_SPACING;
 use super::graph::fit_label;
 use super::graph::frac_px;
@@ -19,6 +19,7 @@ use egui::{
     ViewportId, pos2, vec2,
 };
 use hayanami::core::ticks::{nice_ticks, place_ticks};
+use hayanami::tr;
 
 use hayanami::core::analysis::{
     FftResult, FftWindow, HG_BINS_DEFAULT, HG_BINS_MAX, HG_BINS_MIN, HistogramResult,
@@ -64,7 +65,7 @@ impl CaptureTarget {
         match self {
             CaptureTarget::Main => None,
             CaptureTarget::Sub(k) => Some(k.title()),
-            CaptureTarget::Stats => Some(T_STATS),
+            CaptureTarget::Stats => Some(t_stats()),
         }
     }
 }
@@ -72,9 +73,12 @@ impl CaptureTarget {
 impl SubKind {
     fn title(self) -> &'static str {
         match self {
-            SubKind::Scatter => "散布図（XY相関分析）",
-            SubKind::Histogram => "ヒストグラム（度数分布）",
-            SubKind::Fft => "FFT（周波数解析）",
+            SubKind::Scatter => tr!("散布図（XY相関分析）", "Scatter Plot (XY correlation)"),
+            SubKind::Histogram => tr!(
+                "ヒストグラム（度数分布）",
+                "Histogram (frequency distribution)"
+            ),
+            SubKind::Fft => tr!("FFT（周波数解析）", "FFT (frequency analysis)"),
         }
     }
 
@@ -217,7 +221,10 @@ impl App {
             return;
         }
         if self.sources.is_empty() {
-            platform::info("読み込み済みのデータがありません。");
+            platform::info(tr!(
+                "読み込み済みのデータがありません。",
+                "No data is loaded."
+            ));
             return;
         }
         self.subs.wins.push(SubWin::new(kind));
@@ -395,7 +402,10 @@ impl App {
         });
         if let Some(action) = capture {
             if action == CaptureAction::Bmp && w.plot_rect.width() < 1.0 {
-                platform::warn("BMPファイルの保存に失敗しました。");
+                platform::warn(tr!(
+                    "BMPファイルの保存に失敗しました。",
+                    "Failed to save the BMP file."
+                ));
             } else {
                 self.request_capture(CaptureTarget::Sub(w.kind), action, w.plot_rect);
             }
@@ -412,24 +422,40 @@ fn status_text(w: &SubWin) -> String {
     }
     if let Some((t, _)) = &w.job {
         let verb = if matches!(w.kind, SubKind::Fft) {
-            "計算中"
+            tr!("計算中", "Calculating")
         } else {
-            "集計中"
+            tr!("集計中", "Counting")
         };
-        return format!(
-            "{verb}... 経過 {}",
-            format_elapsed(t.elapsed().as_secs_f64())
+        return tr!(
+            format!(
+                "{verb}... 経過 {}",
+                format_elapsed(t.elapsed().as_secs_f64())
+            ),
+            format!(
+                "{verb}... {} elapsed",
+                format_elapsed(t.elapsed().as_secs_f64())
+            )
         );
     }
     match &w.out {
-        Output::Scatter(r) => format!("準備完了　点数: {}件", r.points.len()),
-        Output::Histogram(_) => "準備完了".to_string(),
-        Output::Fft(Ok(r)) => format!("準備完了　スペクトル点数: {}件", r.freq.len()),
+        Output::Scatter(r) => tr!(
+            format!("準備完了　点数: {}件", r.points.len()),
+            format!("Ready   Points: {}", r.points.len())
+        ),
+        Output::Histogram(_) => tr!("準備完了", "Ready").to_string(),
+        Output::Fft(Ok(r)) => tr!(
+            format!("準備完了　スペクトル点数: {}件", r.freq.len()),
+            format!("Ready   Spectrum points: {}", r.freq.len())
+        ),
         Output::Fft(Err(e)) => e.clone(),
         Output::Empty => match w.kind {
-            SubKind::Scatter => "準備完了　点数: 0件".to_string(),
-            SubKind::Fft => "準備完了　スペクトル点数: 0件".to_string(),
-            _ => "準備完了".to_string(),
+            SubKind::Scatter => tr!("準備完了　点数: 0件", "Ready   Points: 0").to_string(),
+            SubKind::Fft => tr!(
+                "準備完了　スペクトル点数: 0件",
+                "Ready   Spectrum points: 0"
+            )
+            .to_string(),
+            _ => tr!("準備完了", "Ready").to_string(),
         },
     }
 }
@@ -464,11 +490,11 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
     };
     match w.kind {
         SubKind::Scatter => {
-            pick(ui, "X軸:", &mut w.x_src, &mut w.x_col, "x");
-            pick(ui, "Y軸:", &mut w.y_src, &mut w.y_col, "y");
+            pick(ui, tr!("X軸:", "X axis:"), &mut w.x_src, &mut w.x_col, "x");
+            pick(ui, tr!("Y軸:", "Y axis:"), &mut w.y_src, &mut w.y_col, "y");
         }
         SubKind::Histogram => {
-            if pick(ui, "列:", &mut w.x_src, &mut w.x_col, "x") {
+            if pick(ui, tr!("列:", "Column:"), &mut w.x_src, &mut w.x_col, "x") {
                 // 列を選び直したらビン数を自動計算し直す（スタージェスの公式）
                 let count = index_of(sources, w.x_src)
                     .and_then(|i| sources[i].data.as_ref())
@@ -478,7 +504,7 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
                 w.bins_text = w.bins.to_string();
             }
             ui.horizontal(|ui| {
-                ui.add_sized([46.0, 22.0], egui::Label::new("ビン数:"));
+                ui.add_sized([46.0, 22.0], egui::Label::new(tr!("ビン数:", "Bins:")));
                 if ui
                     .add(egui::TextEdit::singleline(&mut w.bins_text).desired_width(62.0))
                     .changed()
@@ -490,11 +516,11 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
             });
         }
         SubKind::Fft => {
-            if pick(ui, "列:", &mut w.x_src, &mut w.x_col, "x") {
+            if pick(ui, tr!("列:", "Column:"), &mut w.x_src, &mut w.x_col, "x") {
                 w.zoom = None;
             }
             ui.horizontal(|ui| {
-                ui.add_sized([32.0, 22.0], egui::Label::new("窓:"));
+                ui.add_sized([32.0, 22.0], egui::Label::new(tr!("窓:", "Window:")));
                 let before = w.window;
                 ComboBox::from_id_salt("fft_window")
                     .width(130.0)
@@ -507,14 +533,14 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
                 if w.window != before {
                     w.zoom = None;
                 }
-                if ui.button("ズーム解除").clicked() {
+                if ui.button(tr!("ズーム解除", "Reset zoom")).clicked() {
                     w.zoom = None;
                 }
             });
         }
     }
     ui.horizontal(|ui| {
-        ui.checkbox(&mut w.grid_on, "目盛り線");
+        ui.checkbox(&mut w.grid_on, tr!("目盛り線", "Grid lines"));
         ComboBox::from_id_salt("grid_lines")
             .width(60.0)
             .selected_text(grid_label(w.grid_lines))
@@ -523,7 +549,7 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
                     ui.selectable_value(&mut w.grid_lines, n, grid_label(n));
                 }
             });
-        ui.label("色...");
+        ui.label(tr!("色...", "Color..."));
         let mut gc = w.grid_color.unwrap_or_else(theme::grid);
         if ui.color_edit_button_srgba(&mut gc).changed() {
             w.grid_color = Some(gc);
@@ -532,7 +558,10 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
     // 切り替えは refresh のキーの違いで集計し直される
     ui.checkbox(
         &mut w.use_view_range,
-        "表示中の区間のみ（メイン画面のズーム範囲に連動）",
+        tr!(
+            "表示中の区間のみ（メイン画面のズーム範囲に連動）",
+            "Visible range only (follows the main view zoom)"
+        ),
     );
     ui.label(range_label(w));
     ui.label(info_label(w));
@@ -540,25 +569,28 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
         let bw = ((width - 4.0 * 3.0) / 4.0).trunc();
         ui.spacing_mut().item_spacing.x = 4.0;
         if ui
-            .add_sized([bw, 24.0], egui::Button::new("CSV保存"))
+            .add_sized([bw, 24.0], egui::Button::new(tr!("CSV保存", "Save CSV")))
             .clicked()
         {
             save_table(w, true);
         }
         if ui
-            .add_sized([bw, 24.0], egui::Button::new("TSV保存"))
+            .add_sized([bw, 24.0], egui::Button::new(tr!("TSV保存", "Save TSV")))
             .clicked()
         {
             save_table(w, false);
         }
         if ui
-            .add_sized([bw, 24.0], egui::Button::new("BMP保存"))
+            .add_sized([bw, 24.0], egui::Button::new(tr!("BMP保存", "Save BMP")))
             .clicked()
         {
             *capture = Some(CaptureAction::Bmp);
         }
         if ui
-            .add_sized([bw, 24.0], egui::Button::new("クリップボード転送"))
+            .add_sized(
+                [bw, 24.0],
+                egui::Button::new(tr!("クリップボード転送", "Copy to Clipboard")),
+            )
             .clicked()
         {
             *capture = Some(CaptureAction::Clipboard);
@@ -569,25 +601,47 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
 
 fn window_label(k: FftWindow) -> &'static str {
     match k {
-        FftWindow::Rect => "矩形(生データ)",
-        FftWindow::Hanning => "ハニング",
-        FftWindow::FlatTop => "フラットトップ",
+        FftWindow::Rect => tr!("矩形(生データ)", "Rectangular (raw)"),
+        FftWindow::Hanning => tr!("ハニング", "Hanning"),
+        FftWindow::FlatTop => tr!("フラットトップ", "Flat top"),
     }
 }
 
 fn range_label(w: &SubWin) -> String {
     match w.result_range.filter(|_| !matches!(w.out, Output::Empty)) {
-        Some((vr, (a, b))) => format!(
-            "集計範囲: {} ({} 〜 {})",
-            if vr {
-                "表示中の区間（メイン画面のズーム範囲）"
-            } else {
-                "データ全域"
-            },
-            format_timestamp_ms(a),
-            format_timestamp_ms(b)
+        Some((vr, (a, b))) => tr!(
+            format!(
+                "集計範囲: {} ({} 〜 {})",
+                if vr {
+                    tr!(
+                        "表示中の区間（メイン画面のズーム範囲）",
+                        "visible range (main view zoom)"
+                    )
+                } else {
+                    tr!("データ全域", "all data")
+                },
+                format_timestamp_ms(a),
+                format_timestamp_ms(b)
+            ),
+            format!(
+                "Range: {} ({} - {})",
+                if vr {
+                    tr!(
+                        "表示中の区間（メイン画面のズーム範囲）",
+                        "visible range (main view zoom)"
+                    )
+                } else {
+                    tr!("データ全域", "all data")
+                },
+                format_timestamp_ms(a),
+                format_timestamp_ms(b)
+            )
         ),
-        _ => "集計範囲: (列を選択すると表示されます)".to_string(),
+        _ => tr!(
+            "集計範囲: (列を選択すると表示されます)",
+            "Range: (shown after selecting a column)"
+        )
+        .to_string(),
     }
 }
 
@@ -596,31 +650,62 @@ fn info_label(w: &SubWin) -> String {
         Output::Scatter(r) if !r.points.is_empty() => {
             if r.has_regression {
                 let rr = r.r_squared.sqrt() * if r.slope >= 0.0 { 1.0 } else { -1.0 };
-                format!(
-                    "点数: {}件　相関係数 r = {} (R^2={})　近似直線: y = {} x {}",
-                    r.points.len(),
-                    fmt_f(rr, 3),
-                    fmt_f(r.r_squared, 3),
-                    fmt_g(r.slope, 4),
-                    fmt_g_signed(r.intercept, 4)
+                tr!(
+                    format!(
+                        "点数: {}件　相関係数 r = {} (R^2={})　近似直線: y = {} x {}",
+                        r.points.len(),
+                        fmt_f(rr, 3),
+                        fmt_f(r.r_squared, 3),
+                        fmt_g(r.slope, 4),
+                        fmt_g_signed(r.intercept, 4)
+                    ),
+                    format!(
+                        "Points: {}   r = {} (R^2={})   Fit: y = {} x {}",
+                        r.points.len(),
+                        fmt_f(rr, 3),
+                        fmt_f(r.r_squared, 3),
+                        fmt_g(r.slope, 4),
+                        fmt_g_signed(r.intercept, 4)
+                    )
                 )
             } else {
-                format!("点数: {}件", r.points.len())
+                tr!(
+                    format!("点数: {}件", r.points.len()),
+                    format!("Points: {}", r.points.len())
+                )
             }
         }
-        Output::Histogram(r) if r.total > 0 => format!(
-            "件数: {}件　ビン数: {}　平均: {}　標準偏差: {}",
-            r.total,
-            r.counts.len(),
-            fmt_g(r.mean, 4),
-            fmt_g(r.std_dev, 4)
+        Output::Histogram(r) if r.total > 0 => tr!(
+            format!(
+                "件数: {}件　ビン数: {}　平均: {}　標準偏差: {}",
+                r.total,
+                r.counts.len(),
+                fmt_g(r.mean, 4),
+                fmt_g(r.std_dev, 4)
+            ),
+            format!(
+                "Count: {}   Bins: {}   Mean: {}   Std dev: {}",
+                r.total,
+                r.counts.len(),
+                fmt_g(r.mean, 4),
+                fmt_g(r.std_dev, 4)
+            )
         ),
-        Output::Fft(Ok(r)) if !r.freq.is_empty() => format!(
-            "サンプリング周波数: {} {}　FFT点数(N): {}　スペクトル点数: {}",
-            fmt_g(r.fs, 4),
-            freq_unit(r),
-            r.n,
-            r.freq.len()
+        Output::Fft(Ok(r)) if !r.freq.is_empty() => tr!(
+            format!(
+                "サンプリング周波数: {} {}　FFT点数(N): {}　スペクトル点数: {}",
+                fmt_g(r.fs, 4),
+                freq_unit(r),
+                r.n,
+                r.freq.len()
+            ),
+            format!(
+                "Sampling frequency: {} {}   FFT size (N): {}   Spectrum points: {}",
+                fmt_g(r.fs, 4),
+                freq_unit(r),
+                r.n,
+                r.freq.len()
+            )
         ),
         _ => String::new(),
     }
@@ -654,7 +739,11 @@ fn save_table(w: &SubWin, is_csv: bool) {
                 };
                 write_table(
                     &mut bw,
-                    &["ビン下限", "ビン上限", "度数"],
+                    &[
+                        tr!("ビン下限", "Bin low"),
+                        tr!("ビン上限", "Bin high"),
+                        tr!("度数", "Frequency"),
+                    ],
                     (0..n).map(|i| {
                         vec![
                             fmt_g(r.v_min + i as f64 * width, 6),
@@ -667,7 +756,13 @@ fn save_table(w: &SubWin, is_csv: bool) {
             }
             Output::Fft(Ok(r)) => write_table(
                 &mut bw,
-                &[&format!("周波数({})", freq_unit(r)), "振幅"],
+                &[
+                    &tr!(
+                        format!("周波数({})", freq_unit(r)),
+                        format!("Frequency ({})", freq_unit(r))
+                    ),
+                    tr!("振幅", "Amplitude"),
+                ],
                 r.freq
                     .iter()
                     .zip(&r.amp)
@@ -679,7 +774,10 @@ fn save_table(w: &SubWin, is_csv: bool) {
     })();
     match res {
         Ok(()) => platform::info(&platform::saved_message(&path)),
-        Err(_) => platform::warn("CSV/TSVファイルの保存に失敗しました。"),
+        Err(_) => platform::warn(tr!(
+            "CSV/TSVファイルの保存に失敗しました。",
+            "Failed to save the CSV/TSV file."
+        )),
     }
 }
 
@@ -893,7 +991,10 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
             empty_message(
                 p,
                 plot,
-                "X軸・Y軸の列を選択してください（表示区間内にデータ点がありません）",
+                tr!(
+                    "X軸・Y軸の列を選択してください（表示区間内にデータ点がありません）",
+                    "Select columns for the X and Y axes (no data points in the range)"
+                ),
             );
             return;
         }
@@ -1002,7 +1103,14 @@ fn paint_histogram(p: &Painter, plot: Rect, w: &SubWin) {
     let r = match &w.out {
         Output::Histogram(r) if !r.counts.is_empty() && r.total > 0 => r,
         _ => {
-            empty_message(p, plot, "列を選択してください（データがありません）");
+            empty_message(
+                p,
+                plot,
+                tr!(
+                    "列を選択してください（データがありません）",
+                    "Select a column (no data)"
+                ),
+            );
             return;
         }
     };
@@ -1066,7 +1174,11 @@ fn paint_histogram(p: &Painter, plot: Rect, w: &SubWin) {
 /// FFT の表示範囲（ズームしていなければ全域）
 /// 周波数の単位（行番号軸のデータは時間がないため「回/行」）
 fn freq_unit(r: &FftResult) -> &'static str {
-    if r.per_row { "回/行" } else { "Hz" }
+    if r.per_row {
+        tr!("回/行", "cycles/row")
+    } else {
+        "Hz"
+    }
 }
 
 fn fft_disp(r: &FftResult, zoom: Option<(f64, f64)>) -> (f64, f64) {
@@ -1149,7 +1261,7 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
             return;
         }
         _ => {
-            empty_message(p, plot, "列を選択してください");
+            empty_message(p, plot, tr!("列を選択してください", "Select a column"));
             return;
         }
     };
