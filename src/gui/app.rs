@@ -1,11 +1,12 @@
 //! メイン画面
 
+use super::config::{self, Config, LanguageMode};
 use super::dialogs::Modal;
 use super::graph::{DrawCaches, DrawState, column_count};
 use super::import::{ImportEvent, ImportManager};
 use super::state::{
-    DisplaySettings, GRID_AUTO, GraphState, MAX_GRAPHS, MAX_SOURCES, OUTLIER_SIGMA_DEFAULT,
-    OverlayMode, Source, format_elapsed,
+    DisplaySettings, GraphState, MAX_GRAPHS, MAX_SOURCES, OUTLIER_SIGMA_DEFAULT, OverlayMode,
+    Source, format_elapsed,
 };
 use super::subwin::{CaptureTarget, SubKind, SubWindows};
 use super::theme::ThemeMode;
@@ -14,7 +15,7 @@ use egui::{Button, Pos2, Rect};
 use hayanami::core::export::{ExportBlock, ExportProgress, ExportScope, write_blocks};
 use hayanami::core::grouping::group_files;
 use hayanami::core::image::RgbImage;
-use hayanami::core::lang::{is_english, set_english};
+use hayanami::core::lang::set_english;
 use hayanami::core::scan::expand_paths;
 use hayanami::core::stats::RegionSnapshot;
 use hayanami::tr;
@@ -134,11 +135,15 @@ pub struct App {
     open_requested: bool,
     /// 起動時の位置合わせが済んだか
     placed: bool,
+    /// 表示言語の選び方（設定ファイルに保存する）
+    language: LanguageMode,
+    /// 今の窓の位置と大きさ（終了時に保存する。起動直後は前回の値）
+    window: Option<super::win32::WindowPlace>,
     pub ctx: egui::Context,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, config: Config) -> Self {
         let ctx = cc.egui_ctx.clone();
         let (capture_tx, capture_rx) = channel();
         Self {
@@ -150,20 +155,20 @@ impl App {
                     ..GraphState::default()
                 })
                 .collect(),
-            graph_count: 1,
+            graph_count: config.graph_count,
             overlay_mode: OverlayMode::Absolute,
             sync_scale: false,
             sync_timescale: false,
             sync_pan: false,
             sync_time: false,
-            grid_x: GRID_AUTO,
-            grid_y: GRID_AUTO,
+            grid_x: config.grid_x,
+            grid_y: config.grid_y,
             sigma_text: format!("{OUTLIER_SIGMA_DEFAULT:.1}"),
             outlier_sigma: OUTLIER_SIGMA_DEFAULT,
             diff_enabled: false,
             diff_a: 0,
             diff_b: 1,
-            settings: DisplaySettings::default(),
+            settings: config.settings,
             status: tr!("準備完了", "Ready").to_string(),
             import: ImportManager::new(ctx.clone()),
             export: None,
@@ -176,7 +181,7 @@ impl App {
             cursor2: None,
             graph_focused: false,
             graph_area: Rect::NOTHING,
-            panel_open: true,
+            panel_open: config.panel_open,
             applied_theme: None,
             theme_settle: 0,
             draw_caches: DrawCaches::default(),
@@ -191,6 +196,8 @@ impl App {
             pending_confirm: None,
             open_requested: false,
             placed: false,
+            language: config.language,
+            window: config.window,
             ctx,
         }
     }
@@ -849,9 +856,23 @@ impl App {
         }
     }
 
+    /// 終了時に設定ファイルへ保存する内容
+    fn config(&self) -> Config {
+        Config {
+            settings: self.settings.clone(),
+            language: self.language,
+            panel_open: self.panel_open,
+            graph_count: self.graph_count,
+            grid_x: self.grid_x,
+            grid_y: self.grid_y,
+            window: self.window,
+        }
+    }
+
     /// 表示言語を切り替える（窓の題名と、下の状態欄も合わせる）
-    fn set_language(&mut self, ctx: &egui::Context, english: bool) {
-        set_english(english);
+    fn set_language(&mut self, ctx: &egui::Context, mode: LanguageMode) {
+        self.language = mode;
+        set_english(mode.is_english());
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(platform::window_title()));
         self.status = tr!("準備完了", "Ready").to_string();
     }
@@ -958,10 +979,17 @@ impl App {
                 });
                 // どちらの言語の画面でも探せるよう、項目名は 2 言語で出す
                 ui.menu_button(tr!("言語", "Language"), |ui| {
-                    for (english, text) in [(false, "日本語"), (true, "English")] {
-                        if ui.radio(is_english() == english, text).clicked() {
+                    for (mode, text) in [
+                        (
+                            LanguageMode::System,
+                            tr!("Windowsに合わせる", "Follow Windows"),
+                        ),
+                        (LanguageMode::Japanese, "日本語"),
+                        (LanguageMode::English, "English"),
+                    ] {
+                        if ui.radio(self.language == mode, text).clicked() {
                             ui.close();
-                            self.set_language(ui.ctx(), english);
+                            self.set_language(ui.ctx(), mode);
                         }
                     }
                 });
@@ -1152,11 +1180,15 @@ impl eframe::App for App {
 
         // 別窓をメイン画面の持ち主付きにし、モーダルの間は下の窓を無効にする
         if let Some(main) = super::win32::main_hwnd(frame) {
-            // 起動時は画面の中央に出す（最初の 1 回だけ）
+            // 起動時は前回の位置へ。初回は画面の中央に出す（最初の 1 回だけ）
             if !self.placed {
                 self.placed = true;
-                super::win32::center_in_work_area(main);
+                match self.window {
+                    Some(place) => super::win32::restore_window_place(main, place),
+                    None => super::win32::center_in_work_area(main),
+                }
             }
+            self.window = super::win32::window_place(main);
             let msg = msgbox::current_title();
             let mut chain = self.modal.as_ref().map_or_else(Vec::new, Modal::titles);
             chain.extend(msg.as_deref());
@@ -1165,6 +1197,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        config::save(&self.config());
         self.import.shutdown();
     }
 }

@@ -22,6 +22,9 @@ out/
 .vscode/settings.json
 .vscode/.suo
 
+# アプリが終了時に書く設定ファイル
+Hayanami.ini
+
 # Windows 一般
 Thumbs.db
 Desktop.ini

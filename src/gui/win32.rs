@@ -12,8 +12,9 @@ use windows_sys::Win32::Storage::Xps::{PW_CLIENTONLY, PrintWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumThreadWindows, GW_OWNER, GWLP_HWNDPARENT, GetClassNameW, GetClientRect, GetWindow,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SWP_NOACTIVATE, SWP_NOZORDER,
-    SetWindowLongPtrW, SetWindowPos,
+    GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SW_SHOWMAXIMIZED,
+    SW_SHOWMINIMIZED, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW,
+    SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
 };
 
 /// 操作できないときの警告音
@@ -58,6 +59,59 @@ pub fn center_in_work_area(h: HWND) {
             height,
             SWP_NOZORDER | SWP_NOACTIVATE,
         );
+    }
+}
+
+/// 窓の位置と大きさ（設定ファイルに保存する）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowPlace {
+    /// 最大化していないときの左・上・右・下（Windows の WINDOWPLACEMENT の座標）
+    pub rect: [i32; 4],
+    pub maximized: bool,
+}
+
+/// 今の窓の位置と大きさ
+pub fn window_place(h: HWND) -> Option<WindowPlace> {
+    // SAFETY: 生きている窓。構造体は 0 で初期化でき、大きさを設定して渡している
+    unsafe {
+        let mut p: WINDOWPLACEMENT = std::mem::zeroed();
+        p.length = size_of::<WINDOWPLACEMENT>() as u32;
+        if GetWindowPlacement(h, &mut p) == 0 {
+            return None;
+        }
+        let r = p.rcNormalPosition;
+        // 最小化したまま終了したら、元に戻したときの状態を覚える
+        let maximized = p.showCmd == SW_SHOWMAXIMIZED as u32
+            || (p.showCmd == SW_SHOWMINIMIZED as u32 && p.flags & WPF_RESTORETOMAXIMIZED != 0);
+        Some(WindowPlace {
+            rect: [r.left, r.top, r.right, r.bottom],
+            maximized,
+        })
+    }
+}
+
+/// 保存した位置と大きさに戻す（画面の外になる場合は Windows が画面内へ直す）
+pub fn restore_window_place(h: HWND, place: WindowPlace) {
+    let [left, top, right, bottom] = place.rect;
+    let show = if place.maximized {
+        SW_SHOWMAXIMIZED
+    } else {
+        SW_SHOWNORMAL
+    };
+    // SAFETY: 生きている窓。構造体は 0 で初期化でき、大きさを設定して渡している
+    unsafe {
+        let mut p: WINDOWPLACEMENT = std::mem::zeroed();
+        p.length = size_of::<WINDOWPLACEMENT>() as u32;
+        p.showCmd = show as u32;
+        p.rcNormalPosition = RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        // 拡大率の違う画面へ移ると、移った時に大きさが拡大率の比で変わるので、2 回指定する
+        SetWindowPlacement(h, &p);
+        SetWindowPlacement(h, &p);
     }
 }
 

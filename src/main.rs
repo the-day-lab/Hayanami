@@ -145,16 +145,18 @@ fn main() -> eframe::Result {
     let mut args: Vec<String> = std::env::args_os()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    // 表示言語は Windows の表示言語に合わせる。--lang=ja / --lang=en で指定もできる
-    let english = match args.iter().skip(1).find_map(|a| a.strip_prefix("--lang=")) {
-        Some(lang) => lang.eq_ignore_ascii_case("en"),
-        None => !gui::platform::ui_language_is_japanese(),
-    };
-    hayanami::core::lang::set_english(english);
+    // --lang=ja / --lang=en で表示言語を指定できる（その回だけ。設定ファイルには残らない）
+    let english = args
+        .iter()
+        .skip(1)
+        .find_map(|a| a.strip_prefix("--lang="))
+        .map(|lang| lang.eq_ignore_ascii_case("en"));
     // 残りの引数の並びが変わらないように、言語の指定は取り除く
     args.retain(|a| !a.starts_with("--lang="));
 
     if args.get(1).map(String::as_str) == Some("--export-all") && args.len() >= 4 {
+        let system = || gui::config::LanguageMode::System.is_english();
+        hayanami::core::lang::set_english(english.unwrap_or_else(system));
         let code = match hayanami::core::batch::export_all(&args[2], &args[3..]) {
             Ok(()) => 0,
             Err(e) => {
@@ -164,6 +166,10 @@ fn main() -> eframe::Result {
         };
         std::process::exit(code);
     }
+
+    // 前回の設定を引き継ぐ。表示言語の指定がなければ、設定ファイルの選び方に従う
+    let config = gui::config::load();
+    hayanami::core::lang::set_english(english.unwrap_or_else(|| config.language.is_english()));
 
     // 描画は DX12 に固定する（Vulkan が中途半端に入った環境（Windows Sandbox など）では
     // wgpu が Vulkan を選んで起動直後に落ちるため。GPU がなくても DX12 は WARP で動く）
@@ -200,7 +206,7 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             setup_fonts(&cc.egui_ctx);
             setup_style(&cc.egui_ctx);
-            let mut app = gui::app::App::new(cc);
+            let mut app = gui::app::App::new(cc, config);
             // 起動時に渡されたファイル・フォルダ・ZIP を読み込む（exe へのドラッグ＆ドロップ）
             let files: Vec<std::path::PathBuf> = args
                 .iter()

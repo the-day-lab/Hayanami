@@ -257,7 +257,9 @@ const FEATURES_JA: &str = concat!(
     "・グラフ画像はBMPに加え、PDF形式（単一ページ・画像埋め込み）でも保存できます。\n",
     "・ステータスバーで読み込みの進捗状況（件数・経過時間・完了時刻）を確認できます。\n",
     "・高DPI（拡大表示）環境に対応し、モニターごとにDPI設定が異なる環境でも自動調整されます。\n",
-    "・設定ファイルは不要で、実行ファイル単体（ダブルクリック）で起動できます。\n",
+    "・実行ファイル単体（ダブルクリック）で起動できます。終了時に、テーマ・言語・表示設定・\n",
+    "  グラフの数・窓の位置などを、同じフォルダの Hayanami.ini に保存します\n",
+    "  （削除すると初期設定に戻ります）。\n",
     "\n",
     "【対応ファイル形式】\n",
     "・CSV（拡張子 .csv、カンマ区切り）と TSV（拡張子 .tsv、タブ区切り）。\n",
@@ -398,7 +400,7 @@ const USAGE_EN: &str = r#"
   width and time span (a number in "X grid" becomes the upper limit).
   Below 1 second per division, milliseconds are shown.
 - There, or in the menu "View > Theme", choose Follow Windows (default) / Light / Dark.
-- The language is in the menu "View > Language". It follows Windows at startup.
+- The language is in the menu "View > Language": Follow Windows (default) / Japanese / English.
 
 [8. Scatter plot (XY correlation)]
 - "Scatter Plot" opens a modeless window: choose any two columns (also from different
@@ -475,7 +477,9 @@ const FEATURES_EN: &str = r#"
 - Scatter plot, histogram and FFT windows.
 - Reference point by middle click to read dT and dY.
 - High DPI support, also across monitors with different scaling.
-- No settings file; the single exe runs as it is.
+- The single exe runs as it is. On exit it saves the theme, language, display settings,
+  graph count, window position and so on to Hayanami.ini in the same folder
+  (delete the file to restore the defaults).
 - Japanese and English user interface.
 
 [Supported file formats]
