@@ -229,6 +229,8 @@ const USAGE_JA: &str = concat!(
     "・「操作 → 時間ずらし」で、データごとに時刻を秒単位でずらせます（行番号のデータは行数）。\n",
     "  「先頭をそろえる」は、全部の先頭を一覧のいちばん上のデータに合わせます。\n",
     "  重ねて比べるときは「日時同期」をオンにしてください。\n",
+    "  「時差で入力」は、データの時差と表示したい時差を選んで「時差を反映」を押すと、\n",
+    "  ずらす量が入ります（夏時間は自動では判定しないので、該当する方を選びます）。\n",
     "・「操作 → 演算列の追加」で、列を計算して新しい列を作ります。列は [列名] で指定します。\n",
     "  + - * / ( ) と abs sqrt log10 ln exp diff（1 秒あたりの変化量）が使えます。\n",
     "  例: [V]*0.001+5（係数とオフセット）、[V]*[I]、diff([位置])\n",
@@ -247,6 +249,15 @@ const USAGE_JA: &str = concat!(
     "  下端の外になります。「実数値共有」「正規化」で重ねた線の右の軸は対数になりません。\n",
     "・FFT の窓の「dB 表示」で、振幅を dB（振幅 1 が 0 dB、表示は最大から 100 dB 下まで）にします。\n",
     "  CSV/TSV の保存は、振幅のままです。\n",
+    "\n",
+    "【16. 右クリックメニュー・XY 表示】\n",
+    "・グラフの上でドラッグせずに右クリックすると、目印の追加、Y 軸の対数、横軸の選択、\n",
+    "  全体表示、表示範囲の指定、PNG 保存のメニューが出ます（右ドラッグは範囲の統計）。\n",
+    "・「横軸」で時刻の代わりに同じデータの列を選ぶと、XY 表示（点の散布）になります。\n",
+    "  打つのは表示範囲の時間帯の点です。「日時同期」をオンにすると、他のグラフの拡大・移動に\n",
+    "  合わせて時間帯が変わります。横軸の範囲は列全体で固定です。\n",
+    "  XY 表示の上では、拡大・移動・目印・範囲の統計はできません。移動平均と差分は描きません。\n",
+    "  CSV/TSV の保存は、時刻と縦軸の列です。重ね表示中のグラフでは選べません。\n",
 );
 
 /// 「特徴」タブ
@@ -505,6 +516,8 @@ const USAGE_EN: &str = r#"
 - "Actions > Time Offset" moves the times of each data set in seconds (rows for row data).
   "Align starts" matches every start to the first data set in the list.
   Turn on "Sync date/time" to compare them on one axis.
+  Choose the time zone of the data and the one to show, then "Apply time zones" to fill
+  the offsets. Daylight saving time is not detected: pick the matching entry.
 - "Actions > Add Calculated Column" makes a new column from a formula. Write columns as [name].
   + - * / ( ) and abs sqrt log10 ln exp diff (change per second) are available.
   e.g. [V]*0.001+5 (factor and offset), [V]*[I], diff([pos])
@@ -523,6 +536,16 @@ const USAGE_EN: &str = r#"
   below the bottom edge. Right axes of "Right axis" and "Normalized" overlays stay linear.
 - "dB" in the FFT window shows amplitude in dB (amplitude 1 = 0 dB, 100 dB below the peak).
   CSV/TSV output keeps the amplitude.
+
+[16. Context menu and XY view]
+- Right-click a graph without dragging for a menu: add mark, log Y axis, X axis, show all,
+  time range and save as PNG. (Right-drag still shows statistics.)
+- Under "X axis", choose a column of the same data instead of time for an XY (scatter) view.
+  Points in the graph's time range are plotted. With "Sync date/time", zooming or panning
+  another graph changes that range. The X range covers the whole column.
+  On an XY graph you cannot zoom, pan, add marks or take range statistics, and the moving
+  average and difference are not drawn. CSV/TSV output is time and the Y column.
+  Not available on merged graphs.
 "#;
 
 const FEATURES_EN: &str = r#"

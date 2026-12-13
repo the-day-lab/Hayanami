@@ -629,10 +629,13 @@ impl App {
             .filter(|p| area.contains(*p));
         self.mouse = if modal_open { None } else { hover };
         if !modal_open {
-            if resp.secondary_clicked() {
+            // データがないうちはメニューを出さない
+            if resp.secondary_clicked() && !self.sources.is_empty() {
                 self.menu_pos = resp.interact_pointer_pos();
             }
-            resp.context_menu(|ui| self.graph_menu(ui));
+            if !self.sources.is_empty() {
+                resp.context_menu(|ui| self.graph_menu(ui));
+            }
             // メニューを出している間は、ガイド線と吹き出しを出さない
             if resp.context_menu_opened() {
                 self.mouse = None;

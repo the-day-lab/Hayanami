@@ -27,6 +27,9 @@ On exit the app saves the theme, language, display settings, graph count, grid l
 | Re-read files that grew | F5, or "File" → "Follow appended data" |
 | View a copied table | Copy it with its header row, then Ctrl+V |
 | Compare data with different start times | "Actions" → "Time Offset" → "Align starts" (turn on "Sync date/time") |
+| Convert between time zones | "Actions" → "Time Offset" → "Set from time zones" |
+| Use another column as the X axis (XY view) | Right-click a graph → "X axis" |
+| Reach common actions | Right-click a graph (dragging shows statistics) |
 | Convert units or combine columns | "Actions" → "Add Calculated Column", e.g. `[V]*0.001+5`, `[V]*[I]`, `diff([pos])` |
 | Look at a given date/time | "View" → "Go to Time Range" (Ctrl+G) |
 | Mark a point of interest | Point at a graph and press M; notes in "Actions" → "Marks" |
