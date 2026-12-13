@@ -558,7 +558,10 @@ impl App {
             target,
             action,
             rect,
-            ppp: self.ctx.pixels_per_point(),
+            // 別窓は別の画面にあると拡大率が違うので、取り込む窓のものを使う
+            ppp: self
+                .ctx
+                .input_for(target.viewport_id(), |i| i.pixels_per_point),
         };
         self.capture_pending = Some(req);
         // 別窓は poll_events で取り込む（eframe は別窓の取り込み依頼に返事をしない）
@@ -569,7 +572,7 @@ impl App {
         let tx = self.capture_tx.clone();
         let ctx = self.ctx.clone();
         self.ctx.send_viewport_cmd_to(
-            egui::ViewportId::ROOT,
+            target.viewport_id(),
             egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
                 let _ = tx.send((req, img));
                 ctx.request_repaint();

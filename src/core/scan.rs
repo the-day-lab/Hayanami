@@ -73,6 +73,9 @@ pub fn extract_zip(zip_path: &Path) -> Option<(PathBuf, Vec<String>)> {
     let root = zip_path
         .file_stem()
         .and_then(|s| s.to_str())
+        // Windows はフォルダ名の末尾の空白と点を落とすので、残すと中へ書き出せない
+        .map(|s| s.trim_end_matches([' ', '.']))
+        .filter(|s| !s.is_empty())
         .and_then(inside_path)
         .map(|stem| temp.join(stem))
         .filter(|dir| std::fs::create_dir(dir).is_ok())
@@ -179,6 +182,27 @@ mod tests {
         let want = ["a.tsv", "sub/b.csv", "sub/sub2/c.tsv"].map(|n| format!("/データ一式/{n}"));
         assert_eq!(names, want);
         let _ = std::fs::remove_dir_all(&temp);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zip_named_with_trailing_space_or_dots_is_still_extracted() {
+        let dir = std::env::temp_dir().join(format!("波形ビューア_zip空白_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["data .zip", "data...zip", "data . .zip"] {
+            let zp = dir.join(name);
+            {
+                let mut z = zip::ZipWriter::new(std::fs::File::create(&zp).unwrap());
+                z.start_file("a.csv", zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                z.write_all(b"x").unwrap();
+                z.finish().unwrap();
+            }
+            let (temp, files) = extract_zip(&zp).unwrap();
+            let want = temp.join("data").join("a.csv");
+            assert_eq!(files, [want.to_string_lossy()], "{name}");
+            let _ = std::fs::remove_dir_all(&temp);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

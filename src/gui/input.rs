@@ -242,7 +242,7 @@ impl App {
     /// 2 つのグラフの横軸が同じ種類（日時どうし・行番号どうし）か。データがなければ同じ扱い
     fn same_axis(&self, a: usize, b: usize) -> bool {
         let st = self.draw_state();
-        match (st.data_of(a), st.data_of(b)) {
+        match (st.axis_data(a), st.axis_data(b)) {
             (Some(x), Some(y)) => x.is_row_axis() == y.is_row_axis(),
             _ => true,
         }
@@ -580,7 +580,7 @@ impl App {
             }
             if let Some(c2) = self.cursor2 {
                 for gi in 0..self.graph_count {
-                    if let Some((a, b)) = st.range_with_fallback(gi) {
+                    if let Some((a, b)) = st.axis_range(gi) {
                         let row = row_rect(area, gi, &self.graphs, self.graph_count);
                         let pw = self.plot_width(gi);
                         let cx = plot_rect(row).left()
@@ -752,7 +752,7 @@ impl App {
                 let pw = self.plot_width(gi);
                 // 枠の外で押しても基準点は置かない（データの範囲にない時刻になるため）
                 let st = self.draw_state();
-                if let Some((a, b)) = st.range_with_fallback(gi)
+                if let Some((a, b)) = st.axis_range(gi)
                     && st.plot_of(gi, self.row_of(gi)).contains(p)
                     && pw > 0.0
                 {

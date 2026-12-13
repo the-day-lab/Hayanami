@@ -444,13 +444,21 @@ impl DrawState<'_> {
         (c < d.column_count()).then_some((d, c))
     }
 
-    /// 表示範囲（未設定ならソースの先頭〜末尾）
+    /// グラフ gi の横軸の基準になるデータ。自分の列がないときは、重ねた線を先に見る
+    pub fn axis_data(&self, gi: usize) -> Option<&Arc<LogData>> {
+        self.data_col(gi)
+            .or_else(|| self.overlays_on(gi).find_map(|oi| self.data_col(oi)))
+            .map(|(d, _)| d)
+            .or_else(|| self.data_of(gi))
+    }
+
+    /// 表示範囲（未設定なら横軸の基準になるデータの先頭〜末尾）
     pub fn range_with_fallback(&self, gi: usize) -> Option<(f64, f64)> {
         let g = &self.graphs[gi];
         if g.view_max > g.view_min {
             return Some((g.view_min, g.view_max));
         }
-        self.data_of(gi)?.time_span()
+        self.axis_data(gi)?.time_span()
     }
 
     /// グラフ gi が重ねている先
@@ -471,7 +479,7 @@ impl DrawState<'_> {
             return self.range_with_fallback(gi);
         };
         let full = |i: usize| {
-            let d = self.data_of(i)?;
+            let d = self.axis_data(i)?;
             let (a, b) = d.time_span()?;
             Some((a, b, d.is_row_axis()))
         };
@@ -493,7 +501,7 @@ impl DrawState<'_> {
         })
     }
 
-    /// グラフ gi の横軸の範囲。自分の列がないときは、重ねた線に合わせる
+    /// グラフ gi の画面の横軸の範囲。自分の列がないときは、重ねた線に合わせる
     pub fn axis_range(&self, gi: usize) -> Option<(f64, f64)> {
         let overlaid = self.overlays_on(gi).find(|&oi| self.data_col(oi).is_some());
         match (self.data_col(gi), overlaid) {
@@ -648,7 +656,6 @@ impl DrawState<'_> {
         Some((d.ts[found?], b - a))
     }
 
-    /// グラフ ti へ重ねているグラフの番号
     /// 横の目盛り線の位置。重ねた線と差分の右の目盛りも、同じ線の所に数値を出す
     fn y_fracs(&self, gi: usize, gr: Rect) -> Vec<f64> {
         let divs = grid_divs(self.grid_y, gr.height(), AUTO_Y_SPACING);
@@ -665,6 +672,7 @@ impl DrawState<'_> {
         tick_fracs(self.grid_y, lo, hi, divs)
     }
 
+    /// グラフ ti へ重ねているグラフの番号
     fn overlays_on(&self, ti: usize) -> impl Iterator<Item = usize> + '_ {
         (1..self.graph_count).filter(move |&oi| self.overlay_target(oi) == Some(ti))
     }
@@ -2320,6 +2328,24 @@ mod tests {
         (graphs[1].view_min, graphs[1].view_max) = (1_010_000.0, 1_030_000.0);
         let st = state(&sources, &graphs, &settings);
         assert_eq!(st.effective_range(1), Some((1_000_000.0, 1_100_000.0)));
+    }
+
+    #[test]
+    fn unselected_target_uses_the_range_of_its_overlay() {
+        let (sources, mut graphs) = merged(1_000_000.0);
+        let settings = DisplaySettings::default();
+        graphs[0].col = None;
+        // 操作（ズーム・基準点）で使う範囲が、画面の横軸と一致する
+        for src in [Some(0), None] {
+            graphs[0].src = src;
+            let st = state(&sources, &graphs, &settings);
+            assert_eq!(st.range_with_fallback(0), Some((1_000_000.0, 1_100_000.0)));
+            assert_eq!(st.axis_range(0), st.range_with_fallback(0));
+        }
+        // ソースを選んでいない重ね先でも、ズームに重ねた線が追従する
+        (graphs[0].view_min, graphs[0].view_max) = (1_020_000.0, 1_040_000.0);
+        let st = state(&sources, &graphs, &settings);
+        assert_eq!(st.axis_range(0), Some((1_020_000.0, 1_040_000.0)));
     }
 
     #[test]

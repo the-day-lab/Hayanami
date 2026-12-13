@@ -54,6 +54,14 @@ pub fn stats_viewport_id() -> ViewportId {
 }
 
 impl CaptureTarget {
+    pub fn viewport_id(self) -> ViewportId {
+        match self {
+            CaptureTarget::Main => ViewportId::ROOT,
+            CaptureTarget::Sub(k) => k.viewport_id(),
+            CaptureTarget::Stats => stats_viewport_id(),
+        }
+    }
+
     /// 別窓の題名（メイン画面は None）
     pub fn window_title(self) -> Option<&'static str> {
         match self {
@@ -378,7 +386,8 @@ impl App {
                         SubKind::Histogram => paint_histogram(&painter, plot, w),
                         SubKind::Fft => {
                             fft_input(ui, plot, w);
-                            paint_fft(&painter, plot, w);
+                            // 保存ボタンを押したフレームの画面が取り込まれるので、重ね描きを消す
+                            paint_fft(&painter, plot, w, capture.is_none());
                         }
                     }
                 });
@@ -1120,7 +1129,7 @@ fn fft_input(ui: &Ui, plot: Rect, w: &mut SubWin) {
     }
 }
 
-fn paint_fft(p: &Painter, plot: Rect, w: &SubWin) {
+fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
     let r = match &w.out {
         Output::Fft(Ok(r)) if !r.freq.is_empty() => r,
         Output::Fft(Err(e)) => {
@@ -1184,7 +1193,7 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin) {
         &r.label,
     );
     // クロスヘア＋ツールチップ
-    if let Some(m) = w.hover.filter(|m| area.contains(*m)) {
+    if let Some(m) = w.hover.filter(|m| overlays && area.contains(*m)) {
         p.line_segment(
             [
                 pos2(m.x.trunc() + 0.5, area.top()),
