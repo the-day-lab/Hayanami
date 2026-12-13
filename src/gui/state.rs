@@ -66,6 +66,24 @@ pub struct Source {
     pub data: Option<Arc<LogData>>,
     /// 時間ずらしの量（ミリ秒。data の時刻には反映済み）
     pub offset_ms: f64,
+    /// 読み込んだファイル（読み込み直しに使う。結合で作ったデータは空）
+    pub files: Vec<String>,
+    /// 読み込みを始めた時点のファイルの大きさと更新日時（追記の自動追従に使う）
+    pub stamp: Vec<FileStamp>,
+}
+
+/// ファイルの大きさと更新日時
+pub type FileStamp = Option<(u64, std::time::SystemTime)>;
+
+/// 今のファイルの大きさと更新日時（調べられないファイルは None）
+pub fn file_stamps(files: &[String]) -> Vec<FileStamp> {
+    files
+        .iter()
+        .map(|f| {
+            let m = std::fs::metadata(f).ok()?;
+            Some((m.len(), m.modified().ok()?))
+        })
+        .collect()
 }
 
 /// 一覧などに出すソース i の名前

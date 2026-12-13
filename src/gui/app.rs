@@ -6,7 +6,7 @@ use super::graph::{DrawCaches, DrawState, column_count};
 use super::import::{ImportEvent, ImportManager};
 use super::state::{
     DisplaySettings, GraphState, MAX_GRAPHS, MAX_SOURCES, OUTLIER_SIGMA_DEFAULT, OverlayMode,
-    Source, format_elapsed,
+    Source, file_stamps, format_elapsed,
 };
 use super::subwin::{CaptureTarget, SubKind, SubWindows};
 use super::theme::ThemeMode;
@@ -45,6 +45,9 @@ pub enum CaptureAction {
     Pdf,
     Clipboard,
 }
+
+/// 追記の自動追従で、ファイルを調べ直す間隔
+const FOLLOW_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// 画像の取り込みの返事を待つ時間
 const CAPTURE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -133,6 +136,10 @@ pub struct App {
     pub pending_confirm: Option<Confirm>,
     /// 「ファイルを開く」が選ばれた（ファイル選択は ui の最後で開く）
     open_requested: bool,
+    /// ファイルが書き足されたら自動で読み込み直すか（その回だけ）
+    pub follow: bool,
+    /// 最後にファイルを調べた時刻
+    follow_checked: std::time::Instant,
     /// 起動時の位置合わせが済んだか
     placed: bool,
     /// 表示言語の選び方（設定ファイルに保存する）
@@ -195,6 +202,8 @@ impl App {
             capture_pending: None,
             pending_confirm: None,
             open_requested: false,
+            follow: false,
+            follow_checked: std::time::Instant::now(),
             placed: false,
             language: config.language,
             window: config.window,
@@ -306,8 +315,117 @@ impl App {
         }
         for group in groups {
             let id = self.push_source(None);
+            if let Some(s) = self.sources.last_mut() {
+                s.files = group.clone();
+                s.stamp = file_stamps(&group);
+            }
             self.import.enqueue(id, group);
         }
+    }
+
+    /// 読み込み直す（配置・表示範囲・しきい値などはそのまま）
+    pub fn reload(&mut self, indices: &[usize]) {
+        for &i in indices {
+            let Some(s) = self.sources.get_mut(i) else {
+                continue;
+            };
+            if s.data.is_none() || s.files.is_empty() {
+                continue;
+            }
+            s.stamp = file_stamps(&s.files);
+            self.import.enqueue(s.id, s.files.clone());
+        }
+    }
+
+    /// F5：全部を読み込み直す
+    pub fn reload_all(&mut self) {
+        if self.import.is_busy() {
+            return;
+        }
+        if self.sources.iter().all(|s| s.files.is_empty()) {
+            platform::info(tr!(
+                "読み込み直せるデータがありません。",
+                "There is no data to reload."
+            ));
+            return;
+        }
+        self.reload(&(0..self.sources.len()).collect::<Vec<_>>());
+    }
+
+    /// 追記の自動追従：大きさか更新日時が変わったファイルがあれば読み込み直す
+    fn poll_follow(&mut self, ctx: &egui::Context) {
+        if !self.follow {
+            return;
+        }
+        ctx.request_repaint_after(FOLLOW_INTERVAL);
+        if self.follow_checked.elapsed() < FOLLOW_INTERVAL
+            || self.import.is_busy()
+            || self.export.is_some()
+        {
+            return;
+        }
+        self.follow_checked = std::time::Instant::now();
+        let changed: Vec<usize> = (0..self.sources.len())
+            .filter(|&i| {
+                let s = &self.sources[i];
+                let now = file_stamps(&s.files);
+                // 書き換えの途中で一時的に見えないファイルは、次の回に回す
+                !s.files.is_empty() && now.iter().all(Option::is_some) && now != s.stamp
+            })
+            .collect();
+        self.reload(&changed);
+    }
+
+    /// 読み込み直したデータに入れ替える。読めなかったときは前の内容のまま
+    fn finish_reload(
+        &mut self,
+        idx: usize,
+        data: Result<Option<hayanami::core::data::LogData>, String>,
+        time: &str,
+    ) {
+        let Ok(Some(mut new)) = data else {
+            self.status = tr!(
+                format!("読み込み直しに失敗しました。前の内容のままです({time})"),
+                format!("Reload failed. The previous data is kept ({time})")
+            );
+            return;
+        };
+        if new.count() == 0 {
+            return;
+        }
+        let Some(old) = self.sources[idx].data.clone() else {
+            return;
+        };
+        new.shift_time(self.sources[idx].offset_ms);
+        // 末尾を表示していたグラフは、増えた分だけ表示を進める
+        let grown = old.last_ts().zip(new.last_ts()).map(|(a, b)| (a, b - a));
+        for g in &mut self.graphs {
+            if g.src != Some(idx) {
+                continue;
+            }
+            // 列の並びが変わっても、同じ名前の列を選び続ける
+            g.col = g
+                .col
+                .and_then(|c| old.names.get(c))
+                .and_then(|name| new.names.iter().position(|n| n == name));
+            if let Some((end, delta)) = grown
+                && self.follow
+                && g.view_max > g.view_min
+                && g.view_max >= end
+                && delta > 0.0
+            {
+                g.set_view(g.view_min + delta, g.view_max + delta);
+            }
+        }
+        let name = new.display_name().to_string();
+        self.sources[idx].data = Some(Arc::new(new));
+        self.draw_caches = DrawCaches::default();
+        self.shape_cache = None;
+        self.subs.sources_changed();
+        self.status = tr!(
+            format!("{name} を読み込み直しました({time})"),
+            format!("{name} reloaded ({time})")
+        );
     }
 
     /// ソースを末尾に足して、その通し番号を返す（data が None は読込中）
@@ -334,6 +452,10 @@ impl App {
         };
         let remaining = self.import.remaining();
         let time = format_elapsed(elapsed);
+        if self.sources[idx].data.is_some() {
+            self.finish_reload(idx, data, &time);
+            return;
+        }
         match data {
             Ok(Some(d)) => {
                 let name = d.display_name().to_string();
@@ -930,6 +1052,14 @@ impl App {
                     ui.close();
                     self.open_requested = true;
                 }
+                if ui.button(tr!("読み込み直し (F5)", "Reload (F5)")).clicked() {
+                    ui.close();
+                    self.reload_all();
+                }
+                ui.checkbox(
+                    &mut self.follow,
+                    tr!("追記を自動で読み込み直す", "Follow appended data"),
+                );
                 ui.separator();
                 for (title, is_csv) in [
                     (tr!("CSV形式で保存(C)", "Save as CSV (C)"), true),
@@ -1177,6 +1307,12 @@ impl eframe::App for App {
         if !dropped.is_empty() && !modal_open {
             self.load_paths(dropped);
         }
+
+        // F5：読み込み直し
+        if !modal_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F5)) {
+            self.reload_all();
+        }
+        self.poll_follow(&ctx);
 
         egui::Panel::top("menu").show(ui, |ui| {
             ui.add_enabled_ui(!modal_open, |ui| self.menu_bar(ui));
