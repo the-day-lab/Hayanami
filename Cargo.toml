@@ -15,7 +15,8 @@ path = "src/main.rs"
 
 [dependencies]
 # 画面（即時描画 GUI）。描画は wgpu（DX12。GPU のない Sandbox でも WARP で動く）
-eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts"] }
+# clipboard が無いと、Ctrl+V・Ctrl+C がアプリ内だけの控えになり、他のアプリと受け渡せない
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "clipboard"] }
 egui = "0.37"
 # 日本語フォント（Windows の Yu Gothic UI）の書体番号を名前で探すため
 ttf-parser = "0.25"
