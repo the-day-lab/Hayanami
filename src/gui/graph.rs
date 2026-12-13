@@ -833,6 +833,26 @@ impl Binner {
     }
 }
 
+/// 表示範囲の端の時刻 t での線の値。`after` は端をはさむ後ろ側の行で、手前の行と直線で結ぶ。
+/// 画面の外の点とも結んで、線を端まで届かせるために使う。どちらかの側に点がなければ None
+fn edge_value(ts: &[f64], values: &[f64], t: f64, after: usize, break_gaps: bool) -> Option<f64> {
+    let finite = |i: &usize| values[*i].is_finite();
+    // 線を切る設定では隣の行だけ、切らない設定では値がある行まで探す
+    let (a, b) = if break_gaps {
+        (
+            after.checked_sub(1).filter(finite),
+            Some(after).filter(|i| *i < values.len() && finite(i)),
+        )
+    } else {
+        (
+            (0..after).rev().find(finite),
+            (after..values.len()).find(finite),
+        )
+    };
+    let (a, b) = (a?, b?);
+    Some(values[a] + (values[b] - values[a]) * (t - ts[a]) / (ts[b] - ts[a]))
+}
+
 /// 1 系列を折れ線で描く（ピクセル列ごとの最小・最大に間引く）。
 /// しきい値を超えた部分は交点で正確に色を切り替える
 #[allow(clippy::too_many_arguments)]
@@ -866,9 +886,15 @@ pub fn draw_line_series(
     let start = data.lower_bound(t_min);
     let end = data.upper_bound(t_max).max(start);
     let mut bins = Binner::new(n, break_gaps);
+    if let Some(v) = edge_value(&data.ts, values, t_min, start, break_gaps) {
+        bins.add(0, v);
+    }
     bins.add_rows(start..end, &data.ts, values, blocks, |ts| {
         (((ts - t_min) * px_per_ms) as i64).clamp(0, gw) as usize
     });
+    if let Some(v) = edge_value(&data.ts, values, t_max, end, break_gaps) {
+        bins.add(gw as usize, v);
+    }
     let px_cols = bins.out;
     let th_up = upper.map(|t| to_screen_y(t, v_min, v_range, gr));
     let th_lo = lower.map(|t| to_screen_y(t, v_min, v_range, gr));
@@ -2458,5 +2484,19 @@ mod tests {
         );
         // 1ms より細かくは区切らない（同じ時刻が並ばないようにする）
         assert_eq!(auto_axis(t, t + 1.0, 1300.0, 16, 500.0).1, 1);
+    }
+    #[test]
+    fn edge_value_joins_the_points_outside_the_window() {
+        let nan = f64::NAN;
+        let ts = [0.0, 10.0, 20.0, 30.0];
+        let v = [0.0, 100.0, nan, 300.0];
+        // 端は、外側の点と内側の点を結んだ線の上の値（2 行目が端より後ろの最初の行）
+        assert_eq!(edge_value(&ts, &v, 5.0, 1, false), Some(50.0));
+        // 値がない行は飛ばして結ぶ。線を切る設定では結ばない
+        assert_eq!(edge_value(&ts, &v, 25.0, 3, false), Some(250.0));
+        assert_eq!(edge_value(&ts, &v, 25.0, 3, true), None);
+        // データの前後には線を延ばさない
+        assert_eq!(edge_value(&ts, &v, -5.0, 0, false), None);
+        assert_eq!(edge_value(&ts, &v, 35.0, 4, false), None);
     }
 }
