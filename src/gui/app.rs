@@ -957,7 +957,7 @@ impl App {
                     }
                 });
                 // どちらの言語の画面でも探せるよう、項目名は 2 言語で出す
-                ui.menu_button("言語 / Language", |ui| {
+                ui.menu_button(tr!("言語", "Language"), |ui| {
                     for (english, text) in [(false, "日本語"), (true, "English")] {
                         if ui.radio(is_english() == english, text).clicked() {
                             ui.close();
