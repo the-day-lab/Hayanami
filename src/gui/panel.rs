@@ -122,6 +122,10 @@ impl App {
 
         const VIS: &str = "表示：チェックを外すと、そのグラフを隠す";
         const OVERLAY: &str = "重ねる：このグラフの線をグラフ1の中に重ねて表示する";
+        const BASE_VIS: &str = "グラフ1は土台（重ね先と差分を描く場所）なので常に表示。\n\
+                                隠すときは、グラフ左上のつまみで下へ移す";
+        const BASE_OVERLAY: &str = "グラフ1は重ね先の土台なので、ほかへは重ねられない。\n\
+                                    重ねるときは、グラフ左上のつまみで下へ移す";
         const OUTLIER: &str = "外れ値検知：平均から「倍率 × 標準偏差」より離れた区間を赤くする。\n\
                                チェック中は、しきい値の入力は使わない";
         const SOURCE: &str = "このグラフに表示する、読み込んだファイル";
@@ -210,6 +214,19 @@ impl App {
                 } else if !g.overlay && was_overlay && !g.visible {
                     // 合体したグラフの「重」を外すと、元の行が戻る
                     g.visible = true;
+                }
+            } else {
+                // グラフ 1 は固定。押せないことが分かるよう、灰色の欄と理由を出す
+                for (x, w, mut on, tip) in [
+                    (vis_x, vis_w, true, BASE_VIS),
+                    (chk_x, chk_w, false, BASE_OVERLAY),
+                ] {
+                    let resp = ui
+                        .add_enabled_ui(false, |ui| {
+                            ui.put(at(x, y, w, BTN_H), Checkbox::without_text(&mut on))
+                        })
+                        .inner;
+                    hint(resp, tip);
                 }
             }
             let resp = ui.put(
