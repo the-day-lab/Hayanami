@@ -452,10 +452,10 @@ impl App {
                     for (i, m) in self.marks.iter_mut().enumerate() {
                         ui.label(format!("{}", i + 1));
                         ui.label(format_timestamp_ms(m.ts));
-                        ui.add(
-                            TextEdit::singleline(&mut m.memo)
-                                .hint_text(tr!("メモ", "Note"))
-                                .desired_width(220.0),
+                        // Grid の中では desired_width が効かないので、大きさを指定する
+                        ui.add_sized(
+                            [220.0, 20.0],
+                            TextEdit::singleline(&mut m.memo).hint_text(tr!("メモ", "Note")),
                         );
                         if ui.button(tr!("移動", "Go")).clicked() {
                             jump = Some(m.ts);

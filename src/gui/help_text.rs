@@ -237,7 +237,7 @@ const USAGE_JA: &str = concat!(
     "【15. 表示範囲の指定・目印・レイアウト・対数軸】\n",
     "・「表示 → 表示範囲の指定」（Ctrl+G）で、開始と終了の日時を入力して移動できます。\n",
     "  「開始へ移動」は、今の表示幅のまま開始の日時を中央にします。\n",
-    "・グラフを指して M キーを押すと、その時刻に目印（紫の点線）を付けます。\n",
+    "・グラフを指して M キーを押すと、その時刻に目印（青い点線）を付けます。\n",
     "  「操作 → 目印の一覧」で、メモの入力、移動、削除ができます。画像の保存にも残ります。\n",
     "  データクリアで目印も消えます。\n",
     "・「ファイル → レイアウトを保存」で、グラフの並び・列の選択・しきい値・Y 範囲・同期・\n",
@@ -513,7 +513,7 @@ const USAGE_EN: &str = r#"
 [15. Time range, marks, layout and log axis]
 - "View > Go to Time Range" (Ctrl+G) shows the start and end you enter.
   "Center on start" keeps the width and centers the start time.
-- Point at a graph and press M to put a mark (purple dotted line) at that time.
+- Point at a graph and press M to put a mark (blue dotted line) at that time.
   "Actions > Marks" edits notes, jumps to and deletes marks. Marks appear in saved images.
   "Clear Data" also removes them.
 - "File > Save layout" saves the graph arrangement, columns, thresholds, Y ranges, sync,
