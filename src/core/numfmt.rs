@@ -379,33 +379,3 @@ mod tests {
         assert_eq!(determine_axis_decimals_for_ticks(0.0, 1e20, [0.0]), -1);
     }
 }
-
-#[cfg(test)]
-mod tmp_snapshot {
-    use super::*;
-    use std::hash::{DefaultHasher, Hash, Hasher};
-
-    #[test]
-    fn tmp_print_hash() {
-        let mut h = DefaultHasher::new();
-        let mut x = 0x9E37_79B9_7F4A_7C15u64;
-        let mut n = 0u32;
-        let mut check = |v: f64| {
-            for p in 0..12 {
-                (fmt_g(v, p), fmt_f(v, p), fmt_e(v, p)).hash(&mut h);
-                n += 1;
-            }
-        };
-        for i in -200_000i64..200_000 {
-            check(i as f64 / 8.0);
-            check(i as f64 / 1000.0);
-        }
-        for _ in 0..200_000 {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            check(f64::from_bits(x));
-        }
-        println!("HASH {} {}", h.finish(), n);
-    }
-}
