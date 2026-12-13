@@ -197,6 +197,61 @@ fn fraction_ms(rest: &[u8]) -> f64 {
     (value * 1000) as f64 / scale as f64
 }
 
+/// 手入力の日時を時刻の値にする。省いた年・日付は base（今の表示の時刻）のものを使う。
+/// 「年/月/日 時:分:秒.ミリ秒」「月/日 時:分」「時:分:秒」「年/月/日」の形。
+/// base が行番号軸のときは、行番号の数字
+pub fn parse_input_time(text: &str, base: f64) -> Option<f64> {
+    let text = text.trim();
+    if is_row_ts(base) {
+        return text.parse().ok().filter(|&r| r > 0).map(row_to_ts);
+    }
+    let (tm, _) = split_ms(base)?;
+    let mut parts = text.split_whitespace();
+    let (first, second) = (parts.next()?, parts.next());
+    if parts.next().is_some() {
+        return None;
+    }
+    let (date, time) = match second {
+        Some(time) => (Some(first), time),
+        None if first.contains(':') => (None, first),
+        None => (Some(first), "0:0"),
+    };
+    let number = |s: &str| s.parse::<i64>().ok().filter(|&v| v >= 0);
+    let (year, mon, mday) = match date {
+        None => (tm.year, tm.mon, tm.mday),
+        Some(date) => {
+            let v: Vec<i64> = date.split(['/', '-']).map(number).collect::<Option<_>>()?;
+            match v[..] {
+                [y, m, d] => (y, m, d),
+                [m, d] => (tm.year, m, d),
+                _ => return None,
+            }
+        }
+    };
+    let mut fields = time.split(':');
+    let hour = number(fields.next()?)?;
+    let min = number(fields.next()?)?;
+    let sec = fields.next().unwrap_or("0");
+    let (sec, fraction) = match sec.find('.') {
+        Some(i) => sec.split_at(i),
+        None => (sec, ""),
+    };
+    let sec = number(sec)?;
+    let digits = fraction.get(1..).unwrap_or("");
+    if fields.next().is_some()
+        || !digits.bytes().all(|c| c.is_ascii_digit())
+        || !(1..=12).contains(&mon)
+        || !(1..=31).contains(&mday)
+        || hour > 23
+        || min > 59
+        || sec > 59
+    {
+        return None;
+    }
+    let secs = civil_to_secs(year, mon, mday, hour, min, sec)?;
+    Some(secs as f64 * 1000.0 + fraction_ms(fraction.as_bytes()))
+}
+
 /// ミリ秒 → (秒の Tm, ミリ秒部分 0〜999)。C の (time_t)(ms / 1000.0) と同じく 0 方向へ切り捨てる
 fn split_ms(ts_ms: f64) -> Option<(Tm, i64)> {
     if !ts_ms.is_finite() {
@@ -408,6 +463,25 @@ mod tests {
         assert_eq!(format_timestamp_axis(ms, "%#H:%M:%S.%f"), "3:05:07.042");
         // 桁数は常に 3 桁（# を付けても 0 を省かない）
         assert_eq!(format_timestamp_axis(ms, "%S.%#f"), "07.042");
+    }
+
+    #[test]
+    fn input_time_fills_missing_parts_from_the_base() {
+        let at = |s: &str| parse_datetime_to_ms(s.as_bytes());
+        let base = at("2026/09/04 03:05:07");
+        let get = |s: &str| parse_input_time(s, base);
+        assert_eq!(
+            get("2026/1/2 3:04:05.5"),
+            Some(at("2026/01/02 03:04:05.500"))
+        );
+        assert_eq!(get("10-11 12:13"), Some(at("2026/10/11 12:13:00")));
+        assert_eq!(get("23:00:01"), Some(at("2026/09/04 23:00:01")));
+        assert_eq!(get("2025/12/31"), Some(at("2025/12/31 00:00:00")));
+        for bad in ["", "abc", "24:00", "13/1 0:0", "1:2:3:4", "1:2 3 4"] {
+            assert_eq!(get(bad), None, "{bad}");
+        }
+        assert_eq!(parse_input_time("12", row_to_ts(1)), Some(row_to_ts(12)));
+        assert_eq!(parse_input_time("0", row_to_ts(1)), None);
     }
 
     #[test]

@@ -1204,6 +1204,13 @@ impl App {
                     self.modal = Some(Modal::display_settings(&self.settings));
                 }
                 ui.separator();
+                if ui
+                    .button(tr!("表示範囲の指定 (Ctrl+G)", "Go to Time Range (Ctrl+G)"))
+                    .clicked()
+                {
+                    ui.close();
+                    self.open_range_dialog();
+                }
                 if ui.button(tr!("スケールリセット", "Reset Scale")).clicked() {
                     ui.close();
                     self.reset_view();
@@ -1331,6 +1338,9 @@ impl eframe::App for App {
             self.reload_all();
         }
         self.poll_follow(&ctx);
+        if !modal_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::G)) {
+            self.open_range_dialog();
+        }
 
         egui::Panel::top("menu").show(ui, |ui| {
             ui.add_enabled_ui(!modal_open, |ui| self.menu_bar(ui));

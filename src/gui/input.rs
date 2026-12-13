@@ -262,7 +262,7 @@ impl App {
     }
 
     /// 基準グラフと横軸の種類が同じ全グラフの表示範囲をそろえる
-    fn set_view_same_axis(&mut self, base: usize, a: f64, b: f64) {
+    pub(super) fn set_view_same_axis(&mut self, base: usize, a: f64, b: f64) {
         for gi in 0..self.graph_count {
             if self.same_axis(base, gi) {
                 self.graphs[gi].set_view(a, b);

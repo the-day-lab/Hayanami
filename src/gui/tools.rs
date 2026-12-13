@@ -1,14 +1,19 @@
-//! 追加の道具のダイアログ（時間ずらし）
+//! 追加の道具のダイアログ（時間ずらし・表示範囲の指定）
 
 use super::app::App;
 use super::dialogs::{Modal, dialog_builder};
 use super::state::{Source, source_label};
 use super::theme;
 use egui::{ScrollArea, TextEdit, Ui, ViewportId};
+use hayanami::core::time::{format_timestamp_full_into, parse_input_time};
 use hayanami::tr;
 
 pub fn t_shift() -> &'static str {
     tr!("時間ずらし", "Time Offset")
+}
+
+pub fn t_range() -> &'static str {
+    tr!("表示範囲の指定", "Go to Time Range")
 }
 
 /// ダイアログを 1 枚出す。閉じるボタン（×）か Esc で false
@@ -183,5 +188,134 @@ impl App {
                 "Fields that are not numbers, or would move the data out of range, were not changed."
             ));
         }
+    }
+}
+
+/// 表示範囲の指定の入力欄
+pub struct RangeDlg {
+    start: String,
+    end: String,
+    /// None は全部のグラフ
+    target: Option<usize>,
+    error: bool,
+}
+
+/// 入力欄に入れる日時の文字
+fn time_text(ts: f64) -> String {
+    let mut out = Vec::new();
+    format_timestamp_full_into(&mut out, ts);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+impl App {
+    /// 表示範囲の指定を開く（欄には、データがある最初のグラフの今の範囲を入れる）
+    pub fn open_range_dialog(&mut self) {
+        let st = self.draw_state();
+        let Some((a, b)) = (0..self.graph_count).find_map(|gi| st.axis_range(gi)) else {
+            super::platform::info(tr!(
+                "グラフに表示しているデータがありません。",
+                "No data is shown in the graphs."
+            ));
+            return;
+        };
+        self.modal = Some(Modal::Range(RangeDlg {
+            start: time_text(a),
+            end: time_text(b),
+            target: None,
+            error: false,
+        }));
+    }
+
+    pub(super) fn range_ui(&mut self, ctx: &egui::Context, s: &mut RangeDlg) -> bool {
+        dialog(ctx, "time_range", t_range(), (380.0, 250.0), |ui| {
+            egui::Grid::new("range_rows").num_columns(2).show(ui, |ui| {
+                ui.label(tr!("開始", "Start"));
+                ui.add(TextEdit::singleline(&mut s.start).desired_width(250.0));
+                ui.end_row();
+                ui.label(tr!("終了", "End"));
+                ui.add(TextEdit::singleline(&mut s.end).desired_width(250.0));
+                ui.end_row();
+                ui.label(tr!("対象", "Apply to"));
+                let name = |t: Option<usize>| match t {
+                    None => tr!("すべてのグラフ", "All graphs").to_string(),
+                    Some(i) => tr!(format!("グラフ{}", i + 1), format!("Graph {}", i + 1)),
+                };
+                egui::ComboBox::from_id_salt("range_target")
+                    .selected_text(name(s.target))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut s.target, None, name(None));
+                        for i in 0..self.graph_count {
+                            ui.selectable_value(&mut s.target, Some(i), name(Some(i)));
+                        }
+                    });
+                ui.end_row();
+            });
+            ui.label(tr!(
+                "例: 2026/1/2 13:05:00 ／ 13:05（日付は今のまま） ／ 行番号のデータは行の数字",
+                "e.g. 2026/1/2 13:05:00, or 13:05 (same date). Row data: a row number"
+            ));
+            if s.error {
+                ui.colored_label(
+                    theme::threshold(),
+                    tr!("日時を読み取れません。", "Could not read the date/time."),
+                );
+            }
+            ui.add_space(8.0);
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let mut keep = true;
+            ui.horizontal(|ui| {
+                if ui.button(tr!("この範囲を表示", "Show range")).clicked() || enter {
+                    s.error = !self.apply_range(s, false);
+                }
+                if ui
+                    .button(tr!("開始へ移動（幅はそのまま）", "Center on start"))
+                    .on_hover_text(tr!(
+                        "今の表示幅のまま、開始の欄の日時が中央に来るように移動する",
+                        "Keeps the current width and centers the start date/time"
+                    ))
+                    .clicked()
+                {
+                    s.error = !self.apply_range(s, true);
+                }
+                keep = !ui.button(tr!("閉じる", "Close")).clicked();
+            });
+            keep
+        })
+    }
+
+    /// 欄の日時で表示範囲を変える。center なら開始の日時を中央にして幅は保つ。読めなければ偽
+    fn apply_range(&mut self, s: &RangeDlg, center: bool) -> bool {
+        let targets: Vec<usize> = match s.target {
+            Some(i) if i < self.graph_count => vec![i],
+            _ => (0..self.graph_count).collect(),
+        };
+        let mut done = Vec::new();
+        for gi in targets {
+            let st = self.draw_state();
+            let Some((a, b)) = st.axis_range(gi) else {
+                continue;
+            };
+            // 日時と行番号は別々に解釈する。種類が合わないグラフは変えない
+            let Some(start) = parse_input_time(&s.start, a) else {
+                continue;
+            };
+            let range = if center {
+                Some((start - (b - a) / 2.0, start + (b - a) / 2.0))
+            } else {
+                parse_input_time(&s.end, a)
+                    .filter(|&end| end > start)
+                    .map(|end| (start, end))
+            };
+            let Some(range) = range else { continue };
+            done.push((st.view_owner(gi), range));
+        }
+        for &(gi, (a, b)) in &done {
+            if self.sync_time {
+                self.set_view_same_axis(gi, a, b);
+                break;
+            }
+            self.graphs[gi].set_view(a, b);
+        }
+        !done.is_empty()
     }
 }
