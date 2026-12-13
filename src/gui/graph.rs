@@ -768,6 +768,9 @@ fn to_screen_y(v: f64, v_min: f64, v_range: f64, gr: Rect) -> f32 {
 struct Columns {
     min: Vec<f64>,
     max: Vec<f64>,
+    /// 列の中で最初と最後に現れた値（隣の列とは、この値どうしをつなぐ）
+    first: Vec<f64>,
+    last: Vec<f64>,
     /// その列と手前の列の間で線を切る
     broken: Vec<bool>,
 }
@@ -788,6 +791,8 @@ impl Binner {
             out: Columns {
                 min: vec![f64::MAX; n],
                 max: vec![-f64::MAX; n],
+                first: vec![0.0; n],
+                last: vec![0.0; n],
                 broken: vec![false; n],
             },
             break_gaps,
@@ -800,7 +805,7 @@ impl Binner {
             self.missing = self.break_gaps;
             return;
         }
-        self.add_range(p, v, v);
+        self.add_range(p, (v, v), (v, v));
     }
 
     /// 全部の行が列 p に入る塊を足す（1 行ずつ足したのと同じ結果になる）
@@ -809,11 +814,15 @@ impl Binner {
         if b.min > b.max {
             return;
         }
-        self.add_range(p, b.min, b.max);
+        self.add_range(p, (b.min, b.max), (b.first, b.last));
         self.missing = self.break_gaps && b.last_missing;
     }
 
-    fn add_range(&mut self, p: usize, min: f64, max: f64) {
+    fn add_range(&mut self, p: usize, (min, max): (f64, f64), (first, last): (f64, f64)) {
+        if self.out.min[p] == f64::MAX {
+            self.out.first[p] = first;
+        }
+        self.out.last[p] = last;
         if self.missing {
             // 列の最初の値でだけ決める（同じ列の中の欠けで、付けた印を消さない）
             if self.out.min[p] == f64::MAX {
@@ -1023,8 +1032,15 @@ pub fn draw_line_series(
         if px_cols.min[p] == f64::MAX {
             continue;
         }
-        let y2 = to_screen_y(px_cols.min[p], v_min, v_range, gr).clamp(gr.top(), gr.bottom());
-        let y1 = to_screen_y(px_cols.max[p], v_min, v_range, gr).clamp(gr.top(), gr.bottom());
+        let y = |v| to_screen_y(v, v_min, v_range, gr).clamp(gr.top(), gr.bottom());
+        let (first, last) = (y(px_cols.first[p]), y(px_cols.last[p]));
+        let (low, high) = (y(px_cols.min[p]), y(px_cols.max[p]));
+        // 上がる列は下から上へ、下がる列は上から下へたどる（逆だと線が一度戻ってひげになる）
+        let (a, b) = if px_cols.first[p] <= px_cols.last[p] {
+            (low, high)
+        } else {
+            (high, low)
+        };
         let x = gr.left() + p as f32;
         if px_cols.broken[p] {
             if let Some(q) = lone.take() {
@@ -1033,16 +1049,18 @@ pub fn draw_line_series(
             prev = None;
         }
         if let Some(pv) = prev {
-            seg(pv, (x, y2), &mut runs);
+            seg(pv, (x, first), &mut runs);
             lone = None;
         } else if break_gaps {
-            lone = Some((x, y2));
+            lone = Some((x, first));
         }
-        if y1 != y2 {
-            seg((x, y2), (x, y1), &mut runs);
-            lone = None;
+        for (from, to) in [(first, a), (a, b), (b, last)] {
+            if from != to {
+                seg((x, from), (x, to), &mut runs);
+                lone = None;
+            }
         }
-        prev = Some((x, y1));
+        prev = Some((x, last));
     }
     if let Some(q) = lone {
         dot(q, &mut runs);
@@ -2100,7 +2118,7 @@ mod tests {
                     b.add_rows(rows, &d.ts, &d.cols[0], blocks, |t| {
                         ((t - t_min) / (t_max - t_min) * width as f64) as usize
                     });
-                    (b.out.min, b.out.max, b.out.broken)
+                    (b.out.min, b.out.max, b.out.first, b.out.last, b.out.broken)
                 };
                 assert_eq!(bins(d.blocks(0)), bins(&[]));
             }
@@ -2115,6 +2133,49 @@ mod tests {
         assert!(out[2].is_nan());
         assert_eq!([out[0], out[1]], [2.0, 3.0]);
         assert_eq!([out[3], out[4], out[5]], [6.0, 9.0, 10.0]);
+    }
+
+    #[test]
+    fn line_does_not_go_back_where_a_column_holds_several_rows() {
+        let gr = Rect::from_min_max(pos2(0.0, 0.0), pos2(12.0, 1000.0));
+        let painter = Painter::new(
+            test_ctx().clone(),
+            egui::LayerId::background(),
+            Rect::EVERYTHING,
+        );
+        let heights = |values: Vec<f64>| {
+            let d = data(0.0, &values);
+            let mut c = Canvas::new(&painter);
+            let (t_max, color) = (d.last_ts().unwrap(), Color32::BLACK);
+            draw_line_series(
+                &mut c,
+                gr,
+                &d,
+                &d.cols[0],
+                d.blocks(0),
+                0.0,
+                t_max,
+                0.0,
+                100.0,
+                color,
+                None,
+                None,
+                false,
+            );
+            c.shapes
+                .iter()
+                .flat_map(|s| match s {
+                    Shape::Path(p) => p.points.iter().map(|q| q.y).collect(),
+                    Shape::LineSegment { points, .. } => points.map(|q| q.y).to_vec(),
+                    _ => Vec::new(),
+                })
+                .collect::<Vec<_>>()
+        };
+        // 画面の y は下向き。下がる線は y が減らず、上がる線は y が増えない
+        let falling = heights((0..30).rev().map(f64::from).collect());
+        assert!(falling.windows(2).all(|w| w[0] <= w[1]), "{falling:?}");
+        let rising = heights((0..30).map(f64::from).collect());
+        assert!(rising.windows(2).all(|w| w[0] >= w[1]), "{rising:?}");
     }
 
     #[test]

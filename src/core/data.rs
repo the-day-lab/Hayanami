@@ -17,6 +17,9 @@ pub struct Block {
     /// 値がある行の最小・最大（1 つもなければ min > max）
     pub min: f64,
     pub max: f64,
+    /// 値がある行のうち、最初と最後の値（1 つもなければ NaN）
+    pub first: f64,
+    pub last: f64,
     /// 先頭・末尾の行に値がない
     pub first_missing: bool,
     pub last_missing: bool,
@@ -141,6 +144,17 @@ impl LogData {
                     Block {
                         min,
                         max,
+                        first: rows
+                            .iter()
+                            .copied()
+                            .find(|v| v.is_finite())
+                            .unwrap_or(f64::NAN),
+                        last: rows
+                            .iter()
+                            .rev()
+                            .copied()
+                            .find(|v| v.is_finite())
+                            .unwrap_or(f64::NAN),
                         first_missing: !rows[0].is_finite(),
                         last_missing: !rows[BLOCK_ROWS - 1].is_finite(),
                     }
