@@ -16,6 +16,7 @@ use egui::{
     Align2, Color32, ComboBox, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, ViewportBuilder,
     ViewportId, pos2, vec2,
 };
+use hayanami::core::ticks::nice_ticks;
 
 use hayanami::core::analysis::{
     FftResult, FftWindow, HG_BINS_DEFAULT, HG_BINS_MAX, HG_BINS_MIN, HistogramResult,
@@ -687,40 +688,90 @@ fn plot_area(plot: Rect) -> Rect {
     )
 }
 
-/// X と Y の目盛りの区切りの数。目盛り線を出さないときは None
-fn sub_divs(w: &SubWin, area: Rect) -> Option<(i32, i32)> {
-    w.grid_on.then(|| {
-        (
-            grid_divs(w.grid_lines, area.width(), AUTO_X_SPACING),
-            grid_divs(w.grid_lines, area.height(), AUTO_Y_SPACING),
-        )
-    })
+/// 1 つの軸の目盛り
+#[derive(Default)]
+struct AxisTicks {
+    /// （軸上の位置 0〜1, 値）。目盛り線を出さないときは空
+    at: Vec<(f64, f64)>,
+    /// きりのいい値に置いた（両端の値は別に出さない）
+    nice: bool,
+}
+
+/// X と Y の目盛り
+struct Ticks {
+    x: AxisTicks,
+    y: AxisTicks,
+}
+
+/// 「自動」できりのいい値が 2 つ以上入るときはその位置、それ以外は等分
+fn axis_ticks(lines: usize, len: f32, spacing: f32, range: (f64, f64), min_step: f64) -> AxisTicks {
+    let divs = grid_divs(lines, len, spacing);
+    let (lo, hi) = range;
+    if lines == GRID_AUTO {
+        let ticks = nice_ticks(lo, hi, divs, min_step);
+        if ticks.len() >= 2 {
+            return AxisTicks {
+                at: ticks
+                    .into_iter()
+                    .map(|v| (((v - lo) / (hi - lo)).clamp(0.0, 1.0), v))
+                    .collect(),
+                nice: true,
+            };
+        }
+    }
+    AxisTicks {
+        at: (0..=divs)
+            .map(|i| f64::from(i) / f64::from(divs))
+            .map(|t| (t, lo + (hi - lo) * t))
+            .collect(),
+        nice: false,
+    }
+}
+
+fn sub_ticks(w: &SubWin, area: Rect, x: (f64, f64), y: (f64, f64), y_min_step: f64) -> Ticks {
+    if !w.grid_on {
+        return Ticks {
+            x: AxisTicks::default(),
+            y: AxisTicks::default(),
+        };
+    }
+    Ticks {
+        x: axis_ticks(w.grid_lines, area.width(), AUTO_X_SPACING, x, 0.0),
+        y: axis_ticks(w.grid_lines, area.height(), AUTO_Y_SPACING, y, y_min_step),
+    }
 }
 
 /// 白地・目盛り線・枠（3 窓共通）
-fn frame_and_grid(p: &Painter, area: Rect, w: &SubWin) {
+fn frame_and_grid(p: &Painter, area: Rect, w: &SubWin, ticks: &Ticks) {
     p.rect_filled(area, 0.0, theme::plot_bg());
-    if let Some((x_divs, y_divs)) = sub_divs(w, area) {
-        let (aw, ah) = (area.width().trunc() as i32, area.height().trunc() as i32);
-        let stroke = Stroke::new(1.0, w.grid_color.unwrap_or_else(theme::grid));
-        for i in 1..x_divs {
-            let x = area.left() + (aw * i / x_divs) as f32 + 0.5;
-            p.extend(Shape::dashed_line(
-                &[pos2(x, area.top() + 1.0), pos2(x, area.bottom() - 1.0)],
-                stroke,
-                2.0,
-                2.0,
-            ));
+    let (aw, ah) = (area.width().trunc(), area.height().trunc());
+    let stroke = Stroke::new(1.0, w.grid_color.unwrap_or_else(theme::grid));
+    // 端の目盛りは枠線と重なるので、内側だけに引く
+    for &(f, _) in &ticks.x.at {
+        let px = (f64::from(aw) * f + 1e-6).floor() as f32;
+        if px <= 0.0 || px >= aw {
+            continue;
         }
-        for i in 1..y_divs {
-            let y = area.bottom() - (ah * i / y_divs) as f32 + 0.5;
-            p.extend(Shape::dashed_line(
-                &[pos2(area.left() + 1.0, y), pos2(area.right() - 1.0, y)],
-                stroke,
-                2.0,
-                2.0,
-            ));
+        let x = area.left() + px + 0.5;
+        p.extend(Shape::dashed_line(
+            &[pos2(x, area.top() + 1.0), pos2(x, area.bottom() - 1.0)],
+            stroke,
+            2.0,
+            2.0,
+        ));
+    }
+    for &(f, _) in &ticks.y.at {
+        let px = (f64::from(ah) * f + 1e-6).floor() as f32;
+        if px <= 0.0 || px >= ah {
+            continue;
         }
+        let y = area.bottom() - px + 0.5;
+        p.extend(Shape::dashed_line(
+            &[pos2(area.left() + 1.0, y), pos2(area.right() - 1.0, y)],
+            stroke,
+            2.0,
+            2.0,
+        ));
     }
     p.rect_stroke(
         area,
@@ -730,63 +781,78 @@ fn frame_and_grid(p: &Painter, area: Rect, w: &SubWin) {
     );
 }
 
-/// 軸ラベル（X 両端・Y 上下＋目盛り線ありなら中間）と X 軸タイトル
+/// 軸ラベルと X 軸タイトル。きりのいい値の軸は目盛りの値だけ、
+/// それ以外は両端の値（＋目盛り線ありなら中間の値）を出す
 #[allow(clippy::too_many_arguments)]
 fn axis_labels(
     p: &Painter,
     area: Rect,
-    w: &SubWin,
+    ticks: &Ticks,
     x_lo: &str,
     x_hi: &str,
     y_hi: &str,
     y_lo: &str,
     mid_x: &dyn Fn(f64) -> String,
     mid_y: &dyn Fn(f64) -> String,
+    // きりのいい値の X 軸で、右端の目盛りに添える単位
+    x_unit: &str,
     title: &str,
 ) {
     let f = ui_font();
     let c = theme::axis_label();
     let lx = area.left() - ML + 4.0;
-    p.text(
-        pos2(area.left(), area.bottom() + 4.0),
-        Align2::LEFT_TOP,
-        x_lo,
-        f.clone(),
-        c,
-    );
-    p.text(
-        pos2(area.right(), area.bottom() + 4.0),
-        Align2::RIGHT_TOP,
-        x_hi,
-        f.clone(),
-        c,
-    );
-    p.text(pos2(lx, area.top()), Align2::LEFT_TOP, y_hi, f.clone(), c);
-    p.text(
-        pos2(lx, area.bottom()),
-        Align2::LEFT_BOTTOM,
-        y_lo,
-        f.clone(),
-        c,
-    );
-    if let Some((x_divs, y_divs)) = sub_divs(w, area) {
-        let (aw, ah) = (area.width().trunc() as i32, area.height().trunc() as i32);
-        for i in 1..x_divs {
-            let t = f64::from(i) / f64::from(x_divs);
-            let x = area.left() + (aw * i / x_divs) as f32;
-            p.text(
-                pos2(x, area.bottom() + 4.0),
-                Align2::CENTER_TOP,
-                mid_x(t),
-                f.clone(),
-                c,
-            );
+    let (aw, ah) = (area.width().trunc(), area.height().trunc());
+    let below = area.bottom() + 4.0;
+    if !ticks.x.nice {
+        p.text(
+            pos2(area.left(), below),
+            Align2::LEFT_TOP,
+            x_lo,
+            f.clone(),
+            c,
+        );
+        p.text(
+            pos2(area.right(), below),
+            Align2::RIGHT_TOP,
+            x_hi,
+            f.clone(),
+            c,
+        );
+    }
+    for (i, &(t, v)) in ticks.x.at.iter().enumerate() {
+        if !ticks.x.nice && (t <= 0.0 || t >= 1.0) {
+            continue;
         }
-        for i in 1..y_divs {
-            let t = f64::from(i) / f64::from(y_divs);
-            let y = area.bottom() - (ah * i / y_divs) as f32;
-            p.text(pos2(lx, y), Align2::LEFT_CENTER, mid_y(t), f.clone(), c);
+        let x = area.left() + (f64::from(aw) * t + 1e-6).floor() as f32;
+        let mut s = if ticks.x.nice { fmt_g(v, 6) } else { mid_x(v) };
+        if ticks.x.nice && i + 1 == ticks.x.at.len() && !x_unit.is_empty() {
+            s = format!("{s} {x_unit}");
         }
+        // 右端に寄った目盛りは、窓の外へはみ出さないように右そろえにする
+        let align = if ticks.x.nice && area.right() - x < 24.0 {
+            Align2::RIGHT_TOP
+        } else {
+            Align2::CENTER_TOP
+        };
+        p.text(pos2(x, below), align, s, f.clone(), c);
+    }
+    if !ticks.y.nice {
+        p.text(pos2(lx, area.top()), Align2::LEFT_TOP, y_hi, f.clone(), c);
+        p.text(
+            pos2(lx, area.bottom()),
+            Align2::LEFT_BOTTOM,
+            y_lo,
+            f.clone(),
+            c,
+        );
+    }
+    for &(t, v) in &ticks.y.at {
+        if !ticks.y.nice && (t <= 0.0 || t >= 1.0) {
+            continue;
+        }
+        let y = area.bottom() - (f64::from(ah) * t + 1e-6).floor() as f32;
+        let s = if ticks.y.nice { fmt_g(v, 6) } else { mid_y(v) };
+        p.text(pos2(lx, y), Align2::LEFT_CENTER, s, f.clone(), c);
     }
     p.text(
         pos2(area.center().x, area.bottom() + 16.0),
@@ -823,7 +889,6 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
     if area.width() <= 0.0 || area.height() <= 0.0 {
         return;
     }
-    frame_and_grid(p, area, w);
     // 実データ範囲の上下 5% を余白にする
     let mut xr = r.x_max - r.x_min;
     if xr <= 0.0 {
@@ -844,6 +909,8 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
     let (x_lo, x_hi) = (r.x_min - xr * 0.05, r.x_max + xr * 0.05);
     let (y_lo, y_hi) = (r.y_min - yr * 0.05, r.y_max + yr * 0.05);
     let (xs, ys) = (x_hi - x_lo, y_hi - y_lo);
+    let ticks = sub_ticks(w, area, (x_lo, x_hi), (y_lo, y_hi), 0.0);
+    frame_and_grid(p, area, w, &ticks);
     let (aw, ah) = (area.width().trunc(), area.height().trunc());
     if r.points.len() > 3000 {
         // 点が多いときは 3×3 の点を画像に打ってまとめて描く
@@ -902,13 +969,14 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
     axis_labels(
         p,
         area,
-        w,
+        &ticks,
         &g(r.x_min),
         &g(r.x_max),
         &g(r.y_max),
         &g(r.y_min),
-        &|t| g(x_lo + xs * t),
-        &|t| g(y_lo + ys * t),
+        &g,
+        &g,
+        "",
         &r.x_label,
     );
 }
@@ -925,7 +993,10 @@ fn paint_histogram(p: &Painter, plot: Rect, w: &SubWin) {
     if area.width() <= 0.0 || area.height() <= 0.0 {
         return;
     }
-    frame_and_grid(p, area, w);
+    let max_count = r.max_count;
+    // 件数は 1 件より細かく区切らない
+    let ticks = sub_ticks(w, area, (r.v_min, r.v_max), (0.0, max_count as f64), 1.0);
+    frame_and_grid(p, area, w, &ticks);
     let n = r.counts.len() as i64;
     let (aw, ah) = (area.width().trunc() as i64, area.height().trunc());
     for (b, &cnt) in r.counts.iter().enumerate() {
@@ -956,17 +1027,17 @@ fn paint_histogram(p: &Painter, plot: Rect, w: &SubWin) {
         );
     }
     let g = |v: f64| fmt_g(v, 6);
-    let max_count = r.max_count;
     axis_labels(
         p,
         area,
-        w,
+        &ticks,
         &g(r.v_min),
         &g(r.v_max),
         &max_count.to_string(),
         "0",
-        &|t| g(r.v_min + (r.v_max - r.v_min) * t),
-        &|t| ((max_count as f64 * t) as i64).to_string(),
+        &g,
+        &|v| (v as i64).to_string(),
+        "",
         &r.label,
     );
 }
@@ -1065,10 +1136,11 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin) {
     if area.width() <= 0.0 || area.height() <= 0.0 {
         return;
     }
-    frame_and_grid(p, area, w);
     let (dmin, dmax) = fft_disp(r, w.zoom);
     let span = if dmax - dmin > 0.0 { dmax - dmin } else { 1.0 };
     let max_amp = if r.max_amp > 0.000001 { r.max_amp } else { 1.0 };
+    let ticks = sub_ticks(w, area, (dmin, dmin + span), (0.0, max_amp), 0.0);
+    frame_and_grid(p, area, w, &ticks);
     let (aw, ah) = (
         area.width().trunc() as i64,
         f64::from(area.height().trunc()),
@@ -1101,13 +1173,14 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin) {
     axis_labels(
         p,
         area,
-        w,
+        &ticks,
         &format!("{} {}", fmt_g(dmin, 3), freq_unit(r)),
         &format!("{} {}", fmt_g(dmax, 3), freq_unit(r)),
         &fmt_g(max_amp, 4),
         "0",
-        &|t| fmt_g(dmin + span * t, 3),
-        &|t| fmt_g(max_amp * t, 3),
+        &|v| fmt_g(v, 3),
+        &|v| fmt_g(v, 3),
+        freq_unit(r),
         &r.label,
     );
     // クロスヘア＋ツールチップ

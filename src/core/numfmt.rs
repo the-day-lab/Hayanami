@@ -309,15 +309,17 @@ fn determine_axis_decimals(v_min: f64, v_max: f64) -> i32 {
 }
 
 /// 目盛り値が区別できる最小の桁数
-pub fn determine_axis_decimals_for_ticks(v_min: f64, v_max: f64, divs: i32) -> i32 {
+pub fn determine_axis_decimals_for_ticks(
+    v_min: f64,
+    v_max: f64,
+    ticks: impl IntoIterator<Item = f64>,
+) -> i32 {
     let max_dec = determine_axis_decimals(v_min, v_max);
     if max_dec <= 0 {
         return max_dec;
     }
-    let range = v_max - v_min;
     let mut actual = 0;
-    for i in 0..=divs {
-        let v = v_min + range * f64::from(i) / f64::from(divs);
+    for v in ticks {
         let s = fmt_f(v, max_dec as usize);
         if let Some(dot) = s.find('.') {
             let frac = s[dot + 1..].trim_end_matches('0');
@@ -386,10 +388,16 @@ mod tests {
     #[test]
     fn axis_decimals() {
         // 0〜480 は小数不要
-        assert_eq!(determine_axis_decimals_for_ticks(0.0, 480.0, 4), 0);
-        assert_eq!(determine_axis_decimals_for_ticks(0.0, 1.0, 4), 2);
+        assert_eq!(
+            determine_axis_decimals_for_ticks(0.0, 480.0, [0.0, 120.0, 240.0]),
+            0
+        );
+        assert_eq!(
+            determine_axis_decimals_for_ticks(0.0, 1.0, [0.0, 0.25, 0.5]),
+            2
+        );
         assert_eq!(format_axis_number_fixed(-0.0001, 2), "0.00");
         assert_eq!(format_axis_number_fixed(1e20, -1), "1.000e+20");
-        assert_eq!(determine_axis_decimals_for_ticks(0.0, 1e20, 4), -1);
+        assert_eq!(determine_axis_decimals_for_ticks(0.0, 1e20, [0.0]), -1);
     }
 }

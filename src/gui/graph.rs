@@ -4,13 +4,14 @@
 //! ピクセルの中心（+0.5）に引いてにじまないようにする。
 
 use super::state::{
-    DisplaySettings, GraphState, MAX_GRAPHS, OverlayMode, Source, XAXIS_AUTO, file_label,
-    graph_line_color, grid_divs, overlay_line_color, used_columns,
+    DisplaySettings, GRID_AUTO, GraphState, MAX_GRAPHS, OverlayMode, Source, XAXIS_AUTO,
+    file_label, graph_line_color, grid_divs, overlay_line_color, used_columns,
 };
 use super::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use hayanami::core::data::{BLOCK_ROWS, Block, LogData};
 use hayanami::core::numfmt::{determine_axis_decimals_for_ticks, fmt_g, format_axis_number_fixed};
+use hayanami::core::ticks::{nice_ticks, time_ticks};
 use hayanami::core::time::{format_timestamp_axis, format_timestamp_ms, is_row_ts};
 use std::ops::Range;
 use std::sync::{Arc, Weak};
@@ -297,6 +298,45 @@ fn auto_axis(t_min: f64, t_max: f64, plot_w: f32, max_divs: i32) -> (&'static st
 /// 目盛りの本数が「自動」のときに空ける、区切りの最小の幅と高さ
 const AUTO_X_SPACING: f32 = 80.0;
 pub const AUTO_Y_SPACING: f32 = 40.0;
+
+/// 目盛りの位置（0＝下端・左端、1＝上端・右端）を等分で並べる
+fn even_fracs(divs: i32) -> impl Iterator<Item = f64> {
+    (0..=divs).map(move |i| f64::from(i) / f64::from(divs))
+}
+
+/// 目盛りの位置。「自動」できりのいい値が 2 つ以上入るときはその位置、それ以外は等分
+fn tick_fracs(lines: usize, lo: f64, hi: f64, divs: i32) -> Vec<f64> {
+    if lines == GRID_AUTO {
+        let ticks = nice_ticks(lo, hi, divs, 0.0);
+        if ticks.len() >= 2 {
+            return ticks
+                .into_iter()
+                .map(|v| ((v - lo) / (hi - lo)).clamp(0.0, 1.0))
+                .collect();
+        }
+    }
+    even_fracs(divs).collect()
+}
+
+/// 長さ `len` の軸で、位置 `frac` が何ピクセル目か
+fn frac_px(len: i32, frac: f64) -> i32 {
+    // 1e-6 は、等分した位置が計算誤差で 1px 手前にならないようにする
+    (f64::from(len) * frac + 1e-6).floor() as i32
+}
+
+/// 時刻の書式で区別できる最小の間隔（ミリ秒）。同じ文字の目盛りが並ばないようにする
+fn label_step_ms(fmt: &str) -> f64 {
+    let has = |specs: &[&str]| specs.iter().any(|s| fmt.contains(s));
+    if has(&["%S", "%#S", "%X", "%c"]) {
+        1000.0
+    } else if has(&["%M", "%#M"]) {
+        60_000.0
+    } else if has(&["%H", "%#H", "%I", "%#I"]) {
+        3_600_000.0
+    } else {
+        86_400_000.0
+    }
+}
 
 /// 左右の余白。列が増えて行が狭いときは、目盛りの数字が入る幅まで詰める
 fn side_margin(row_w: f32) -> f32 {
@@ -590,6 +630,22 @@ impl DrawState<'_> {
     }
 
     /// グラフ ti へ重ねているグラフの番号
+    /// 横の目盛り線の位置。重ねた線と差分の右の目盛りも、同じ線の所に数値を出す
+    fn y_fracs(&self, gi: usize, gr: Rect) -> Vec<f64> {
+        let divs = grid_divs(self.grid_y, gr.height(), AUTO_Y_SPACING);
+        // 左の目盛りを出さないとき（未選択のグラフへ重ねただけ）は、右の目盛りをきりのいい値にする
+        let left = self.data_col(gi).is_some() || self.overlay_mode == OverlayMode::Absolute;
+        let (lo, hi) = if left {
+            self.y_range(gi)
+        } else if self.overlay_mode == OverlayMode::Shared {
+            let data = self.overlays_on(gi).filter_map(|oi| self.data_col(oi));
+            union_range(data.map(|(d, col)| (&**d, col))).unwrap_or_else(|| self.y_range(gi))
+        } else {
+            (0.0, 100.0)
+        };
+        tick_fracs(self.grid_y, lo, hi, divs)
+    }
+
     fn overlays_on(&self, ti: usize) -> impl Iterator<Item = usize> + '_ {
         (1..self.graph_count).filter(move |&oi| self.overlay_target(oi) == Some(ti))
     }
@@ -892,15 +948,24 @@ fn draw_y_labels(
     gr: Rect,
     v_min: f64,
     v_max: f64,
-    divs: i32,
+    fracs: &[f64],
     right: bool,
     color: Color32,
 ) {
     let gh = gr.height().trunc() as i32;
-    let dec = determine_axis_decimals_for_ticks(v_min, v_max, divs);
-    for i in 0..=divs {
-        let y = gr.bottom() - (gh * i / divs) as f32;
-        let v = v_min + (v_max - v_min) * f64::from(i) / f64::from(divs);
+    let value = |f: f64| {
+        let v = v_min + (v_max - v_min) * f;
+        // 計算誤差で 0 が「-0」にならないようにする
+        if v.abs() < (v_max - v_min).abs() * 1e-9 {
+            0.0
+        } else {
+            v
+        }
+    };
+    let dec = determine_axis_decimals_for_ticks(v_min, v_max, fracs.iter().map(|&f| value(f)));
+    for &f in fracs {
+        let y = gr.bottom() - frac_px(gh, f) as f32;
+        let v = value(f);
         let s = format_axis_number_fixed(v, dec);
         if right {
             let r = Rect::from_min_max(
@@ -1031,10 +1096,13 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     let gw = gr.width().trunc() as i32;
 
     // Y 軸の目盛り線とラベル
-    let y_divs = grid_divs(st.grid_y, gr.height(), AUTO_Y_SPACING);
+    let y_fracs = st.y_fracs(gi, gr);
     let gh = gr.height().trunc() as i32;
-    for i in 1..y_divs {
-        let y = gr.bottom() - (gh * i / y_divs) as f32;
+    for px in y_fracs.iter().map(|&f| frac_px(gh, f)) {
+        if px <= 0 || px >= gh {
+            continue;
+        }
+        let y = gr.bottom() - px as f32;
         c.dotted((gr.left() + 1.0, y), (gr.right() - 1.0, y), theme::grid());
     }
     // 左の目盛りは、自分の線か、左の軸に合わせて重ねた線があるときだけ
@@ -1045,7 +1113,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             gr,
             v_min,
             v_max,
-            y_divs,
+            &y_fracs,
             false,
             theme::axis_label(),
         );
@@ -1078,10 +1146,27 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         let s = format_timestamp_axis(t_min + t_range / 2.0, fmt);
         label_at(c, gr.center().x, &s);
     }
-    for i in (0..=x_divs).filter(|_| x_divs > 0) {
-        let x = gr.left() + (gw * i / x_divs) as f32;
-        let t = t_min + t_range * f64::from(i) / f64::from(x_divs);
-        if i > 0 && i < x_divs {
+    // （位置, 時刻）。「自動」はきりのいい時刻に置き、入らなければ等分にする
+    let nice = if st.grid_x == GRID_AUTO && x_divs > 0 {
+        time_ticks(t_min, t_max, x_divs, label_step_ms(fmt))
+    } else {
+        Vec::new()
+    };
+    let x_ticks: Vec<(f64, f64)> = if nice.len() >= 2 {
+        nice.into_iter()
+            .map(|t| (((t - t_min) / t_range).clamp(0.0, 1.0), t))
+            .collect()
+    } else if x_divs > 0 {
+        even_fracs(x_divs)
+            .map(|f| (f, t_min + t_range * f))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for (i, (f, t)) in x_ticks.into_iter().enumerate() {
+        let px = frac_px(gw, f);
+        let x = gr.left() + px as f32;
+        if px > 0 && px < gw {
             c.dotted((x, gr.top() + 1.0), (x, gr.bottom() - 1.0), theme::grid());
         }
         let s = format_timestamp_axis(t, fmt);
@@ -1091,7 +1176,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         } else {
             (axis_label_w(&s) as i32 * x_divs / gw.max(1) + 1).max(1)
         };
-        if i % step == 0 {
+        if i as i32 % step == 0 {
             label_at(c, x, &s);
         }
     }
@@ -1174,7 +1259,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             // 重ねた線の目盛りがあるときは、その外側の列に出す
             let column = plot_rect(rect).right() - gr.right();
             let at = gr.translate(vec2(column, 0.0));
-            draw_y_labels(c, rect, at, dv.min, dv.max, y_divs, true, theme::diff());
+            draw_y_labels(c, rect, at, dv.min, dv.max, &y_fracs, true, theme::diff());
         }
     }
 
@@ -1404,7 +1489,6 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
     if gr.width() <= 0.0 || gr.height() <= 0.0 {
         return;
     }
-    let y_divs = grid_divs(st.grid_y, gr.height(), AUTO_Y_SPACING);
     // 全部の線で共通の Y 範囲（正規化は線ごとの範囲を使うので持たない）
     let common = match st.overlay_mode {
         OverlayMode::Absolute => st.absolute_scale(ti),
@@ -1437,9 +1521,9 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
     match (st.overlay_mode, common) {
         (OverlayMode::Normalize, _) => {
             let gh = gr.height().trunc() as i32;
-            for i in 0..=y_divs {
-                let y = gr.bottom() - (gh * i / y_divs) as f32;
-                let pct = 100.0 * f64::from(i) / f64::from(y_divs);
+            for f in st.y_fracs(ti, gr) {
+                let y = gr.bottom() - frac_px(gh, f) as f32;
+                let pct = 100.0 * f;
                 let r = Rect::from_min_max(
                     pos2(gr.right() + 4.0, y - 10.0),
                     pos2(rect.right(), y + 10.0),
@@ -1454,7 +1538,16 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
             }
         }
         (OverlayMode::Shared, Some((lo, hi))) => {
-            draw_y_labels(c, rect, gr, lo, hi, y_divs, true, theme::axis_label());
+            draw_y_labels(
+                c,
+                rect,
+                gr,
+                lo,
+                hi,
+                &st.y_fracs(ti, gr),
+                true,
+                theme::axis_label(),
+            );
         }
         _ => {}
     }

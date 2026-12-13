@@ -11,4 +11,5 @@ pub mod parser;
 pub mod scan;
 pub mod stats;
 pub mod text;
+pub mod ticks;
 pub mod time;
