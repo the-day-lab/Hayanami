@@ -20,9 +20,9 @@ pub enum ThemeMode {
 impl ThemeMode {
     /// 選択肢（メニューと表示設定で同じ並び・名前）
     pub const CHOICES: [(ThemeMode, &'static str); 3] = [
+        (ThemeMode::System, "Windowsに合わせる"),
         (ThemeMode::Light, "ライト"),
         (ThemeMode::Dark, "ダーク"),
-        (ThemeMode::System, "Windowsに合わせる"),
     ];
 }
 

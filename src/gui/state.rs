@@ -162,7 +162,7 @@ pub struct DisplaySettings {
 impl Default for DisplaySettings {
     fn default() -> Self {
         Self {
-            theme: super::theme::ThemeMode::Light,
+            theme: super::theme::ThemeMode::System,
             color: ColorPreset::Varied,
             xaxis_format: XAXIS_AUTO.to_string(),
             wheel_normal: 20,

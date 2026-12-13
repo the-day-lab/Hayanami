@@ -478,7 +478,7 @@ impl App {
             ui,
             at(c1, y, col3_w, BTN_H),
             "表示設定",
-            "グラフの色、時刻の書式、画面の明るさなどを変える",
+            "グラフの色、時刻の書式、テーマなどを変える",
         ) {
             self.modal = Some(Modal::display_settings(&self.settings));
         }

@@ -826,7 +826,7 @@ impl App {
                 }
             });
             ui.menu_button("表示(V)", |ui| {
-                ui.menu_button("画面の明るさ", |ui| {
+                ui.menu_button("テーマ", |ui| {
                     for (mode, text) in ThemeMode::CHOICES {
                         if ui.radio(self.settings.theme == mode, text).clicked() {
                             ui.close();

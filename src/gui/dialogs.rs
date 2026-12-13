@@ -521,7 +521,7 @@ impl App {
                     .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(10.0))
                     .show(ui, |ui| {
                         let w = ui.available_width();
-                        ui.label("画面の明るさ");
+                        ui.label("テーマ");
                         ui.horizontal(|ui| {
                             for (mode, text) in ThemeMode::CHOICES {
                                 if ui.radio(self.settings.theme == mode, text).clicked() {
