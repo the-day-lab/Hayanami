@@ -23,6 +23,8 @@ ttf-parser = "0.25"
 rfd = { version = "0.15", default-features = false }
 # デスクトップのフォルダ（保存先）
 dirs = "6"
+# 画像の PNG 保存（arboard が使っているのと同じ版）
+png = "0.18"
 # 現地時刻（保存ファイル名・統計の日時）
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # CP932（Shift-JIS）のファイルの読み込み・CSV/TSV の書き出し

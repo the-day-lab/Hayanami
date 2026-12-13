@@ -791,12 +791,13 @@ impl App {
         // 出力ボタン
         {
             let eg = 4.0;
-            let (csv_w, tsv_w, bmp_w) = (120.0, 120.0, 80.0);
-            let clip_w = bw - csv_w - tsv_w - bmp_w - eg * 3.0;
+            let (csv_w, tsv_w, bmp_w, png_w) = (96.0, 96.0, 66.0, 66.0);
+            let clip_w = bw - csv_w - tsv_w - bmp_w - png_w - eg * 4.0;
             let csv_x = bx;
             let tsv_x = csv_x + csv_w + eg;
             let bmp_x = tsv_x + tsv_w + eg;
-            let clip_x = bmp_x + bmp_w + eg;
+            let png_x = bmp_x + bmp_w + eg;
+            let clip_x = png_x + png_w + eg;
             if button(
                 ui,
                 at(csv_x, y, csv_w, BTN_H),
@@ -829,6 +830,17 @@ impl App {
                 ),
             ) {
                 self.request_capture(CaptureTarget::Main, CaptureAction::Bmp, self.graph_area);
+            }
+            if button(
+                ui,
+                at(png_x, y, png_w, BTN_H),
+                tr!("PNG保存", "Save PNG"),
+                tr!(
+                    "グラフの画像をデスクトップに保存（BMPより小さい）",
+                    "Saves an image of the graphs to the Desktop (smaller than BMP)"
+                ),
+            ) {
+                self.request_capture(CaptureTarget::Main, CaptureAction::Png, self.graph_area);
             }
             if button(
                 ui,
@@ -924,6 +936,18 @@ impl App {
             ),
         ) {
             self.request_capture(CaptureTarget::Main, CaptureAction::Bmp, self.graph_area);
+        }
+        y += BTN_H + 4.0;
+        if button(
+            ui,
+            at(y),
+            "PNG",
+            tr!(
+                "グラフの画像をデスクトップに保存",
+                "Saves an image of the graphs to the Desktop"
+            ),
+        ) {
+            self.request_capture(CaptureTarget::Main, CaptureAction::Png, self.graph_area);
         }
         y += BTN_H + 4.0;
         if button(

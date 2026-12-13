@@ -1,4 +1,4 @@
-//! 画像ファイルの書き出し（24bit BMP・画像 1 枚だけの最小 PDF）
+//! 画像ファイルの書き出し（24bit BMP・PNG・画像 1 枚だけの最小 PDF）
 
 /// RGB の画像（上の行から、1 画素 3 バイト）
 #[derive(Debug, Clone)]
@@ -31,6 +31,20 @@ pub fn encode_bmp(img: &RgbImage) -> Vec<u8> {
     out.extend_from_slice(&0u32.to_le_bytes());
     out.extend_from_slice(&dib_pixels(img));
     out
+}
+
+/// 24bit PNG のバイト列。大きすぎる画像などで作れないときは None
+pub fn encode_png(img: &RgbImage) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let w = u32::try_from(img.width).ok()?;
+    let h = u32::try_from(img.height).ok()?;
+    let mut enc = png::Encoder::new(&mut out, w, h);
+    enc.set_color(png::ColorType::Rgb);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().ok()?;
+    writer.write_image_data(&img.rgb).ok()?;
+    writer.finish().ok()?;
+    Some(out)
 }
 
 /// BMP の画素部分（BITMAPINFOHEADER の後ろに続く）
@@ -122,6 +136,14 @@ mod tests {
         // 下の行が先頭、BGR 順
         assert_eq!(&bmp[54..57], &[3, 2, 1]);
         assert_eq!(&bmp[66..69], &[0, 0, 255]);
+        let png = encode_png(&img).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut back = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut back).unwrap();
+        assert_eq!(back, img.rgb);
         let pdf = encode_pdf(&img);
         assert!(pdf.starts_with(b"%PDF-1.4\n"));
         assert!(pdf.ends_with(b"%%EOF\n"));

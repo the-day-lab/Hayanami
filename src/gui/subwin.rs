@@ -401,10 +401,10 @@ impl App {
             }
         });
         if let Some(action) = capture {
-            if action == CaptureAction::Bmp && w.plot_rect.width() < 1.0 {
+            if action != CaptureAction::Clipboard && w.plot_rect.width() < 1.0 {
                 platform::warn(tr!(
-                    "BMPファイルの保存に失敗しました。",
-                    "Failed to save the BMP file."
+                    "画像ファイルの保存に失敗しました。",
+                    "Failed to save the image file."
                 ));
             } else {
                 self.request_capture(CaptureTarget::Sub(w.kind), action, w.plot_rect);
@@ -566,7 +566,7 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
     ui.label(range_label(w));
     ui.label(info_label(w));
     ui.horizontal(|ui| {
-        let bw = ((width - 4.0 * 3.0) / 4.0).trunc();
+        let bw = ((width - 4.0 * 4.0) / 5.0).trunc();
         ui.spacing_mut().item_spacing.x = 4.0;
         if ui
             .add_sized([bw, 24.0], egui::Button::new(tr!("CSV保存", "Save CSV")))
@@ -585,6 +585,12 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
             .clicked()
         {
             *capture = Some(CaptureAction::Bmp);
+        }
+        if ui
+            .add_sized([bw, 24.0], egui::Button::new(tr!("PNG保存", "Save PNG")))
+            .clicked()
+        {
+            *capture = Some(CaptureAction::Png);
         }
         if ui
             .add_sized(

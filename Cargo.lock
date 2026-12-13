@@ -912,6 +912,7 @@ dependencies = [
  "egui",
  "embed-resource",
  "encoding_rs",
+ "png",
  "raw-window-handle",
  "rfd",
  "ttf-parser",

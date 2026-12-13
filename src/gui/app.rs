@@ -42,6 +42,7 @@ pub struct ResizeDrag {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureAction {
     Bmp,
+    Png,
     Pdf,
     Clipboard,
 }
@@ -859,6 +860,16 @@ impl App {
                     "Failed to save the BMP file."
                 ),
             ),
+            CaptureAction::Png => {
+                let failed = tr!(
+                    "PNGファイルの保存に失敗しました。",
+                    "Failed to save the PNG file."
+                );
+                match hayanami::core::image::encode_png(&rgb) {
+                    Some(bytes) => save("png", bytes, failed),
+                    None => platform::warn(failed),
+                }
+            }
             CaptureAction::Pdf => save(
                 "pdf",
                 hayanami::core::image::encode_pdf(&rgb),
@@ -1093,6 +1104,13 @@ impl App {
                 {
                     ui.close();
                     self.request_capture(CaptureTarget::Main, CaptureAction::Bmp, self.graph_area);
+                }
+                if ui
+                    .button(tr!("PNG形式で保存(N)", "Save as PNG (N)"))
+                    .clicked()
+                {
+                    ui.close();
+                    self.request_capture(CaptureTarget::Main, CaptureAction::Png, self.graph_area);
                 }
                 if ui
                     .button(tr!("PDF形式で保存(P)", "Save as PDF (P)"))
