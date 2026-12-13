@@ -59,6 +59,76 @@ fn dialog(
 /// 時間ずらしの入力欄（ソースごと。単位は秒、行番号のデータは行）
 pub struct ShiftDlg {
     rows: Vec<(u64, String)>,
+    /// 時差で入力するときの対象（None はすべて）と、データの時差・表示する時差（分）
+    zone_target: Option<u64>,
+    zone_from: i32,
+    zone_to: i32,
+}
+
+/// 時差の選択肢（UTC との差を分で表した値と、主な地域）
+fn zones() -> [(i32, &'static str); 19] {
+    [
+        (-600, tr!("ハワイ", "Hawaii")),
+        (-480, tr!("米国西部（標準時）", "US Pacific (standard)")),
+        (-420, tr!("米国西部（夏時間）", "US Pacific (daylight)")),
+        (-360, tr!("米国中部（標準時）", "US Central (standard)")),
+        (-300, tr!("米国東部（標準時）", "US Eastern (standard)")),
+        (-240, tr!("米国東部（夏時間）", "US Eastern (daylight)")),
+        (-180, tr!("ブラジル", "Brazil")),
+        (0, tr!("協定世界時・英国（標準時）", "UTC / UK (standard)")),
+        (
+            60,
+            tr!(
+                "中欧（標準時）・英国（夏時間）",
+                "Central Europe / UK summer"
+            ),
+        ),
+        (120, tr!("中欧（夏時間）", "Central Europe summer")),
+        (240, tr!("ドバイ", "Dubai")),
+        (330, tr!("インド", "India")),
+        (420, tr!("タイ・ベトナム", "Thailand / Vietnam")),
+        (
+            480,
+            tr!("中国・台湾・シンガポール", "China / Taiwan / Singapore"),
+        ),
+        (540, tr!("日本・韓国", "Japan / Korea")),
+        (600, tr!("豪州東部（標準時）", "Australia East (standard)")),
+        (660, tr!("豪州東部（夏時間）", "Australia East (daylight)")),
+        (
+            720,
+            tr!("ニュージーランド（標準時）", "New Zealand (standard)"),
+        ),
+        (
+            780,
+            tr!("ニュージーランド（夏時間）", "New Zealand (daylight)"),
+        ),
+    ]
+}
+
+/// 「UTC+09:00」の形
+fn utc_text(minutes: i32) -> String {
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let m = minutes.abs();
+    format!("UTC{sign}{:02}:{:02}", m / 60, m % 60)
+}
+
+fn zone_label(minutes: i32) -> String {
+    match zones().iter().find(|z| z.0 == minutes) {
+        Some((_, name)) => format!("{} {name}", utc_text(minutes)),
+        None => utc_text(minutes),
+    }
+}
+
+fn zone_combo(ui: &mut Ui, id: &str, value: &mut i32) {
+    egui::ComboBox::from_id_salt(id)
+        .width(300.0)
+        .height(280.0)
+        .selected_text(zone_label(*value))
+        .show_ui(ui, |ui| {
+            for (minutes, _) in zones() {
+                ui.selectable_value(value, minutes, zone_label(minutes));
+            }
+        });
 }
 
 /// 秒（行）の欄の表示
@@ -70,6 +140,9 @@ fn offset_text(ms: f64) -> String {
 impl Modal {
     pub fn time_shift(sources: &[Source]) -> Self {
         Modal::Shift(ShiftDlg {
+            zone_target: None,
+            zone_from: 0,
+            zone_to: 540,
             rows: sources
                 .iter()
                 .map(|s| (s.id, offset_text(s.offset_ms)))
@@ -80,12 +153,12 @@ impl Modal {
 
 impl App {
     pub(super) fn shift_ui(&mut self, ctx: &egui::Context, s: &mut ShiftDlg) -> bool {
-        dialog(ctx, "time_shift", t_shift(), (460.0, 330.0), |ui| {
+        dialog(ctx, "time_shift", t_shift(), (460.0, 440.0), |ui| {
             ui.label(tr!(
                 "ずらす量（秒。＋で後ろへ。行番号のデータは行数）",
                 "Offset (seconds, + moves later; rows for row-number data)"
             ));
-            ScrollArea::vertical().max_height(190.0).show(ui, |ui| {
+            ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
                 egui::Grid::new("shift_rows").num_columns(2).show(ui, |ui| {
                     for (id, text) in &mut s.rows {
                         let Some(i) = self.sources.iter().position(|x| x.id == *id) else {
@@ -121,7 +194,9 @@ impl App {
                     apply = true;
                 }
             });
-            ui.add_space(4.0);
+            ui.separator();
+            apply |= self.zone_ui(ui, s);
+            ui.separator();
             let was_sync = self.sync_time;
             ui.checkbox(
                 &mut self.sync_time,
@@ -144,6 +219,62 @@ impl App {
             }
             keep
         })
+    }
+
+    /// 時差を選んで、ずらす量の欄へ入れる。入れたら true
+    fn zone_ui(&self, ui: &mut Ui, s: &mut ShiftDlg) -> bool {
+        ui.label(tr!(
+            "時差で入力（行番号のデータは対象外）",
+            "Set from time zones (row-number data is skipped)"
+        ));
+        let target_name = |id: u64| {
+            let i = self.sources.iter().position(|x| x.id == id);
+            i.map(|i| source_label(&self.sources, i))
+        };
+        let mut pressed = false;
+        egui::Grid::new("zone_rows").num_columns(2).show(ui, |ui| {
+            ui.label(tr!("対象", "Data"));
+            egui::ComboBox::from_id_salt("zone_target")
+                .width(300.0)
+                .truncate()
+                .selected_text(
+                    s.zone_target
+                        .and_then(target_name)
+                        .unwrap_or_else(|| tr!("すべてのデータ", "All data").to_string()),
+                )
+                .show_ui(ui, |ui| {
+                    let all = tr!("すべてのデータ", "All data");
+                    ui.selectable_value(&mut s.zone_target, None, all);
+                    for (id, _) in &s.rows {
+                        if let Some(name) = target_name(*id) {
+                            ui.selectable_value(&mut s.zone_target, Some(*id), name);
+                        }
+                    }
+                });
+            ui.end_row();
+            ui.label(tr!("データの時差", "Data is in"));
+            zone_combo(ui, "zone_from", &mut s.zone_from);
+            ui.end_row();
+            ui.label(tr!("表示する時差", "Show in"));
+            zone_combo(ui, "zone_to", &mut s.zone_to);
+            ui.end_row();
+        });
+        if ui.button(tr!("時差を反映", "Apply time zones")).clicked() {
+            let ms = f64::from(s.zone_to - s.zone_from) * 60_000.0;
+            for (id, text) in &mut s.rows {
+                let row_data = self
+                    .sources
+                    .iter()
+                    .find(|x| x.id == *id)
+                    .and_then(|x| x.data.as_ref())
+                    .is_none_or(|d| d.is_row_axis());
+                if !row_data && s.zone_target.is_none_or(|t| t == *id) {
+                    *text = offset_text(ms);
+                    pressed = true;
+                }
+            }
+        }
+        pressed
     }
 
     /// 先頭の時刻を、一覧のいちばん上のソースにそろえる量を欄へ入れる（横軸の種類が違うものは変えない）
