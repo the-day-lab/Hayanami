@@ -1613,9 +1613,11 @@ pub fn tooltip_text(
 ) -> Option<String> {
     let gi = graph_index_at(area, mouse, st.graphs, st.graph_count);
     let row = row_rect(area, gi, st.graphs, st.graph_count);
-    let plot_left = st.plot_of(gi, row).left();
-    let plot_w = st.plot_of(gi, row).width().trunc();
-    if plot_w <= 0.0 || area.height() <= 0.0 {
+    let plot = st.plot_of(gi, row);
+    let plot_left = plot.left();
+    let plot_w = plot.width().trunc();
+    // 枠の外は、データの範囲にない時刻になるので出さない
+    if plot_w <= 0.0 || area.height() <= 0.0 || !plot.contains(mouse) {
         return None;
     }
     let rel_x = (mouse.x - plot_left).trunc();
@@ -1966,6 +1968,16 @@ mod tests {
         let tip = tooltip_text(&st, area, mouse, None).unwrap();
         let want = format!("時刻: {}", format_timestamp_ms(t0 + hour / 2.0));
         assert!(tip.starts_with(&want), "{tip}");
+        // 枠の外（目盛りの余白）は、データの範囲外の時刻になるので出さない
+        let gr = st.plot_of(0, row_rect(area, 0, &graphs, 1));
+        for p in [
+            pos2(gr.left() - 10.0, mouse.y),
+            pos2(gr.right() + 2.0, mouse.y),
+            pos2(mouse.x, gr.top() - 2.0),
+            pos2(mouse.x, gr.bottom() + 2.0),
+        ] {
+            assert_eq!(tooltip_text(&st, area, p, None), None, "{p:?}");
+        }
     }
 
     fn state<'a>(

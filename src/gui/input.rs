@@ -750,7 +750,10 @@ impl App {
             } else {
                 let gi = self.graph_at(p);
                 let pw = self.plot_width(gi);
-                if let Some((a, b)) = self.draw_state().range_with_fallback(gi)
+                // 枠の外で押しても基準点は置かない（データの範囲にない時刻になるため）
+                let st = self.draw_state();
+                if let Some((a, b)) = st.range_with_fallback(gi)
+                    && st.plot_of(gi, self.row_of(gi)).contains(p)
                     && pw > 0.0
                 {
                     let rel = (p.x - plot_rect(self.row_of(gi)).left()).trunc();
