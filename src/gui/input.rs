@@ -551,6 +551,7 @@ impl App {
             }
         }
         self.x_axis_menu(ui, gi);
+        self.all_x_axis_menu(ui);
         ui.separator();
         if ui
             .button(tr!("全体を表示 (Home)", "Show All (Home)"))
@@ -583,7 +584,8 @@ impl App {
             return;
         };
         let (data, allowed) = (data.clone(), st.xy_allowed(gi));
-        let x_col = &mut self.graphs[gi].x_col;
+        let g = &mut self.graphs[gi];
+        let (x_col, line) = (&mut g.x_col, &mut g.xy_line);
         let title = tr!(
             format!("グラフ{} の横軸", gi + 1),
             format!("X axis (Graph {})", gi + 1)
@@ -598,6 +600,8 @@ impl App {
                         for (c, name) in data.names.iter().enumerate() {
                             chosen |= ui.radio_value(x_col, Some(c), name).clicked();
                         }
+                        ui.separator();
+                        chosen |= ui.checkbox(line, t_xy_line()).changed();
                         if chosen {
                             ui.close();
                         }
@@ -609,6 +613,91 @@ impl App {
             "重ね表示中のグラフは、時刻の横軸だけです",
             "Merged graphs always use the time axis"
         ));
+    }
+
+    /// 全グラフの横軸をまとめて変える。列は名前で対応づける
+    pub(super) fn all_x_axis_menu(&mut self, ui: &mut Ui) {
+        let st = self.draw_state();
+        // 表示中のデータの列名（重複なし）と、今の横軸が全部同じならその値
+        let mut names: Vec<String> = Vec::new();
+        let mut current: Option<Option<Option<String>>> = None;
+        for (gi, g) in self.graphs.iter().enumerate().take(self.graph_count) {
+            let Some(d) = st.data_of(gi) else {
+                continue;
+            };
+            for n in &d.names {
+                if !names.contains(n) {
+                    names.push(n.clone());
+                }
+            }
+            if st.xy_allowed(gi) {
+                let x = g.x_col.and_then(|c| d.names.get(c).cloned());
+                current = match current {
+                    None => Some(Some(x)),
+                    Some(Some(first)) if first == x => Some(Some(x)),
+                    _ => Some(None),
+                };
+            }
+        }
+        if names.is_empty() {
+            return;
+        }
+        let current = current.flatten();
+        let mut line = self.graphs[..self.graph_count].iter().all(|g| g.xy_line);
+        ui.menu_button(
+            tr!("すべてのグラフの横軸", "X axis (all graphs)"),
+            |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        let time = tr!("時刻（標準）", "Time (default)");
+                        if ui.radio(current == Some(None), time).clicked() {
+                            ui.close();
+                            self.set_all_x_axis(None);
+                        }
+                        for name in &names {
+                            let on = current.as_ref().is_some_and(|c| c.as_ref() == Some(name));
+                            if ui.radio(on, name).clicked() {
+                                ui.close();
+                                self.set_all_x_axis(Some(name));
+                            }
+                        }
+                        ui.separator();
+                        if ui.checkbox(&mut line, t_xy_line()).changed() {
+                            ui.close();
+                            for g in &mut self.graphs {
+                                g.xy_line = line;
+                            }
+                        }
+                    });
+            },
+        );
+    }
+
+    /// 全グラフの横軸を name の列（None は時刻）にする。重ね表示中のグラフと、
+    /// その列がないデータのグラフは変えない
+    fn set_all_x_axis(&mut self, name: Option<&str>) {
+        let mut missing = 0;
+        for gi in 0..self.graph_count {
+            let st = self.draw_state();
+            if !st.xy_allowed(gi) {
+                continue;
+            }
+            let found = st
+                .data_of(gi)
+                .and_then(|d| d.names.iter().position(|n| Some(n.as_str()) == name));
+            if name.is_some() && found.is_none() {
+                missing += usize::from(st.data_of(gi).is_some());
+                continue;
+            }
+            self.graphs[gi].x_col = found;
+        }
+        if missing > 0 {
+            self.status = tr!(
+                format!("{missing} 個のグラフには同じ名前の列がないため、横軸を変えていません"),
+                format!("{missing} graphs have no column with that name and were not changed")
+            );
+        }
     }
 
     /// グラフ領域（描画と操作）
@@ -981,6 +1070,10 @@ impl App {
             }
         }
     }
+}
+
+fn t_xy_line() -> &'static str {
+    tr!("点を線でつなぐ（XY表示）", "Connect points (XY view)")
 }
 
 #[cfg(test)]

@@ -1581,30 +1581,53 @@ fn draw_xy(
     let log = st.graphs[gi].log_y;
     let (y_lo, y_hi) = (scaled(v_min, log), scaled(v_max, log));
     let gh = gr.height().trunc();
+    // 点が多くて線にできなかったときは、見出しに書き添える
+    let mut too_many_lines = false;
     if y_hi > y_lo {
-        // 同じ画素に重なる点は 1 回だけ打つ（点が多くても描く量が画面の大きさで収まる）
-        let columns = (gw / XY_DOT) as usize + 1;
-        let rows = (gh / XY_DOT) as usize + 1;
-        let mut dots = vec![false; columns * rows];
         let (a, b) = st.effective_range(gi).unwrap_or((0.0, 0.0));
-        for i in data.lower_bound(a)..data.upper_bound(b) {
+        let rows = data.lower_bound(a)..data.upper_bound(b);
+        // 画面上の位置。欠損値は None
+        let point = |i: usize| {
             let fx = (data.cols[x][i] - lo) / (hi - lo);
             let fy = (scaled(data.cols[y][i], log) - y_lo) / (y_hi - y_lo);
-            // 欠損値（NaN）もここで外れる
-            if (0.0..=1.0).contains(&fx) && (0.0..=1.0).contains(&fy) {
-                let cx = (fx as f32 * gw / XY_DOT) as usize;
-                let cy = (fy as f32 * gh / XY_DOT) as usize;
-                dots[cy * columns + cx] = true;
-            }
-        }
+            (fx.is_finite() && fy.is_finite())
+                .then(|| pos2(gr.left() + fx as f32 * gw, gr.bottom() - fy as f32 * gh))
+        };
         let color = graph_line_color(st.settings, st.graphs[gi].color);
-        for (n, _) in dots.iter().enumerate().filter(|(_, on)| **on) {
-            let center = pos2(
-                gr.left() + (n % columns) as f32 * XY_DOT,
-                gr.bottom() - (n / columns) as f32 * XY_DOT,
-            );
-            let dot = Rect::from_center_size(center, vec2(XY_DOT, XY_DOT));
-            c.fill(dot.intersect(gr), color);
+        let paths = st.graphs[gi].xy_line.then(|| {
+            // 線が多すぎるときは、まとめる区画を粗くしてみる
+            [1.0, 2.0, 4.0].into_iter().find_map(|coarse| {
+                let points = rows
+                    .clone()
+                    .map(point)
+                    .filter(|p| p.is_some() || st.settings.break_gaps);
+                let cell = XY_DOT * coarse;
+                xy_paths(points, cell, (gr.top(), gr.bottom()), XY_MAX_SEGMENTS)
+            })
+        });
+        if let Some(Some(paths)) = paths {
+            for path in paths {
+                c.polyline(path, color);
+            }
+        } else {
+            too_many_lines = paths.is_some();
+            // 同じ画素に重なる点は 1 回だけ打つ（点が多くても描く量が画面の大きさで収まる）
+            let columns = (gw / XY_DOT) as usize + 1;
+            let lines = (gh / XY_DOT) as usize + 1;
+            let mut dots = vec![false; columns * lines];
+            for p in rows.filter_map(point).filter(|&p| gr.contains(p)) {
+                let cx = ((p.x - gr.left()) / XY_DOT) as usize;
+                let cy = ((gr.bottom() - p.y) / XY_DOT) as usize;
+                dots[cy.min(lines - 1) * columns + cx.min(columns - 1)] = true;
+            }
+            for (n, _) in dots.iter().enumerate().filter(|(_, on)| **on) {
+                let center = pos2(
+                    gr.left() + (n % columns) as f32 * XY_DOT,
+                    gr.bottom() - (n / columns) as f32 * XY_DOT,
+                );
+                let dot = Rect::from_center_size(center, vec2(XY_DOT, XY_DOT));
+                c.fill(dot.intersect(gr), color);
+            }
         }
     }
 
@@ -1617,7 +1640,7 @@ fn draw_xy(
     }
 
     let lr = legend_area(rect, gr);
-    let label = tr!(
+    let mut label = tr!(
         format!(
             "グラフ{}  {}（横軸: {}）",
             gi + 1,
@@ -1626,6 +1649,9 @@ fn draw_xy(
         ),
         format!("Graph {}  {} (X: {})", gi + 1, data.names[y], data.names[x])
     );
+    if too_many_lines {
+        label += tr!(" 点が多いため線なし", " too many points for lines");
+    }
     let label = fit_label(&label, lr.width(), |s| c.text_width(s, ui_font()));
     c.text_in(lr, Align2::LEFT_CENTER, &label, ui_font(), theme::label());
     let left = lr.left() + c.text_width(&label, ui_font()) + 10.0;
@@ -1638,7 +1664,50 @@ fn draw_xy(
 
 /// XY 表示の点の大きさと、横軸の目盛りを「自動」にするときの区切りの最小幅
 const XY_DOT: f32 = 2.0;
+/// XY 表示で引く線の本数の上限
+const XY_MAX_SEGMENTS: usize = 50_000;
 const XY_X_SPACING: f32 = 90.0;
+
+/// XY 表示で点を順につなぐ折れ線。同じ区画（cell 四方）に続く点はまとめ、同じ区画どうしを
+/// 結ぶ線は 1 回だけ引く。None の点で線を切り、上下の枠の外は切り取る。
+/// 線が limit 本を超えるときは None
+fn xy_paths(
+    points: impl Iterator<Item = Option<Pos2>>,
+    cell: f32,
+    (top, bottom): (f32, f32),
+    limit: usize,
+) -> Option<Vec<Vec<Pos2>>> {
+    let cell_of = |p: Pos2| ((p.x / cell).floor() as i32, (p.y / cell).floor() as i32);
+    let mut drawn = std::collections::HashSet::new();
+    let mut paths: Vec<Vec<Pos2>> = Vec::new();
+    let mut last: Option<Pos2> = None;
+    for p in points {
+        let (Some(a), Some(b)) = (last, p) else {
+            last = p;
+            continue;
+        };
+        let (ca, cb) = (cell_of(a), cell_of(b));
+        if ca == cb {
+            continue;
+        }
+        last = p;
+        if !drawn.insert((ca.min(cb), ca.max(cb))) {
+            continue;
+        }
+        if drawn.len() > limit {
+            return None;
+        }
+        let Some((from, to)) = clip_y((a.x, a.y), (b.x, b.y), top, bottom) else {
+            continue;
+        };
+        let (from, to) = (pos2(from.0, from.1), pos2(to.0, to.1));
+        match paths.last_mut() {
+            Some(path) if path.last() == Some(&from) => path.push(to),
+            _ => paths.push(vec![from, to]),
+        }
+    }
+    Some(paths)
+}
 
 /// 見出しの置き場所。波形と重ならないよう、プロット領域の上の余白に置く
 fn legend_area(row: Rect, gr: Rect) -> Rect {
@@ -2460,6 +2529,37 @@ mod tests {
         // 列がなくなったときは時刻の横軸
         graphs[0].x_col = Some(99);
         assert!(state(&sources, &graphs, &settings).xy(0).is_none());
+    }
+
+    #[test]
+    fn xy_points_are_joined_in_order() {
+        let at = |x: f32, y: f32| Some(pos2(x, y));
+        let run = |points: &[Option<Pos2>], limit| {
+            xy_paths(points.iter().copied(), 2.0, (0.0, 100.0), limit)
+        };
+        // 同じ区画の点はまとめ、欠けた点で線を切る
+        let got = run(
+            &[
+                at(0.0, 0.0),
+                at(0.5, 0.5),
+                at(10.0, 0.0),
+                None,
+                at(20.0, 0.0),
+                at(30.0, 0.0),
+            ],
+            10,
+        )
+        .unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0], vec![pos2(0.0, 0.0), pos2(10.0, 0.0)]);
+        // 往復して同じ所を通る線は 1 回だけ
+        let back = [at(0.0, 0.0), at(10.0, 0.0), at(0.0, 0.0), at(10.0, 0.0)];
+        assert_eq!(run(&back, 1).unwrap().len(), 1);
+        // 枠の外は切り取る
+        let out = run(&[at(0.0, 50.0), at(10.0, 150.0)], 10).unwrap();
+        assert_eq!(out[0], vec![pos2(0.0, 50.0), pos2(5.0, 100.0)]);
+        // 多すぎるときは引かない
+        assert!(run(&[at(0.0, 0.0), at(10.0, 0.0), at(20.0, 0.0)], 1).is_none());
     }
 
     #[test]

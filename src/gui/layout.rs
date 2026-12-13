@@ -96,6 +96,7 @@ impl Layout {
             put("outlier", flag(s.outlier));
             put("color", &s.color.to_string());
             put("log_y", flag(s.log_y));
+            put("xy_line", flag(s.xy_line));
             put("th_upper", &one_line(&s.th_upper_text));
             put("th_lower", &one_line(&s.th_lower_text));
             put("movavg", &one_line(&s.movavg_text));
@@ -212,6 +213,7 @@ impl Layout {
                         "side" => s.column = number().unwrap_or(0).min(MAX_GRAPHS - 1),
                         "outlier" => s.outlier = on,
                         "log_y" => s.log_y = on,
+                        "xy_line" => s.xy_line = on,
                         "color" => s.color = number().unwrap_or(0).min(MAX_GRAPHS - 1),
                         "th_upper" => s.th_upper_text = value.into(),
                         "th_lower" => s.th_lower_text = value.into(),

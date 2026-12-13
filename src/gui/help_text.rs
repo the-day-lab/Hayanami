@@ -258,6 +258,10 @@ const USAGE_JA: &str = concat!(
     "  合わせて時間帯が変わります。横軸の範囲は列全体で固定です。\n",
     "  XY 表示の上では、拡大・移動・目印・範囲の統計はできません。移動平均と差分は描きません。\n",
     "  CSV/TSV の保存は、時刻と縦軸の列です。重ね表示中のグラフでは選べません。\n",
+    "・「すべてのグラフの横軸」（右クリックか「表示」メニュー）で、まとめて切り替えられます。\n",
+    "  列は名前で対応づけ、同じ名前の列がないグラフは変えません。グラフごとの指定もできます。\n",
+    "・「点を線でつなぐ」で、XY 表示の点を時刻の順に線でつなぎます。点が多すぎて線に\n",
+    "  できないときは点のまま表示し、見出しに書き添えます。\n",
 );
 
 /// 「特徴」タブ
@@ -546,6 +550,10 @@ const USAGE_EN: &str = r#"
   On an XY graph you cannot zoom, pan, add marks or take range statistics, and the moving
   average and difference are not drawn. CSV/TSV output is time and the Y column.
   Not available on merged graphs.
+- "X axis (all graphs)" (right-click or the View menu) switches them together. Columns are
+  matched by name; graphs without that name are left as they are.
+- "Connect points" joins the XY points in time order. When there are too many points for
+  lines, dots are shown and the title says so.
 "#;
 
 const FEATURES_EN: &str = r#"

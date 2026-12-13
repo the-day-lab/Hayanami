@@ -1474,6 +1474,7 @@ impl App {
                         );
                     }
                 });
+                self.all_x_axis_menu(ui);
                 if ui.button(tr!("スケールリセット", "Reset Scale")).clicked() {
                     ui.close();
                     self.reset_view();
