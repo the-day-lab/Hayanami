@@ -34,6 +34,8 @@ pub struct Layout {
     pub diff_a: usize,
     pub diff_b: usize,
     pub graphs: Vec<LayoutGraph>,
+    /// 演算列（ファイル名, 列名, 式）
+    pub derived: Vec<(String, String, String)>,
 }
 
 /// 値を 1 行に収める
@@ -93,6 +95,12 @@ impl Layout {
             put("ymin", &one_line(&s.ymin_text));
             put("ymax", &one_line(&s.ymax_text));
         }
+        for (file, name, formula) in &self.derived {
+            out.push("[derived]".into());
+            out.push(format!("file={}", one_line(file)));
+            out.push(format!("name={}", one_line(name)));
+            out.push(format!("formula={}", one_line(formula)));
+        }
         out.push(String::new());
         out.join("\r\n")
     }
@@ -108,8 +116,16 @@ impl Layout {
             diff_b: 1,
             ..Layout::default()
         };
+        // [derived] の節を読んでいる間は真
+        let mut in_derived = false;
         for line in lines {
+            if line == "[derived]" {
+                in_derived = true;
+                out.derived.push(Default::default());
+                continue;
+            }
             if line == "[graph]" {
+                in_derived = false;
                 if out.graphs.len() < MAX_GRAPHS {
                     out.graphs.push(LayoutGraph::default());
                 }
@@ -120,6 +136,17 @@ impl Layout {
             };
             let number = || value.parse::<usize>().ok();
             let on = value == "1";
+            if in_derived {
+                if let Some((file, name, formula)) = out.derived.last_mut() {
+                    match key {
+                        "file" => *file = value.into(),
+                        "name" => *name = value.into(),
+                        "formula" => *formula = value.into(),
+                        _ => {}
+                    }
+                }
+                continue;
+            }
             match out.graphs.last_mut() {
                 None => match key {
                     "graph_count" => {
@@ -233,6 +260,7 @@ mod tests {
                 source: Some((1, "a=b.csv".into())),
                 column: Some("temp [C] ".into()),
             }],
+            derived: vec![("x.csv".into(), "p".into(), "[v]*2".into())],
             ..Layout::default()
         };
         let text = layout.to_text();

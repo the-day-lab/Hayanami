@@ -1,4 +1,4 @@
-//! 追加の道具のダイアログ（時間ずらし・表示範囲の指定）
+//! 追加の道具のダイアログ（時間ずらし・表示範囲の指定・演算列）
 
 use super::app::App;
 use super::dialogs::{Modal, dialog_builder};
@@ -14,6 +14,10 @@ pub fn t_shift() -> &'static str {
 
 pub fn t_range() -> &'static str {
     tr!("表示範囲の指定", "Go to Time Range")
+}
+
+pub fn t_derived() -> &'static str {
+    tr!("演算列の追加", "Add Calculated Column")
 }
 
 /// ダイアログを 1 枚出す。閉じるボタン（×）か Esc で false
@@ -317,5 +321,107 @@ impl App {
             self.graphs[gi].set_view(a, b);
         }
         !done.is_empty()
+    }
+}
+
+/// 演算列の入力欄
+#[derive(Default)]
+pub struct DerivedDlg {
+    source: usize,
+    formula: String,
+    name: String,
+    /// 直前の追加の結果（成功なら真）
+    message: Option<(bool, String)>,
+}
+
+impl Modal {
+    pub fn derived_column() -> Self {
+        Modal::Derived(DerivedDlg::default())
+    }
+}
+
+impl App {
+    pub(super) fn derived_ui(&mut self, ctx: &egui::Context, s: &mut DerivedDlg) -> bool {
+        dialog(ctx, "derived_column", t_derived(), (480.0, 280.0), |ui| {
+            s.source = s.source.min(self.sources.len().saturating_sub(1));
+            let data = self.sources.get(s.source).and_then(|x| x.data.clone());
+            egui::Grid::new("derived_rows")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label(tr!("データ", "Data"));
+                    egui::ComboBox::from_id_salt("derived_source")
+                        .width(340.0)
+                        .truncate()
+                        .selected_text(source_label(&self.sources, s.source))
+                        .show_ui(ui, |ui| {
+                            for i in 0..self.sources.len() {
+                                let name = source_label(&self.sources, i);
+                                ui.selectable_value(&mut s.source, i, name);
+                            }
+                        });
+                    ui.end_row();
+                    ui.label(tr!("列を式へ", "Insert column"));
+                    egui::ComboBox::from_id_salt("derived_insert")
+                        .width(340.0)
+                        .selected_text(tr!("（選ぶと式の末尾に入る）", "(appends to the formula)"))
+                        .show_ui(ui, |ui| {
+                            for name in data.iter().flat_map(|d| &d.names) {
+                                if ui.selectable_label(false, name).clicked() {
+                                    s.formula.push_str(&format!("[{name}]"));
+                                }
+                            }
+                        });
+                    ui.end_row();
+                    ui.label(tr!("式", "Formula"));
+                    ui.add(TextEdit::singleline(&mut s.formula).desired_width(340.0));
+                    ui.end_row();
+                    ui.label(tr!("列の名前", "Column name"));
+                    ui.add(
+                        TextEdit::singleline(&mut s.name)
+                            .hint_text(tr!("空欄なら式がそのまま名前", "empty: use the formula"))
+                            .desired_width(340.0),
+                    );
+                    ui.end_row();
+                });
+            ui.label(tr!(
+                "使えるもの: [列名] 数値 + - * / ( ) abs sqrt log10 ln exp diff（1 秒あたりの変化量）\n\
+                 例: [V]*0.001+5 ／ [V]*[I] ／ diff([位置])",
+                "Available: [column] numbers + - * / ( ) abs sqrt log10 ln exp diff (change per second)\n\
+                 e.g. [V]*0.001+5, [V]*[I], diff([pos])"
+            ));
+            if let Some((ok, text)) = &s.message {
+                let color = if *ok {
+                    theme::text()
+                } else {
+                    theme::threshold()
+                };
+                ui.colored_label(color, text);
+            }
+            ui.add_space(8.0);
+            let mut keep = true;
+            ui.horizontal(|ui| {
+                if ui.button(tr!("追加", "Add")).clicked() {
+                    let formula = s.formula.trim();
+                    let name = match s.name.trim() {
+                        "" => formula,
+                        name => name,
+                    };
+                    s.message = Some(match self.add_derived(s.source, name, formula) {
+                        Ok(added) => (
+                            true,
+                            tr!(
+                                format!(
+                                    "列 {added} を追加しました。グラフの「データ」で選べます。"
+                                ),
+                                format!("Added column {added}. Select it in a graph's Data box.")
+                            ),
+                        ),
+                        Err(e) => (false, e),
+                    });
+                }
+                keep = !ui.button(tr!("閉じる", "Close")).clicked();
+            });
+            keep
+        })
     }
 }

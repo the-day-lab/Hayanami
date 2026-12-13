@@ -69,6 +69,7 @@ pub enum Modal {
     Compare(CompareDlg),
     Shift(super::tools::ShiftDlg),
     Range(super::tools::RangeDlg),
+    Derived(super::tools::DerivedDlg),
 }
 
 // 窓の題名（Win32 の持ち主・無効化の設定で、窓を題名で見分けるのにも使う）。
@@ -126,6 +127,7 @@ impl Modal {
             Modal::Compare(_) => vec![t_compare()],
             Modal::Shift(_) => vec![super::tools::t_shift()],
             Modal::Range(_) => vec![super::tools::t_range()],
+            Modal::Derived(_) => vec![super::tools::t_derived()],
         }
     }
     pub fn stats(graph_idx: usize, column: String, text: String, stats: SelectionStats) -> Self {
@@ -236,6 +238,7 @@ impl App {
                 Modal::Compare(s) => self.compare_ui(ctx, &s).then_some(Modal::Compare(s)),
                 Modal::Shift(mut s) => self.shift_ui(ctx, &mut s).then_some(Modal::Shift(s)),
                 Modal::Range(mut s) => self.range_ui(ctx, &mut s).then_some(Modal::Range(s)),
+                Modal::Derived(mut s) => self.derived_ui(ctx, &mut s).then_some(Modal::Derived(s)),
             };
             // 統計・比較の後続処理で別のモーダルが設定されていれば、そちらを優先する
             if self.modal.is_none() {

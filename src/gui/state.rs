@@ -68,6 +68,8 @@ pub struct Source {
     pub offset_ms: f64,
     /// 読み込んだファイル（読み込み直しに使う。結合で作ったデータは空）
     pub files: Vec<String>,
+    /// 足した演算列（列名, 式）。読み込み直したら計算し直す
+    pub derived: Vec<(String, String)>,
     /// 読み込みを始めた時点のファイルの大きさと更新日時（追記の自動追従に使う）
     pub stamp: Vec<FileStamp>,
 }

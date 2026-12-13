@@ -3,6 +3,7 @@ pub mod analysis;
 pub mod batch;
 pub mod data;
 pub mod export;
+pub mod expr;
 pub mod grouping;
 pub mod image;
 pub mod lang;

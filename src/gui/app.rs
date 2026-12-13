@@ -14,6 +14,7 @@ use super::theme::ThemeMode;
 use super::{msgbox, platform};
 use egui::{Button, Pos2, Rect};
 use hayanami::core::export::{ExportBlock, ExportProgress, ExportScope, write_blocks};
+use hayanami::core::expr;
 use hayanami::core::grouping::group_files;
 use hayanami::core::image::RgbImage;
 use hayanami::core::lang::set_english;
@@ -402,6 +403,12 @@ impl App {
             return;
         };
         new.shift_time(self.sources[idx].offset_ms);
+        // 演算列を作り直す（列がなくなって計算できないものは飛ばす）
+        for (name, formula) in &self.sources[idx].derived {
+            if let Ok(values) = expr::evaluate(&new, formula) {
+                new.push_column(name, values);
+            }
+        }
         // 末尾を表示していたグラフは、増えた分だけ表示を進める
         let grown = old.last_ts().zip(new.last_ts()).map(|(a, b)| (a, b - a));
         for g in &mut self.graphs {
@@ -583,6 +590,22 @@ impl App {
         self.modify_data(idx, |d| d.shift_time(delta));
         self.sources[idx].offset_ms = offset;
         true
+    }
+
+    /// ソース idx に演算列を足す。戻り値は付けた列名
+    pub fn add_derived(&mut self, idx: usize, name: &str, formula: &str) -> Result<String, String> {
+        let data = self
+            .sources
+            .get(idx)
+            .and_then(|s| s.data.as_ref())
+            .ok_or_else(|| tr!("データがありません。", "There is no data.").to_string())?;
+        let values = expr::evaluate(data, formula)?;
+        let mut added = String::new();
+        self.modify_data(idx, |d| added = d.push_column(name, values));
+        self.sources[idx]
+            .derived
+            .push((added.clone(), formula.to_string()));
+        Ok(added)
     }
 
     /// 「データクリア」
@@ -797,7 +820,18 @@ impl App {
                 }
             })
             .collect();
+        let derived = self
+            .sources
+            .iter()
+            .filter_map(|s| Some((s.data.as_ref()?, &s.derived)))
+            .flat_map(|(d, list)| {
+                list.iter().map(|(name, formula)| {
+                    (d.display_name().to_string(), name.clone(), formula.clone())
+                })
+            })
+            .collect();
         Layout {
+            derived,
             graph_count: self.graph_count,
             overlay_mode: self.overlay_mode,
             sync_scale: self.sync_scale,
@@ -833,6 +867,18 @@ impl App {
         self.diff_enabled = layout.diff_enabled;
         self.diff_a = layout.diff_a;
         self.diff_b = layout.diff_b;
+        // 演算列を先に作る（同じ名前の列があるデータには作らない）
+        for (file, name, formula) in &layout.derived {
+            for i in 0..self.sources.len() {
+                let wanted = self.sources[i].data.as_ref().is_some_and(|d| {
+                    d.display_name().eq_ignore_ascii_case(file) && !d.names.contains(name)
+                });
+                if wanted {
+                    // 列がなくて計算できないときは、作らずに進む（グラフの側で数える）
+                    let _ = self.add_derived(i, name, formula);
+                }
+            }
+        }
         let mut missing = 0;
         for (i, saved) in layout.graphs.into_iter().enumerate() {
             let (src, col) = layout::resolve(&self.sources, &saved);
@@ -1269,6 +1315,15 @@ impl App {
                     ui.close();
                     if self.check_can_manage() {
                         self.modal = Some(Modal::time_shift(&self.sources));
+                    }
+                }
+                if ui
+                    .button(tr!("演算列の追加", "Add Calculated Column"))
+                    .clicked()
+                {
+                    ui.close();
+                    if self.check_can_manage() {
+                        self.modal = Some(Modal::derived_column());
                     }
                 }
                 ui.separator();

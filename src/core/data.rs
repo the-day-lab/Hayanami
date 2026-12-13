@@ -66,6 +66,21 @@ impl LogData {
         }
     }
 
+    /// 列を末尾に足す（values は行数ぶん）。同じ名前があるときは番号を付ける。戻り値は付けた名前
+    pub fn push_column(&mut self, name: &str, values: Vec<f64>) -> String {
+        debug_assert_eq!(values.len(), self.count());
+        let mut unique = name.to_string();
+        let mut n = 1;
+        while self.names.contains(&unique) {
+            n += 1;
+            unique = format!("{name}({n})");
+        }
+        self.cols.push(values);
+        self.names.push(unique.clone());
+        self.cache.push(ColumnCache::default());
+        unique
+    }
+
     pub fn count(&self) -> usize {
         self.ts.len()
     }
