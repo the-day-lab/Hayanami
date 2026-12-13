@@ -73,6 +73,7 @@ const USAGE_JA: &str = concat!(
     "  空欄の側は自動調整のままです（指定した値が自動の範囲の外にあるときは、\n",
     "  自動の範囲と同じ幅で表示します）。重ね合わせ表示中でも、自動調整より\n",
     "  指定した値が優先されます。\n",
+    "・Y軸の範囲より外の値は描きません（線は上端・下端で切れます）。\n",
     "\n",
     "【3. ズーム・パン】\n",
     "・マウスホイール: グラフをカーソル位置を中心にズームイン／アウト\n",
@@ -342,6 +343,7 @@ const USAGE_EN: &str = r#"
   or bottom of the Y axis. One side alone also works; the empty side stays automatic
   (if the value is outside the automatic range, the same span is shown).
   Fixed values take priority, also while overlaying.
+- Values outside the Y range are not drawn (the line is cut at the top and bottom edges).
 
 [3. Zoom and pan]
 - Mouse wheel: zoom in or out around the cursor

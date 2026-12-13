@@ -765,6 +765,24 @@ fn to_screen_y(v: f64, v_min: f64, v_range: f64, gr: Rect) -> f32 {
     gr.bottom() - off as f32
 }
 
+/// 線分のうち、高さ top〜bottom（両端を含む）に入る部分。全部が外なら None。
+/// 端に貼り付けず、交点で切る（傾きは変えない）
+fn clip_y(a: (f32, f32), b: (f32, f32), top: f32, bottom: f32) -> Option<((f32, f32), (f32, f32))> {
+    if a.1.max(b.1) < top || a.1.min(b.1) > bottom {
+        return None;
+    }
+    let cut = |p: (f32, f32)| {
+        let y = p.1.clamp(top, bottom);
+        if y == p.1 {
+            return p;
+        }
+        // ここに来るのは片方の端だけが外のときか、両端が反対側に出たときなので、傾きは 0 でない
+        let t = f64::from(y - a.1) / f64::from(b.1 - a.1);
+        (a.0 + (f64::from(b.0 - a.0) * t) as f32, y)
+    };
+    Some((cut(a), cut(b)))
+}
+
 /// ピクセル列ごとに間引いた値
 struct Columns {
     min: Vec<f64>,
@@ -981,6 +999,9 @@ pub fn draw_line_series(
     let mut runs: Vec<(Color32, Vec<Pos2>)> = Vec::new();
     let push_seg =
         |a: (f32, f32), b: (f32, f32), col: Color32, runs: &mut Vec<(Color32, Vec<Pos2>)>| {
+            let Some((a, b)) = clip_y(a, b, gr.top(), gr.bottom()) else {
+                return;
+            };
             match runs.last_mut() {
                 Some((rc, pts)) if *rc == col && pts.last() == Some(&px(a.0, a.1)) => {
                     pts.push(px(b.0, b.1))
@@ -1033,7 +1054,7 @@ pub fn draw_line_series(
         if px_cols.min[p] == f64::MAX {
             continue;
         }
-        let y = |v| to_screen_y(v, v_min, v_range, gr).clamp(gr.top(), gr.bottom());
+        let y = |v| to_screen_y(v, v_min, v_range, gr);
         let (first, last) = (y(px_cols.first[p]), y(px_cols.last[p]));
         let (low, high) = (y(px_cols.min[p]), y(px_cols.max[p]));
         // 上がる列は下から上へ、下がる列は上から下へたどる（逆だと線が一度戻ってひげになる）
@@ -2231,6 +2252,14 @@ mod tests {
         assert!(falling.windows(2).all(|w| w[0] <= w[1]), "{falling:?}");
         let rising = heights((0..30).map(f64::from).collect());
         assert!(rising.windows(2).all(|w| w[0] >= w[1]), "{rising:?}");
+        // Y 範囲の外は描かない（端に貼り付けると、値が頭打ちしたように見える）
+        assert_eq!(heights(vec![200.0; 30]), Vec::<f32>::new());
+        assert_eq!(heights(vec![-200.0; 30]), Vec::<f32>::new());
+        // 範囲をまたぐ線は、端との交点で切る
+        let crossing = heights((0..30).map(|i| f64::from(i) * 10.0 - 50.0).collect());
+        let (top, bottom) = (gr.top() + 0.5, gr.bottom() + 0.5);
+        assert!(crossing.iter().all(|&y| (top..=bottom).contains(&y)));
+        assert!(crossing.contains(&top) && crossing.contains(&bottom));
     }
 
     #[test]
