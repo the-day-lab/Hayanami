@@ -5,7 +5,7 @@
 
 use super::state::{
     DisplaySettings, GraphState, MAX_GRAPHS, OverlayMode, Source, XAXIS_AUTO, file_label,
-    graph_line_color, overlay_line_color, used_columns,
+    graph_line_color, grid_divs, overlay_line_color, used_columns,
 };
 use super::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
@@ -293,6 +293,10 @@ fn auto_axis(t_min: f64, t_max: f64, plot_w: f32, max_divs: i32) -> (&'static st
         .unwrap_or(&candidates[candidates.len() - 1]);
     (fmt, fit(fmt).clamp(0, max_divs.max(0)))
 }
+
+/// 目盛りの本数が「自動」のときに空ける、区切りの最小の幅と高さ
+const AUTO_X_SPACING: f32 = 80.0;
+pub const AUTO_Y_SPACING: f32 = 40.0;
 
 /// 左右の余白。列が増えて行が狭いときは、目盛りの数字が入る幅まで詰める
 fn side_margin(row_w: f32) -> f32 {
@@ -1027,7 +1031,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     let gw = gr.width().trunc() as i32;
 
     // Y 軸の目盛り線とラベル
-    let y_divs = st.grid_y as i32 + 1;
+    let y_divs = grid_divs(st.grid_y, gr.height(), AUTO_Y_SPACING);
     let gh = gr.height().trunc() as i32;
     for i in 1..y_divs {
         let y = gr.bottom() - (gh * i / y_divs) as f32;
@@ -1048,12 +1052,19 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     }
 
     // X 軸の目盛り線とラベル
-    let max_divs = st.grid_x as i32 + 1;
+    // 本数が「自動」なら、時刻の文字が詰まらない間隔にする
+    let auto_divs = |fmt: &str| {
+        let spacing = (axis_label_w(&format_timestamp_axis(t_max, fmt)) * 1.3).max(AUTO_X_SPACING);
+        grid_divs(st.grid_x, gr.width(), spacing)
+    };
     let auto = st.settings.xaxis_format == XAXIS_AUTO;
     let (fmt, x_divs) = if auto {
-        auto_axis(t_min, t_max, gr.width(), max_divs)
+        let max_divs = grid_divs(st.grid_x, gr.width(), AUTO_X_SPACING);
+        let (fmt, divs) = auto_axis(t_min, t_max, gr.width(), max_divs);
+        (fmt, divs.min(auto_divs(fmt)))
     } else {
-        (st.settings.xaxis_format.as_str(), max_divs)
+        let fmt = st.settings.xaxis_format.as_str();
+        (fmt, auto_divs(fmt))
     };
     let label_at = |c: &mut Canvas, x: f32, s: &str| {
         let r = Rect::from_min_max(
@@ -1393,7 +1404,7 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
     if gr.width() <= 0.0 || gr.height() <= 0.0 {
         return;
     }
-    let y_divs = st.grid_y as i32 + 1;
+    let y_divs = grid_divs(st.grid_y, gr.height(), AUTO_Y_SPACING);
     // 全部の線で共通の Y 範囲（正規化は線ごとの範囲を使うので持たない）
     let common = match st.overlay_mode {
         OverlayMode::Absolute => st.absolute_scale(ti),

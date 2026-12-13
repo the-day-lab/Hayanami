@@ -8,6 +8,26 @@ use std::sync::Arc;
 pub const MAX_GRAPHS: usize = 10;
 pub const GRID_LINES_MIN: usize = 1;
 pub const GRID_LINES_MAX: usize = 10;
+/// 目盛り線の本数の「自動」。グラフの大きさで本数を決める
+pub const GRID_AUTO: usize = 0;
+
+/// 本数の選択欄の表示
+pub fn grid_label(lines: usize) -> String {
+    if lines == GRID_AUTO {
+        "自動".to_string()
+    } else {
+        format!("{lines}本")
+    }
+}
+
+/// 目盛りの区切りの数（本数 + 1）。`len` は軸の長さ、`spacing` は「自動」で空ける区切りの最小幅
+pub fn grid_divs(lines: usize, len: f32, spacing: f32) -> i32 {
+    if lines == GRID_AUTO {
+        ((len / spacing) as i32).clamp(1, GRID_LINES_MAX as i32 + 1)
+    } else {
+        lines as i32 + 1
+    }
+}
 pub const WHEEL_ZOOM_STEP_MIN: i32 = 1;
 pub const WHEEL_ZOOM_STEP_MAX: i32 = 90;
 pub const OUTLIER_SIGMA_DEFAULT: f64 = 3.0;
@@ -461,6 +481,20 @@ pub fn format_elapsed(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_grid_follows_the_axis_length() {
+        // 指定した本数は、大きさに関係なく本数 + 1
+        assert_eq!(grid_divs(4, 10.0, 40.0), 5);
+        // 自動は、区切りが spacing より狭くならない数
+        assert_eq!(grid_divs(GRID_AUTO, 210.0, 40.0), 5);
+        // 狭くても 1、広くても上限の本数まで
+        assert_eq!(grid_divs(GRID_AUTO, 20.0, 40.0), 1);
+        assert_eq!(
+            grid_divs(GRID_AUTO, 9000.0, 40.0),
+            GRID_LINES_MAX as i32 + 1
+        );
+    }
 
     #[test]
     fn folder_is_shown_only_for_shared_file_names() {

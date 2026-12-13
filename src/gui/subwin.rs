@@ -4,9 +4,12 @@
 
 use super::app::{App, CaptureAction};
 use super::dialogs::T_STATS;
+use super::graph::AUTO_Y_SPACING;
 use super::graph::ui_font;
 use super::platform;
-use super::state::{GRID_LINES_MAX, GRID_LINES_MIN, Source, format_elapsed};
+use super::state::{
+    GRID_AUTO, GRID_LINES_MAX, GRID_LINES_MIN, Source, format_elapsed, grid_divs, grid_label,
+};
 use super::theme;
 use super::widgets::{column_combo, source_combo};
 use egui::{
@@ -87,6 +90,8 @@ const ML: f32 = 66.0;
 const MR: f32 = 20.0;
 const MT: f32 = 10.0;
 const MB: f32 = 34.0;
+/// 目盛りの本数が「自動」のときに空ける区切りの最小幅。両端の数字と重ならない幅にする
+const AUTO_X_SPACING: f32 = 100.0;
 
 /// 集計結果
 enum Output {
@@ -505,10 +510,10 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
         ui.checkbox(&mut w.grid_on, "目盛り線");
         ComboBox::from_id_salt("grid_lines")
             .width(60.0)
-            .selected_text(format!("{}本", w.grid_lines))
+            .selected_text(grid_label(w.grid_lines))
             .show_ui(ui, |ui| {
-                for n in GRID_LINES_MIN..=GRID_LINES_MAX {
-                    ui.selectable_value(&mut w.grid_lines, n, format!("{n}本"));
+                for n in std::iter::once(GRID_AUTO).chain(GRID_LINES_MIN..=GRID_LINES_MAX) {
+                    ui.selectable_value(&mut w.grid_lines, n, grid_label(n));
                 }
             });
         ui.label("色...");
@@ -682,24 +687,36 @@ fn plot_area(plot: Rect) -> Rect {
     )
 }
 
+/// X と Y の目盛りの区切りの数。目盛り線を出さないときは None
+fn sub_divs(w: &SubWin, area: Rect) -> Option<(i32, i32)> {
+    w.grid_on.then(|| {
+        (
+            grid_divs(w.grid_lines, area.width(), AUTO_X_SPACING),
+            grid_divs(w.grid_lines, area.height(), AUTO_Y_SPACING),
+        )
+    })
+}
+
 /// 白地・目盛り線・枠（3 窓共通）
 fn frame_and_grid(p: &Painter, area: Rect, w: &SubWin) {
     p.rect_filled(area, 0.0, theme::plot_bg());
-    if w.grid_on && w.grid_lines > 0 {
-        let divs = w.grid_lines as i32 + 1;
+    if let Some((x_divs, y_divs)) = sub_divs(w, area) {
         let (aw, ah) = (area.width().trunc() as i32, area.height().trunc() as i32);
-        for i in 1..divs {
-            let x = area.left() + (aw * i / divs) as f32 + 0.5;
+        let stroke = Stroke::new(1.0, w.grid_color.unwrap_or_else(theme::grid));
+        for i in 1..x_divs {
+            let x = area.left() + (aw * i / x_divs) as f32 + 0.5;
             p.extend(Shape::dashed_line(
                 &[pos2(x, area.top() + 1.0), pos2(x, area.bottom() - 1.0)],
-                Stroke::new(1.0, w.grid_color.unwrap_or_else(theme::grid)),
+                stroke,
                 2.0,
                 2.0,
             ));
-            let y = area.bottom() - (ah * i / divs) as f32 + 0.5;
+        }
+        for i in 1..y_divs {
+            let y = area.bottom() - (ah * i / y_divs) as f32 + 0.5;
             p.extend(Shape::dashed_line(
                 &[pos2(area.left() + 1.0, y), pos2(area.right() - 1.0, y)],
-                Stroke::new(1.0, w.grid_color.unwrap_or_else(theme::grid)),
+                stroke,
                 2.0,
                 2.0,
             ));
@@ -752,12 +769,11 @@ fn axis_labels(
         f.clone(),
         c,
     );
-    if w.grid_on && w.grid_lines > 0 {
-        let divs = w.grid_lines as i32 + 1;
+    if let Some((x_divs, y_divs)) = sub_divs(w, area) {
         let (aw, ah) = (area.width().trunc() as i32, area.height().trunc() as i32);
-        for i in 1..divs {
-            let t = f64::from(i) / f64::from(divs);
-            let x = area.left() + (aw * i / divs) as f32;
+        for i in 1..x_divs {
+            let t = f64::from(i) / f64::from(x_divs);
+            let x = area.left() + (aw * i / x_divs) as f32;
             p.text(
                 pos2(x, area.bottom() + 4.0),
                 Align2::CENTER_TOP,
@@ -765,7 +781,10 @@ fn axis_labels(
                 f.clone(),
                 c,
             );
-            let y = area.bottom() - (ah * i / divs) as f32;
+        }
+        for i in 1..y_divs {
+            let t = f64::from(i) / f64::from(y_divs);
+            let y = area.bottom() - (ah * i / y_divs) as f32;
             p.text(pos2(lx, y), Align2::LEFT_CENTER, mid_y(t), f.clone(), c);
         }
     }

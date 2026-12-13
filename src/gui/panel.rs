@@ -2,7 +2,9 @@
 
 use super::app::{App, CaptureAction};
 use super::dialogs::Modal;
-use super::state::{GRID_LINES_MAX, GRID_LINES_MIN, MAX_GRAPHS, OverlayMode, source_label};
+use super::state::{
+    GRID_AUTO, GRID_LINES_MAX, GRID_LINES_MIN, MAX_GRAPHS, OverlayMode, source_label,
+};
 use super::subwin::{CaptureTarget, SubKind};
 use super::theme;
 use super::widgets::{column_combo, source_combo};
@@ -366,8 +368,8 @@ impl App {
                 絶対値統一：グラフ1と同じ目盛り\n\
                 実数値共有：重ねた線の目盛りを右側に表示\n\
                 正規化：各線を0〜100%にして形を比べる";
-            const GRID_X: &str = "縦の点線の本数（X軸の表示形式が自動のときは上限）";
-            const GRID_Y: &str = "横の点線の本数";
+            const GRID_X: &str = "縦の点線の本数。「自動」はグラフの幅に合わせる\n（X軸の表示形式が自動のときは、数字を選ぶと上限になる）";
+            const GRID_Y: &str = "横の点線の本数。「自動」はグラフの高さに合わせる";
             let ov_x = bx;
             let gx_x = ov_x + ov_w + ov_gap;
             let gy_x = gx_x + gx_w + ov_gap;
@@ -414,8 +416,13 @@ impl App {
                 place(ui, at(x, y, w, BTN_H), |ui| {
                     let resp = ComboBox::from_id_salt(id)
                         .width(w - 8.0)
-                        .selected_text(val.to_string())
+                        .selected_text(if *val == GRID_AUTO {
+                            "自動".to_string()
+                        } else {
+                            val.to_string()
+                        })
                         .show_ui(ui, |ui| {
+                            ui.selectable_value(val, GRID_AUTO, "自動");
                             for n in GRID_LINES_MIN..=GRID_LINES_MAX {
                                 ui.selectable_value(val, n, n.to_string());
                             }
