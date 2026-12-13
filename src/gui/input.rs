@@ -504,7 +504,7 @@ impl App {
 
         // --- 本体（変化がなければキャッシュを使う） ---
         let key = format!(
-            "{area:?}{ppp}{:?}{:?}{:?}{:?}{}{}{}{}{}{}{}{}{}{}",
+            "{area:?}{ppp}{:?}{:?}{:?}{:?}{}{}{}{}{}{}{}{}{}{}{}",
             self.sources
                 .iter()
                 .map(|s| (s.id, s.data.is_some()))
@@ -521,7 +521,9 @@ impl App {
             self.grid_y,
             self.sync_time,
             self.sync_timescale,
-            super::theme::is_dark()
+            super::theme::is_dark(),
+            // 案内などの文字も保存分に含まれるので、言語を切り替えたら描き直す
+            hayanami::core::lang::is_english()
         );
         let cached = self.shape_cache.as_ref().is_some_and(|(k, _)| *k == key);
         if !cached {
