@@ -1,22 +1,22 @@
 //! 共通の部品（ソースコンボ・絞り込み付き列コンボ）
 
 use super::state::{Source, source_label};
-use egui::{ComboBox, PopupCloseBehavior, ScrollArea, TextEdit, Ui};
+use egui::{ComboBox, PopupCloseBehavior, Response, ScrollArea, TextEdit, Ui};
 
-/// ソースの選択コンボ（先頭は「(未選択)」）。選択が変わったら true
+/// ソースの選択コンボ（先頭は「(未選択)」）。選択が変わったら戻り値の changed() が true
 pub fn source_combo(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     width: f32,
     sources: &[Source],
     sel: &mut Option<usize>,
-) -> bool {
+) -> Response {
     let text = match sel.filter(|&i| i < sources.len()) {
         Some(i) => source_label(sources, i),
         None => "(未選択)".to_string(),
     };
     let before = *sel;
-    ComboBox::from_id_salt(id)
+    let mut resp = ComboBox::from_id_salt(id)
         .width(width)
         .selected_text(text)
         .truncate()
@@ -26,19 +26,23 @@ pub fn source_combo(
             for i in 0..sources.len() {
                 ui.selectable_value(sel, Some(i), source_label(sources, i));
             }
-        });
-    *sel != before
+        })
+        .response;
+    if *sel != before {
+        resp.mark_changed();
+    }
+    resp
 }
 
 /// 列の選択コンボ。開いたときに先頭の入力欄で列名を絞り込める。
-/// 選択が変わったら true
+/// 選択が変わったら戻り値の changed() が true
 pub fn column_combo(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     width: f32,
     names: Option<&[String]>,
     sel: &mut Option<usize>,
-) -> bool {
+) -> Response {
     let id = ui.make_persistent_id(id);
     let text = match (names, *sel) {
         (Some(n), Some(c)) if c < n.len() => n[c].clone(),
@@ -93,5 +97,9 @@ pub fn column_combo(
             d.remove::<bool>(opened_id);
         });
     }
-    *sel != before
+    let mut resp = resp.response;
+    if *sel != before {
+        resp.mark_changed();
+    }
+    resp
 }

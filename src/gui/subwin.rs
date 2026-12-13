@@ -436,7 +436,7 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
         ui.horizontal(|ui| {
             ui.add_sized([32.0, 22.0], egui::Label::new(label));
             let mut idx = index_of(sources, *src);
-            if source_combo(ui, (id, "src"), col_w - 12.0, sources, &mut idx) {
+            if source_combo(ui, (id, "src"), col_w - 12.0, sources, &mut idx).changed() {
                 *src = idx.map(|i| sources[i].id);
                 *col = None;
                 changed = true;
@@ -444,7 +444,7 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
             let names = idx
                 .and_then(|i| sources[i].data.as_ref())
                 .map(|d| d.names.as_slice());
-            if column_combo(ui, (id, "col"), col_w - 12.0, names, col) {
+            if column_combo(ui, (id, "col"), col_w - 12.0, names, col).changed() {
                 changed = true;
             }
         });
