@@ -1789,10 +1789,16 @@ pub fn draw_drop_hint(c: &mut Canvas, area: Rect) {
                連番ファイルは自動的に連結されます。",
         "Drop CSV / TSV files here.\n\nSingle files, folders and ZIP are supported.\nNumbered files are joined automatically."
     );
-    let font = FontId::proportional(26.0);
+    // 狭い窓では、いちばん長い行が収まる大きさまで文字を縮める
+    let widest = msg
+        .lines()
+        .map(|line| c.text_width(line, FontId::proportional(26.0)))
+        .fold(0.0, f32::max);
+    let size = (26.0 * ((area.width() - 24.0) / widest.max(1.0))).clamp(8.0, 26.0);
+    let font = FontId::proportional(size);
     let galley = c
         .painter
-        .layout(msg.to_string(), font, theme::text(), f32::INFINITY);
+        .layout(msg.to_string(), font.clone(), theme::text(), f32::INFINITY);
     // 各行を中央揃えにするため 1 行ずつ置く
     let line_h = galley.size().y / msg.lines().count().max(1) as f32;
     let total_h = line_h * msg.lines().count() as f32;
@@ -1802,7 +1808,7 @@ pub fn draw_drop_hint(c: &mut Canvas, area: Rect) {
             pos2(area.center().x, y),
             Align2::CENTER_TOP,
             line,
-            FontId::proportional(26.0),
+            font.clone(),
             theme::text(),
         );
         y += line_h;
