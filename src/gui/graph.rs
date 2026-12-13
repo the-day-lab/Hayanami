@@ -430,6 +430,15 @@ impl DrawState<'_> {
         })
     }
 
+    /// グラフ gi の横軸の範囲。自分の列がないときは、重ねた線に合わせる
+    pub fn axis_range(&self, gi: usize) -> Option<(f64, f64)> {
+        let overlaid = self.overlays_on(gi).find(|&oi| self.data_col(oi).is_some());
+        match (self.data_col(gi), overlaid) {
+            (None, Some(oi)) => self.effective_range(oi),
+            _ => self.effective_range(gi),
+        }
+    }
+
     /// 差分(A-B)を描くときの (A, B)。描くのはグラフ 1 だけ
     fn diff_pair(&self) -> Option<(SeriesRef<'_>, SeriesRef<'_>)> {
         let ok = self.diff_enabled
@@ -578,6 +587,12 @@ impl DrawState<'_> {
     /// 下限・上限の入力がないときの Y 範囲
     fn auto_y_range(&self, gi: usize) -> (f64, f64) {
         let Some((d, c)) = self.data_col(gi) else {
+            // 絶対値統一では、重ねた線が左の目盛りを使う
+            if self.overlay_mode == OverlayMode::Absolute
+                && let Some(r) = self.absolute_scale(gi)
+            {
+                return r;
+            }
             return (-1.0, 1.0);
         };
         if self.overlays_on(gi).next().is_none() {
@@ -967,7 +982,10 @@ fn cached_movavg(
 /// グラフ 1 つを描く
 pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches: &mut DrawCaches) {
     c.fill(rect, theme::btnface());
-    let Some((data, col)) = st.data_col(gi) else {
+    // 自分の列がなくても、重ねた線があれば枠と軸を描く
+    let own = st.data_col(gi);
+    let overlaid = || st.overlays_on(gi).find_map(|oi| st.data_col(oi));
+    let Some((data, col)) = own.or_else(overlaid) else {
         c.text_in(
             rect,
             Align2::CENTER_CENTER,
@@ -986,7 +1004,10 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     if gr.width() <= 0.0 || gr.height() <= 0.0 {
         return;
     }
-    let (t_min, t_max) = st.time_range(gi);
+    let (t_min, t_max) = match own {
+        Some(_) => st.time_range(gi),
+        None => st.axis_range(gi).unwrap_or((0.0, 1000.0)),
+    };
     let t_range = t_max - t_min;
     let (v_min, v_max) = st.y_range(gi);
     let v_range = v_max - v_min;
@@ -1001,16 +1022,19 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         let y = gr.bottom() - (gh * i / y_divs) as f32;
         c.dotted((gr.left() + 1.0, y), (gr.right() - 1.0, y), theme::grid());
     }
-    draw_y_labels(
-        c,
-        rect,
-        gr,
-        v_min,
-        v_max,
-        y_divs,
-        false,
-        theme::axis_label(),
-    );
+    // 左の目盛りは、自分の線か、左の軸に合わせて重ねた線があるときだけ
+    if own.is_some() || st.overlay_mode == OverlayMode::Absolute {
+        draw_y_labels(
+            c,
+            rect,
+            gr,
+            v_min,
+            v_max,
+            y_divs,
+            false,
+            theme::axis_label(),
+        );
+    }
 
     // X 軸の目盛り線とラベル
     let max_divs = st.grid_x as i32 + 1;
@@ -1052,25 +1076,29 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
 
     c.frame(gr, theme::graph_border());
 
-    let (upper, lower) = st.thresholds(gi);
-    draw_line_series(
-        c,
-        gr,
-        data,
-        &data.cols[col],
-        data.blocks(col),
-        t_min,
-        t_max,
-        v_min,
-        v_max,
-        graph_line_color(st.settings, st.graphs[gi].color),
-        upper,
-        lower,
-        st.settings.break_gaps,
-    );
+    let (upper, lower) = own.map_or((None, None), |_| st.thresholds(gi));
+    if own.is_some() {
+        draw_line_series(
+            c,
+            gr,
+            data,
+            &data.cols[col],
+            data.blocks(col),
+            t_min,
+            t_max,
+            v_min,
+            v_max,
+            graph_line_color(st.settings, st.graphs[gi].color),
+            upper,
+            lower,
+            st.settings.break_gaps,
+        );
+    }
 
     // 移動平均線
-    if let Some(window) = st.graphs[gi].movavg() {
+    if own.is_some()
+        && let Some(window) = st.graphs[gi].movavg()
+    {
         let vals = cached_movavg(&mut caches.movavg[gi], data, col, window);
         draw_line_series(
             c,
@@ -1154,7 +1182,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     c.text_in(lr, Align2::LEFT_CENTER, &label, ui_font(), theme::label());
     // 後ろに、薄い色でファイル名を添える
     let left = lr.left() + c.text_width(&label, ui_font()) + 10.0;
-    let file = file_label(st.sources, &data.filepath);
+    let file = file_label(st.sources, data);
     if let Some(s) = fit_file_name(&file, lr.right() - left, |s| c.text_width(s, ui_font())) {
         let r = Rect::from_min_max(pos2(left, lr.top()), lr.right_bottom());
         c.text_in(r, Align2::LEFT_CENTER, &s, ui_font(), theme::axis_label());
@@ -1183,7 +1211,7 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
         Some(LegendEntry {
             color,
             label: format!("G{} {}", i + 1, d.names[col]),
-            file: Some(file_label(st.sources, &d.filepath)),
+            file: Some(file_label(st.sources, d)),
         })
     };
     let own = graph_line_color(st.settings, st.graphs[gi].color);
@@ -1201,7 +1229,8 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
             file: None,
         });
     }
-    if entries.len() < 2 {
+    // 自分の列がないグラフは、重ねた線が 1 本でも名前を出す
+    if entries.len() < 2 && st.data_col(gi).is_some() {
         entries.clear();
     }
     entries
@@ -1591,7 +1620,7 @@ pub fn tooltip_text(
     }
     let rel_x = (mouse.x - plot_left).trunc();
     // 指しているグラフと同じ範囲。データがないグラフの上では、全ソースの範囲
-    let (vmin, vmax) = match st.effective_range(gi) {
+    let (vmin, vmax) = match st.axis_range(gi) {
         Some(range) => range,
         None => {
             // 日時と行番号が混ざらないよう、指しているグラフと同じ種類だけで範囲を決める
@@ -2068,6 +2097,18 @@ mod tests {
         let tip = st.legend_tip(area, pos2(gr.center().x, gr.top() - 3.0));
         assert_eq!(tip, Some(Some(want.join("\n"))));
         assert_eq!(st.legend_tip(area, gr.center()), None);
+    }
+
+    #[test]
+    fn overlay_on_an_unselected_graph_gets_axes_and_a_legend() {
+        let (sources, mut graphs) = merged(0.0);
+        graphs[0].col = None;
+        let settings = DisplaySettings::default();
+        let st = state(&sources, &graphs, &settings);
+        let (d, col) = st.data_col(1).unwrap();
+        assert_eq!(st.y_range(0), d.raw_min_max(col));
+        assert_eq!(st.axis_range(0), st.effective_range(1));
+        assert_eq!(legend_entries(&st, 0).len(), 1);
     }
 
     #[test]

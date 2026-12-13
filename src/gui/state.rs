@@ -37,18 +37,20 @@ pub struct Source {
 /// 一覧などに出すソース i の名前
 pub fn source_label(sources: &[Source], i: usize) -> String {
     match sources.get(i).map(|s| &s.data) {
-        Some(Some(d)) => file_label(sources, &d.filepath),
+        Some(Some(d)) => file_label(sources, d),
         Some(None) => "(読込中...)".to_string(),
         None => String::new(),
     }
 }
 
 /// ファイル名。同じ名前の別のソースがあるときは、見分けられるようにフォルダ名を付ける。
-/// フォルダ名まで同じときは、2 つ目以降に番号を付ける
-pub fn file_label(sources: &[Source], path: &str) -> String {
+/// フォルダ名まで同じとき（同じファイルを複数読んだときを含む）は、2 つ目以降に番号を付ける
+pub fn file_label(sources: &[Source], data: &LogData) -> String {
+    let path = data.filepath.as_str();
     let name = text::base_name(path);
     let lower = name.to_lowercase();
-    let same_name = |d: &LogData| d.filepath != path && d.display_name().to_lowercase() == lower;
+    let same_name =
+        |d: &LogData| !std::ptr::eq(d, data) && d.display_name().to_lowercase() == lower;
     let mut loaded = sources.iter().filter_map(|s| s.data.as_deref());
     if !loaded.clone().any(same_name) {
         return name.to_string();
@@ -58,7 +60,7 @@ pub fn file_label(sources: &[Source], path: &str) -> String {
     // 自分より前にある、同じ表示になるソースの数
     let before = loaded
         .by_ref()
-        .take_while(|d| d.filepath != path)
+        .take_while(|d| !std::ptr::eq(*d, data))
         .filter(|d| same_name(d) && shown_folder(&d.filepath).to_lowercase() == key)
         .count();
     let number = if before > 0 {
@@ -494,6 +496,10 @@ mod tests {
         assert_eq!(source_label(&s, 2), r"data(3)\t.csv");
         assert_eq!(source_label(&s, 3), "u.csv");
         assert_eq!(source_label(&s, 4), "(2) u.csv");
+        // 同じファイルを 2 回読んだときも番号を付ける
+        let s = [source(r"C:\a\data\t.csv"), source(r"C:\a\data\t.csv")];
+        assert_eq!(source_label(&s, 0), r"data\t.csv");
+        assert_eq!(source_label(&s, 1), r"data(2)\t.csv");
     }
 
     #[test]
