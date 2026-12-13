@@ -151,7 +151,7 @@ impl SubWin {
             y_col: None,
             use_view_range: false,
             grid_on: true,
-            grid_lines: 3,
+            grid_lines: GRID_AUTO,
             grid_color: None,
             bins: HG_BINS_DEFAULT,
             bins_text: HG_BINS_DEFAULT.to_string(),

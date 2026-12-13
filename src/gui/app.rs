@@ -4,8 +4,8 @@ use super::dialogs::Modal;
 use super::graph::{DrawCaches, DrawState, column_count};
 use super::import::{ImportEvent, ImportManager};
 use super::state::{
-    DisplaySettings, GraphState, MAX_GRAPHS, MAX_SOURCES, OUTLIER_SIGMA_DEFAULT, OverlayMode,
-    Source, format_elapsed,
+    DisplaySettings, GRID_AUTO, GraphState, MAX_GRAPHS, MAX_SOURCES, OUTLIER_SIGMA_DEFAULT,
+    OverlayMode, Source, format_elapsed,
 };
 use super::subwin::{CaptureTarget, SubKind, SubWindows};
 use super::theme::ThemeMode;
@@ -154,8 +154,8 @@ impl App {
             sync_timescale: false,
             sync_pan: false,
             sync_time: false,
-            grid_x: 4,
-            grid_y: 3,
+            grid_x: GRID_AUTO,
+            grid_y: GRID_AUTO,
             sigma_text: format!("{OUTLIER_SIGMA_DEFAULT:.1}"),
             outlier_sigma: OUTLIER_SIGMA_DEFAULT,
             diff_enabled: false,
