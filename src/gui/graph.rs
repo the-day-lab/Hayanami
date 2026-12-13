@@ -5,13 +5,14 @@
 
 use super::state::{
     DisplaySettings, GraphState, MAX_GRAPHS, OverlayMode, Source, XAXIS_AUTO, file_label,
-    graph_line_color, used_columns,
+    graph_line_color, overlay_line_color, used_columns,
 };
 use super::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 use hayanami::core::data::{BLOCK_ROWS, Block, LogData};
 use hayanami::core::numfmt::{determine_axis_decimals_for_ticks, fmt_g, format_axis_number_fixed};
 use hayanami::core::time::{format_timestamp_axis, format_timestamp_ms, is_row_ts};
+use std::ops::Range;
 use std::sync::{Arc, Weak};
 
 // グラフの余白
@@ -444,14 +445,43 @@ impl DrawState<'_> {
             && self.overlays_on(0).any(|oi| self.data_col(oi).is_some())
     }
 
-    /// 行の矩形からプロット領域。目盛りの列が増えるときは、横位置の対応がずれないように
-    /// すべてのグラフを同じだけ詰める
-    pub fn plot_of(&self, row: Rect) -> Rect {
+    /// グラフ gi の行の矩形からプロット領域。目盛りの列が増えるときは、横位置の対応がずれないように
+    /// すべてのグラフを同じだけ詰める。見出しが 2 段以上のグラフは、増えた段の分だけ上を下げる
+    pub fn plot_of(&self, gi: usize, row: Rect) -> Rect {
         let mut r = plot_rect(row);
         if self.needs_diff_column() {
             r.max.x -= side_margin(row.width());
         }
+        let (_, lines) = self.legend_layout(gi, row.height(), r.width());
+        r.min.y += LEGEND_ROW_H * lines.len().saturating_sub(1) as f32;
         r
+    }
+
+    /// 見出しの項目と行分け。描画欄が低くなりすぎるグラフは段を増やさない
+    fn legend_layout(
+        &self,
+        gi: usize,
+        row_h: f32,
+        plot_w: f32,
+    ) -> (Vec<LegendEntry>, Vec<Range<usize>>) {
+        let entries = legend_entries(self, gi);
+        let spare = (row_h - GRAPH_MT - GRAPH_MB - LEGEND_MIN_PLOT_H).max(0.0);
+        let max_rows = (1 + (spare / LEGEND_ROW_H) as usize).min(LEGEND_MAX_ROWS);
+        let widths: Vec<f32> = entries.iter().map(LegendEntry::estimated_width).collect();
+        let lines = legend_rows(&widths, plot_w - 2.0 * LEGEND_PAD, max_rows);
+        (entries, lines)
+    }
+
+    /// グラフ oi を重ね先に描くときの線の色
+    fn overlay_color(&self, oi: usize) -> Color32 {
+        let order = self
+            .overlay_target(oi)
+            .and_then(|to| self.overlays_on(to).position(|i| i == oi));
+        let color = self.graphs[oi].color;
+        match order {
+            Some(order) => overlay_line_color(self.settings, color, order),
+            None => graph_line_color(self.settings, color),
+        }
     }
 
     /// グラフ gi の線が画面に出ているか
@@ -902,7 +932,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         );
         return;
     };
-    let gr = st.plot_of(rect);
+    let gr = st.plot_of(gi, rect);
     if gr.width() <= 0.0 || gr.height() <= 0.0 {
         return;
     }
@@ -1058,12 +1088,16 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
 
     // 波形と重ならないよう、プロット領域の上の余白に置く
     let lr = Rect::from_min_max(
-        pos2(gr.left() + 4.0, rect.top()),
-        pos2(gr.right() - 4.0, gr.top() - 1.0),
+        pos2(gr.left() + LEGEND_PAD, rect.top()),
+        pos2(gr.right() - LEGEND_PAD, gr.top() - 1.0),
     );
-    let legend = legend_entries(st, gi);
+    let (legend, lines) = st.legend_layout(gi, rect.height(), gr.width());
     if !legend.is_empty() {
-        draw_legend(c, lr, &legend);
+        let size = vec2(lr.width(), lr.height() / lines.len() as f32);
+        for (n, range) in lines.into_iter().enumerate() {
+            let top = pos2(lr.left(), lr.top() + size.y * n as f32);
+            draw_legend(c, Rect::from_min_size(top, size), &legend[range]);
+        }
         return;
     }
     // グラフ名＋列名（重ねている側は、重ね先も添える）
@@ -1090,17 +1124,21 @@ struct LegendEntry {
 
 /// グラフ gi に 2 本以上の意味の違う線があるときの説明（自分、重ねた線、差分）。1 本だけなら空
 fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
-    let series = |i: usize| {
+    let series = |i: usize, color: Color32| {
         let (d, col) = st.data_col(i)?;
         Some(LegendEntry {
-            color: graph_line_color(st.settings, st.graphs[i].color),
+            color,
             label: format!("G{} {}", i + 1, d.names[col]),
             file: Some(file_label(st.sources, &d.filepath)),
         })
     };
-    let mut entries: Vec<LegendEntry> = series(gi)
+    let own = graph_line_color(st.settings, st.graphs[gi].color);
+    let mut entries: Vec<LegendEntry> = series(gi, own)
         .into_iter()
-        .chain(st.overlays_on(gi).filter_map(series))
+        .chain(
+            st.overlays_on(gi)
+                .filter_map(|oi| series(oi, st.overlay_color(oi))),
+        )
         .collect();
     if gi == 0 && st.diff_pair().is_some() {
         entries.push(LegendEntry {
@@ -1119,18 +1157,62 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
 const LEGEND_MARK: f32 = 14.0;
 const LEGEND_MARK_GAP: f32 = 4.0;
 const LEGEND_GAP: f32 = 14.0;
+/// 見出しの左右の空き、2 段目以降の高さ、段数の上限、段を増やしても残す描画欄の高さ
+const LEGEND_PAD: f32 = 4.0;
+const LEGEND_ROW_H: f32 = 14.0;
+const LEGEND_MAX_ROWS: usize = 3;
+const LEGEND_MIN_PLOT_H: f32 = 60.0;
+
+impl LegendEntry {
+    fn text(&self) -> String {
+        match &self.file {
+            Some(f) => format!("{} - {f}", self.label),
+            None => self.label.clone(),
+        }
+    }
+
+    /// 行分けに使う幅の見積もり。描画欄の位置は文字を測れない所（マウス操作）でも求めるため
+    fn estimated_width(&self) -> f32 {
+        let text: f32 = self
+            .text()
+            .chars()
+            .map(|ch| if ch.is_ascii() { 7.0 } else { 12.0 })
+            .sum();
+        LEGEND_MARK + LEGEND_MARK_GAP + text
+    }
+}
+
+/// 幅 widths の項目を、幅 avail の行へ左から詰める。max_rows 行に収まらないときは、項目を均等に分ける
+fn legend_rows(widths: &[f32], avail: f32, max_rows: usize) -> Vec<Range<usize>> {
+    let mut rows = Vec::new();
+    let (mut start, mut used) = (0, 0.0);
+    for (i, &w) in widths.iter().enumerate() {
+        if i > start && used + LEGEND_GAP + w > avail {
+            rows.push(start..i);
+            (start, used) = (i, 0.0);
+        }
+        used += if i == start { w } else { LEGEND_GAP + w };
+    }
+    if start < widths.len() {
+        rows.push(start..widths.len());
+    }
+    if rows.len() > max_rows {
+        let per = widths.len().div_ceil(max_rows);
+        rows = (0..widths.len())
+            .step_by(per)
+            .map(|a| a..(a + per).min(widths.len()))
+            .collect();
+    }
+    rows
+}
 
 /// 「色の印 名前 - ファイル名」を横に並べる。全部は入らないときは、幅を等分して縮める
 fn draw_legend(c: &mut Canvas, area: Rect, entries: &[LegendEntry]) {
     let n = entries.len() as f32;
     let mark = LEGEND_MARK + LEGEND_MARK_GAP;
-    let full = |e: &LegendEntry| match &e.file {
-        Some(f) => format!("{} - {f}", e.label),
-        None => e.label.clone(),
-    };
     let widths: Vec<f32> = entries
         .iter()
-        .map(|e| mark + c.text_width(&full(e), ui_font()))
+        .map(|e| mark + c.text_width(&e.text(), ui_font()))
         .collect();
     let all_fit = widths.iter().sum::<f32>() + LEGEND_GAP * (n - 1.0) <= area.width();
     let slot = (area.width() - LEGEND_GAP * (n - 1.0)) / n;
@@ -1143,7 +1225,7 @@ fn draw_legend(c: &mut Canvas, area: Rect, entries: &[LegendEntry]) {
         }
         c.line((x, y), (x + LEGEND_MARK, y), 3.0, e.color);
         let s = if all_fit {
-            Some(full(e))
+            Some(e.text())
         } else {
             legend_text(e, w - mark, |s| c.text_width(s, ui_font()))
         };
@@ -1207,14 +1289,13 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
         .filter_map(|oi| {
             let (d, col) = st.data_col(oi)?;
             let (a, b) = st.effective_range(oi)?;
-            let color = graph_line_color(st.settings, st.graphs[oi].color);
-            Some((d.clone(), col, a, b, color))
+            Some((d.clone(), col, a, b, st.overlay_color(oi)))
         })
         .collect();
     if overlays.is_empty() {
         return;
     }
-    let gr = st.plot_of(rect);
+    let gr = st.plot_of(ti, rect);
     if gr.width() <= 0.0 || gr.height() <= 0.0 {
         return;
     }
@@ -1449,8 +1530,8 @@ pub fn tooltip_text(
 ) -> Option<String> {
     let gi = graph_index_at(area, mouse, st.graphs, st.graph_count);
     let row = row_rect(area, gi, st.graphs, st.graph_count);
-    let plot_left = st.plot_of(row).left();
-    let plot_w = st.plot_of(row).width().trunc();
+    let plot_left = st.plot_of(gi, row).left();
+    let plot_w = st.plot_of(gi, row).width().trunc();
     if plot_w <= 0.0 || area.height() <= 0.0 {
         return None;
     }
@@ -1682,7 +1763,7 @@ mod tests {
                 grid_y: 4,
             };
             let row = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 300.0));
-            st.plot_of(row).width()
+            st.plot_of(0, row).width()
         };
         let normal = width(OverlayMode::Shared, false);
         assert_eq!(width(OverlayMode::Shared, true), normal - GRAPH_SIDE_MAX);
@@ -1704,6 +1785,62 @@ mod tests {
         assert_eq!(fit(8.0).as_deref(), Some("G2 volt"));
         assert_eq!(fit(4.0).as_deref(), Some("G2 …"));
         assert_eq!(fit(1.0), None);
+    }
+
+    #[test]
+    fn legend_wraps_to_rows_and_lowers_only_that_plot() {
+        assert_eq!(
+            legend_rows(&[40.0, 40.0], 100.0, 3),
+            vec![Range { start: 0, end: 2 }]
+        );
+        assert_eq!(legend_rows(&[60.0, 60.0, 30.0], 120.0, 3), [0..1, 1..3]);
+        // 段が足りないときは均等に分ける
+        assert_eq!(legend_rows(&[90.0; 5], 100.0, 2), [0..3, 3..5]);
+        assert_eq!(legend_rows(&[], 100.0, 3), Vec::<Range<usize>>::new());
+
+        let sources = [Source {
+            id: 1,
+            data: Some(data(0.0, &[1.0, 2.0])),
+        }];
+        let mut graphs = vec![GraphState::default(); 3];
+        for g in &mut graphs {
+            (g.src, g.col) = (Some(0), Some(0));
+        }
+        (graphs[1].overlay, graphs[2].overlay) = (true, true);
+        let settings = DisplaySettings::default();
+        let st = state(&sources, &graphs, &settings);
+        let size = |w, h| Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
+        let top = |gi, w, h| st.plot_of(gi, size(w, h)).top();
+        assert_eq!(top(0, 900.0, 300.0), GRAPH_MT);
+        assert_eq!(top(0, 300.0, 300.0), GRAPH_MT + 2.0 * LEGEND_ROW_H);
+        // 重ね先でないグラフと、低いグラフは変えない
+        assert_eq!(top(1, 300.0, 300.0), GRAPH_MT);
+        assert_eq!(top(0, 300.0, 100.0), GRAPH_MT);
+    }
+
+    #[test]
+    fn single_color_still_tells_overlaid_lines_apart() {
+        let sources = [Source {
+            id: 1,
+            data: Some(data(0.0, &[1.0, 2.0])),
+        }];
+        let mut graphs = vec![GraphState::default(); 3];
+        for (i, g) in graphs.iter_mut().enumerate() {
+            (g.src, g.col, g.color) = (Some(0), Some(0), i);
+        }
+        (graphs[1].overlay, graphs[2].overlay) = (true, true);
+        let settings = DisplaySettings {
+            color: super::super::state::ColorPreset::Single(1),
+            ..Default::default()
+        };
+        let st = state(&sources, &graphs, &settings);
+        let base = graph_line_color(&settings, 0);
+        let (a, b) = (st.overlay_color(1), st.overlay_color(2));
+        assert!(a != base && b != base && a != b);
+        // グラフ別配色は、そのグラフの色のまま
+        let settings = DisplaySettings::default();
+        let st = state(&sources, &graphs, &settings);
+        assert_eq!(st.overlay_color(2), graph_line_color(&settings, 2));
     }
 
     #[test]

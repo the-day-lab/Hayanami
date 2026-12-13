@@ -51,8 +51,11 @@ pub fn file_label(sources: &[Source], path: &str) -> String {
         .filter_map(|s| s.data.as_ref())
         .any(|d| d.filepath != path && d.display_name().to_lowercase() == name.to_lowercase());
     let folder = text::base_name(path[..path.len() - name.len()].trim_end_matches(['\\', '/']));
-    // ZIP を展開した一時フォルダの名前は、見ても分からないので付けない
-    if shared && !folder.is_empty() && !folder.starts_with("Hayanami_") {
+    // ZIP を展開した一時フォルダ（Hayanami_ と 16 進 8 桁）の名前は、見ても分からないので付けない
+    let temp = folder
+        .strip_prefix("Hayanami_")
+        .is_some_and(|id| id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    if shared && !folder.is_empty() && !temp {
         format!("{folder}\\{name}")
     } else {
         name.to_string()
@@ -399,6 +402,20 @@ pub fn graph_line_color(settings: &DisplaySettings, color: usize) -> egui::Color
     super::theme::line_color(egui::Color32::from_rgb(r, g, b))
 }
 
+/// 重ねた線の色。単色の設定では元の線と同じ色になるので、残りの色を重ねた順（order）に割り当てる
+pub fn overlay_line_color(settings: &DisplaySettings, color: usize, order: usize) -> egui::Color32 {
+    let ColorPreset::Single(base) = settings.color else {
+        return graph_line_color(settings, color);
+    };
+    let n = PALETTE.len();
+    let other = (base + 1 + order % (n - 1)) % n;
+    let varied = DisplaySettings {
+        color: ColorPreset::Varied,
+        ..settings.clone()
+    };
+    graph_line_color(&varied, other)
+}
+
 /// 経過秒を「12.3秒」「1分05秒」にする
 pub fn format_elapsed(seconds: f64) -> String {
     if seconds < 60.0 {
@@ -427,6 +444,13 @@ mod tests {
         assert_eq!(source_label(&s, 0), r"a\t.csv");
         assert_eq!(source_label(&s, 1), r"b\t.csv");
         assert_eq!(source_label(&s, 2), "u.csv");
+        // ZIP の展開先の一時フォルダ名は出さないが、似た名前のフォルダは出す
+        let s = [
+            source(r"C:\tmp\Hayanami_0A1B2C3D\t.csv"),
+            source(r"C:\tmp\Hayanami_data\t.csv"),
+        ];
+        assert_eq!(source_label(&s, 0), "t.csv");
+        assert_eq!(source_label(&s, 1), r"Hayanami_data\t.csv");
     }
 
     #[test]

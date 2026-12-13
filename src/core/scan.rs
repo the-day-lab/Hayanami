@@ -68,6 +68,15 @@ pub fn extract_zip(zip_path: &Path) -> Option<(PathBuf, Vec<String>)> {
     let f = std::fs::File::open(zip_path).ok()?;
     let mut archive = zip::ZipArchive::new(f).ok()?;
     let temp = unique_temp_dir()?;
+    // ZIP の直下のファイルも、どの ZIP のものか見分けられるように、ZIP 名のフォルダへ展開する。
+    // 名前がパスに使えないときは、一時フォルダの直下
+    let root = zip_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .and_then(inside_path)
+        .map(|stem| temp.join(stem))
+        .filter(|dir| std::fs::create_dir(dir).is_ok())
+        .unwrap_or_else(|| temp.clone());
     for i in 0..archive.len() {
         let Ok(mut entry) = archive.by_index(i) else {
             continue;
@@ -77,7 +86,7 @@ pub fn extract_zip(zip_path: &Path) -> Option<(PathBuf, Vec<String>)> {
         let Some(rel) = inside_path(&name) else {
             continue;
         };
-        let out = temp.join(rel);
+        let out = root.join(rel);
         if name.ends_with(['/', '\\']) {
             let _ = std::fs::create_dir_all(&out);
             continue;
@@ -91,7 +100,7 @@ pub fn extract_zip(zip_path: &Path) -> Option<(PathBuf, Vec<String>)> {
         let _ = std::io::copy(&mut entry, &mut w);
     }
     let mut files = Vec::new();
-    walk(&temp, FOLDER_RECURSE_DEPTH, &mut |path| {
+    walk(&root, FOLDER_RECURSE_DEPTH, &mut |path| {
         if table_extension(&path).is_some() {
             files.push(path.to_string_lossy().into_owned());
         }
@@ -166,7 +175,28 @@ mod tests {
             .iter()
             .map(|f| f.replace(&*temp.to_string_lossy(), "").replace('\\', "/"))
             .collect();
-        assert_eq!(names, vec!["/a.tsv", "/sub/b.csv", "/sub/sub2/c.tsv"]);
+        // 直下のファイルも ZIP の名前で見分けられるように、ZIP 名のフォルダへ展開する
+        let want = ["a.tsv", "sub/b.csv", "sub/sub2/c.tsv"].map(|n| format!("/データ一式/{n}"));
+        assert_eq!(names, want);
+        let _ = std::fs::remove_dir_all(&temp);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn zip_named_with_dots_stays_in_the_temp_folder() {
+        let dir = std::env::temp_dir().join(format!("波形ビューア_zip点_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // 拡張子を除いた名前が「..」になる
+        let zp = dir.join("...zip");
+        {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&zp).unwrap());
+            z.start_file("a.csv", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            z.write_all(b"x").unwrap();
+            z.finish().unwrap();
+        }
+        let (temp, files) = extract_zip(&zp).unwrap();
+        assert_eq!(files, [temp.join("a.csv").to_string_lossy()]);
         let _ = std::fs::remove_dir_all(&temp);
         let _ = std::fs::remove_dir_all(&dir);
     }
