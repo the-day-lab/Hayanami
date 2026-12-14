@@ -1532,6 +1532,16 @@ impl App {
     }
 }
 
+/// ステータスバーの無い窓に、つまみ用の細い帯を下端に足す（ボタンやスクロールバーと重ねないため）。
+/// 中身の `CentralPanel` より先に呼ぶ
+pub(super) fn size_grip_strip(ui: &mut egui::Ui, fill: egui::Color32) {
+    egui::Panel::bottom("size_grip_strip")
+        .exact_size(14.0)
+        .frame(egui::Frame::NONE.fill(fill))
+        .show_separator_line(false)
+        .show(ui, size_grip);
+}
+
 /// ステータスバー右下のサイズ変更つまみ。
 /// 点を斜めに並べて描き、ドラッグで窓の右下からのサイズ変更を始める。最大化中は出さない
 pub(super) fn size_grip(ui: &mut egui::Ui) {

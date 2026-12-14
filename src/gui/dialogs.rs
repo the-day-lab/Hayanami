@@ -4,7 +4,7 @@
 //! それぞれ別の OS ウィンドウ（egui のビューポート）として開き、モーダルの間は
 //! メイン画面の操作を受け付けない。
 
-use super::app::{App, CaptureAction, Confirm};
+use super::app::{App, CaptureAction, Confirm, size_grip_strip};
 use super::state::{
     ColorPreset, DisplaySettings, MAX_SOURCES, PALETTE, XAXIS_AUTO, XAXIS_FORMAT_DEFAULT,
     source_label, xaxis_presets,
@@ -775,12 +775,13 @@ impl App {
         let mut act = Act::None;
         let mut image_rect = None;
         let id = CaptureTarget::Stats.viewport_id();
-        let builder = dialog_builder(ctx, id, t_stats(), 430.0, 640.0, true);
+        let builder = dialog_builder(ctx, id, t_stats(), 430.0, 654.0, true);
         let has_a = self.region_a.is_some();
         ctx.show_viewport_immediate(id, builder, |ui, _| {
             if ui.input(|i| i.viewport().close_requested()) {
                 act = Act::Close;
             }
+            size_grip_strip(ui, theme::plot_bg());
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(theme::plot_bg()).inner_margin(8.0))
                 .show(ui, |ui| {
@@ -875,20 +876,26 @@ impl App {
             ViewportId::from_hash_of("compare"),
             t_compare(),
             760.0,
-            820.0,
+            834.0,
             true,
         );
         ctx.show_viewport_immediate(ViewportId::from_hash_of("compare"), builder, |ui, _| {
             if ui.input(|i| i.viewport().close_requested()) {
                 open = false;
             }
+            size_grip_strip(ui, theme::plot_bg());
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(theme::plot_bg()).inner_margin(8.0))
                 .show(ui, |ui| {
                     let avail = ui.available_size();
                     let text_h = (avail.y - 8.0 * 2.0 - 30.0).max(50.0);
-                    let col_w = ((avail.x - 2.0 * 2.0 - 6.0 * 4.0) / 3.0).max(40.0);
-                    ui.horizontal_top(|ui| {
+                    // 区切り線 2 本（幅 6）と、5 個の部品の間の隙間 4 か所（6）を引いて 3 等分する
+                    let col_w = ((avail.x - 6.0 * 2.0 - 6.0 * 4.0) / 3.0).max(40.0);
+                    // 行の高さを本文に合わせて決める。決めないと、縦の区切り線が残りの高さを
+                    // 使い切り、下のボタンが窓の外へ出る
+                    let row = egui::Layout::left_to_right(egui::Align::Min);
+                    ui.allocate_ui_with_layout(vec2(avail.x, text_h), row, |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
                         for (i, t) in [&s.text_a, &s.text_b, &s.text_cmp].into_iter().enumerate() {
                             if i > 0 {
                                 ui.separator();
@@ -956,6 +963,7 @@ impl App {
             if ui.input(|i| i.viewport().close_requested()) {
                 open = false;
             }
+            size_grip_strip(ui, theme::btnface());
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(5.0))
                 .show(ui, |ui| {
