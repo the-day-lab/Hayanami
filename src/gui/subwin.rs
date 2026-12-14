@@ -15,15 +15,16 @@ use super::state::{
 use super::theme;
 use super::widgets::{column_combo, source_combo};
 use egui::{
-    Align2, Color32, ComboBox, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, ViewportBuilder,
-    ViewportId, pos2, vec2,
+    Align2, Color32, ComboBox, Painter, PointerButton, Pos2, Rect, Sense, Shape, Stroke,
+    StrokeKind, Ui, ViewportBuilder, ViewportId, pos2, vec2,
 };
 use hayanami::core::ticks::{nice_ticks, place_ticks};
 use hayanami::tr;
 
 use hayanami::core::analysis::{
-    FftResult, FftWindow, HG_BINS_DEFAULT, HG_BINS_MAX, HG_BINS_MIN, HistogramResult,
-    ScatterResult, auto_bin_count, compute_fft, compute_histogram, compute_scatter,
+    BinError, BinSpec, FftResult, FftWindow, HG_BINS_DEFAULT, HG_BINS_MAX, HG_BINS_MIN,
+    HistogramResult, ScatterResult, auto_bin_count, compute_fft, compute_histogram,
+    compute_scatter,
 };
 use hayanami::core::data::LogData;
 use hayanami::core::export::write_table;
@@ -106,9 +107,24 @@ const AUTO_X_SPACING: f32 = 100.0;
 /// 集計結果
 enum Output {
     Scatter(ScatterResult),
-    Histogram(HistogramResult),
+    Histogram(Result<HistogramResult, BinError>),
     Fft(Result<FftResult, String>),
     Empty,
+}
+
+/// 散布図でホイールと左ドラッグが動かす軸
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ZoomAxes {
+    Both,
+    X,
+    Y,
+}
+
+impl ZoomAxes {
+    /// （X を動かすか, Y を動かすか）
+    fn flags(self) -> (bool, bool) {
+        (self != ZoomAxes::Y, self != ZoomAxes::X)
+    }
 }
 
 struct Rebuilt {
@@ -132,6 +148,19 @@ pub struct SubWin {
     grid_color: Option<Color32>,
     bins: usize,
     bins_text: String,
+    /// ヒストグラムの区分を、個数ではなく幅で指定する
+    by_width: bool,
+    width: f64,
+    width_text: String,
+    /// 区分の下限・上限の入力（空欄はデータに合わせる）
+    lo_text: String,
+    hi_text: String,
+    /// 散布図の点を時刻の順に線でつなぐ
+    connect: bool,
+    zoom_axes: ZoomAxes,
+    /// 散布図で拡大・移動した表示範囲（None は全体）
+    sc_x: Option<(f64, f64)>,
+    sc_y: Option<(f64, f64)>,
     window: FftWindow,
     /// FFT の振幅を dB で表示する
     db: bool,
@@ -167,6 +196,15 @@ impl SubWin {
             grid_color: None,
             bins: HG_BINS_DEFAULT,
             bins_text: HG_BINS_DEFAULT.to_string(),
+            by_width: false,
+            width: 1.0,
+            width_text: "1".to_string(),
+            lo_text: String::new(),
+            hi_text: String::new(),
+            connect: false,
+            zoom_axes: ZoomAxes::Both,
+            sc_x: None,
+            sc_y: None,
             window: FftWindow::Rect,
             db: false,
             job: None,
@@ -182,6 +220,63 @@ impl SubWin {
             dense_tex: None,
         }
     }
+
+    /// 列を選び直したら、前の列の区分と拡大は使わない
+    fn column_changed(&mut self, sources: &[Source]) {
+        self.zoom = None;
+        (self.sc_x, self.sc_y) = (None, None);
+        if self.kind != SubKind::Histogram {
+            return;
+        }
+        let data = index_of(sources, self.x_src).and_then(|i| sources[i].data.as_ref());
+        let col = data.and_then(|d| self.x_col.filter(|&c| c < d.column_count()));
+        // ビン数はスタージェスの公式で自動計算し直す
+        self.bins = auto_bin_count(data.filter(|_| col.is_some()).map_or(0, |d| d.count()));
+        self.bins_text = self.bins.to_string();
+        (self.lo_text, self.hi_text) = (String::new(), String::new());
+        if let (Some(d), Some(c)) = (data, col) {
+            let (min, max) = d.raw_min_max(c);
+            self.set_width(nice_width((max - min) / self.bins as f64));
+        }
+    }
+
+    fn set_width(&mut self, w: f64) {
+        self.width = w;
+        self.width_text = fmt_g(w, 6);
+    }
+
+    fn bin_spec(&self) -> BinSpec {
+        if self.by_width {
+            BinSpec::Width(self.width)
+        } else {
+            BinSpec::Count(self.bins)
+        }
+    }
+
+    /// 区分の下限・上限の指定
+    fn bounds(&self) -> (Option<f64>, Option<f64>) {
+        let parse = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+        (parse(&self.lo_text), parse(&self.hi_text))
+    }
+}
+
+/// 半端な幅を 1・2・5 の並びのきりのいい値へ切り上げる
+fn nice_width(raw: f64) -> f64 {
+    if !(raw > 0.0 && raw.is_finite()) {
+        return 1.0;
+    }
+    let unit = 10f64.powf(raw.log10().floor());
+    let r = raw / unit;
+    let step = if r <= 1.0 {
+        1.0
+    } else if r <= 2.0 {
+        2.0
+    } else if r <= 5.0 {
+        5.0
+    } else {
+        10.0
+    };
+    step * unit
 }
 
 /// 開いている別窓
@@ -233,6 +328,29 @@ impl App {
         self.subs.wins.push(SubWin::new(kind));
     }
 
+    /// （ソース番号, 列番号）を選んだ状態で別窓を開く。None の軸は今の選択のまま
+    pub fn open_sub_with(
+        &mut self,
+        kind: SubKind,
+        x: Option<(usize, usize)>,
+        y: Option<(usize, usize)>,
+    ) {
+        self.open_sub(kind);
+        let pick =
+            |v: Option<(usize, usize)>| v.and_then(|(si, c)| Some((self.sources.get(si)?.id, c)));
+        let (x, y) = (pick(x), pick(y));
+        let Some(w) = self.subs.get_mut(kind) else {
+            return;
+        };
+        if let Some((id, c)) = x {
+            (w.x_src, w.x_col) = (Some(id), Some(c));
+        }
+        if let Some((id, c)) = y {
+            (w.y_src, w.y_col) = (Some(id), Some(c));
+        }
+        w.column_changed(&self.sources);
+    }
+
     /// そのソースを表示している先頭のグラフの表示範囲。なければソースの全範囲
     fn resolve_range(&self, src_idx: usize, d: &LogData) -> (f64, f64) {
         let st = self.draw_state();
@@ -269,7 +387,8 @@ impl App {
             (Some(d), _) => (d.first_ts().unwrap_or(0.0), d.last_ts().unwrap_or(0.0)),
             _ => (0.0, 0.0),
         };
-        let (kind, x_col, y_col, bins, window) = (w.kind, w.x_col, w.y_col, w.bins, w.window);
+        let (kind, x_col, y_col, window) = (w.kind, w.x_col, w.y_col, w.window);
+        let (spec, (lo, hi)) = (w.bin_spec(), w.bounds());
         let same = xi.is_some() && xi == yi;
         let (tx, rx) = channel();
         let ctx = self.ctx.clone();
@@ -288,7 +407,8 @@ impl App {
                 },
                 SubKind::Histogram => match (xd, x_col) {
                     (Some(d), Some(c)) if c < d.column_count() && d.count() > 0 => {
-                        Output::Histogram(compute_histogram(&d, c, bins, use_vr.then_some(range)))
+                        let vr = use_vr.then_some(range);
+                        Output::Histogram(compute_histogram(&d, c, spec, lo, hi, vr))
                     }
                     _ => Output::Empty,
                 },
@@ -323,13 +443,14 @@ impl App {
             Some(self.resolve_range(i, d))
         });
         let key = format!(
-            "{:?}{:?}{:?}{:?}{:?}{}{:?}",
+            "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
             index_of(&self.sources, w.x_src),
             w.x_col,
             index_of(&self.sources, w.y_src),
             w.y_col,
             view_range,
-            w.bins,
+            w.bin_spec(),
+            w.bounds(),
             w.window
         );
         if w.last_req.as_deref() == Some(key.as_str()) {
@@ -390,7 +511,10 @@ impl App {
                     w.plot_rect = plot;
                     let painter = ui.painter_at(plot);
                     match w.kind {
-                        SubKind::Scatter => paint_scatter(ui, &painter, plot, w),
+                        SubKind::Scatter => {
+                            scatter_input(ui, plot, w);
+                            paint_scatter(ui, &painter, plot, w);
+                        }
                         SubKind::Histogram => paint_histogram(&painter, plot, w),
                         SubKind::Fft => {
                             fft_input(ui, plot, w);
@@ -446,7 +570,8 @@ fn status_text(w: &SubWin) -> String {
             format!("準備完了　点数: {}件", r.points.len()),
             format!("Ready   Points: {}", r.points.len())
         ),
-        Output::Histogram(_) => tr!("準備完了", "Ready").to_string(),
+        Output::Histogram(Ok(_)) => tr!("準備完了", "Ready").to_string(),
+        Output::Histogram(Err(e)) => bin_error_message(*e).to_string(),
         Output::Fft(Ok(r)) => tr!(
             format!("準備完了　スペクトル点数: {}件", r.freq.len()),
             format!("Ready   Spectrum points: {}", r.freq.len())
@@ -494,34 +619,22 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
     };
     match w.kind {
         SubKind::Scatter => {
-            pick(ui, tr!("X軸:", "X axis:"), &mut w.x_src, &mut w.x_col, "x");
-            pick(ui, tr!("Y軸:", "Y axis:"), &mut w.y_src, &mut w.y_col, "y");
+            let x = pick(ui, tr!("X軸:", "X axis:"), &mut w.x_src, &mut w.x_col, "x");
+            let y = pick(ui, tr!("Y軸:", "Y axis:"), &mut w.y_src, &mut w.y_col, "y");
+            if x || y {
+                w.column_changed(sources);
+            }
+            scatter_controls(ui, w);
         }
         SubKind::Histogram => {
             if pick(ui, tr!("列:", "Column:"), &mut w.x_src, &mut w.x_col, "x") {
-                // 列を選び直したらビン数を自動計算し直す（スタージェスの公式）
-                let count = index_of(sources, w.x_src)
-                    .and_then(|i| sources[i].data.as_ref())
-                    .filter(|_| w.x_col.is_some())
-                    .map_or(0, |d| d.count());
-                w.bins = auto_bin_count(count);
-                w.bins_text = w.bins.to_string();
+                w.column_changed(sources);
             }
-            ui.horizontal(|ui| {
-                ui.add_sized([46.0, 22.0], egui::Label::new(tr!("ビン数:", "Bins:")));
-                if ui
-                    .add(egui::TextEdit::singleline(&mut w.bins_text).desired_width(62.0))
-                    .changed()
-                    && let Some(v) = strtol_prefix(w.bins_text.as_bytes())
-                    && (HG_BINS_MIN..=HG_BINS_MAX).contains(&v)
-                {
-                    w.bins = v as usize;
-                }
-            });
+            histogram_controls(ui, w);
         }
         SubKind::Fft => {
             if pick(ui, tr!("列:", "Column:"), &mut w.x_src, &mut w.x_col, "x") {
-                w.zoom = None;
+                w.column_changed(sources);
             }
             ui.horizontal(|ui| {
                 ui.add_sized([32.0, 22.0], egui::Label::new(tr!("窓:", "Window:")));
@@ -610,6 +723,89 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
     ui.add_space(4.0);
 }
 
+/// 区分の指定（個数か幅）と下限・上限
+fn histogram_controls(ui: &mut Ui, w: &mut SubWin) {
+    ui.horizontal(|ui| {
+        ui.add_sized([46.0, 22.0], egui::Label::new(tr!("区分:", "Bins:")));
+        if ui.radio(!w.by_width, tr!("個数", "Count")).clicked() && w.by_width {
+            w.by_width = false;
+        }
+        let edit = egui::TextEdit::singleline(&mut w.bins_text).desired_width(52.0);
+        if ui.add_enabled(!w.by_width, edit).changed()
+            && let Some(v) = strtol_prefix(w.bins_text.as_bytes())
+            && (HG_BINS_MIN..=HG_BINS_MAX).contains(&v)
+        {
+            w.bins = v as usize;
+        }
+        ui.add_space(12.0);
+        if ui.radio(w.by_width, tr!("幅", "Width")).clicked() && !w.by_width {
+            w.by_width = true;
+            // 今の区分に近い、きりのいい幅から始める
+            if let Output::Histogram(Ok(r)) = &w.out
+                && !r.counts.is_empty()
+            {
+                let raw = (r.v_max - r.v_min) / r.counts.len() as f64;
+                w.set_width(nice_width(raw));
+            }
+        }
+        let edit = egui::TextEdit::singleline(&mut w.width_text).desired_width(72.0);
+        if ui.add_enabled(w.by_width, edit).changed()
+            && let Ok(v) = w.width_text.trim().parse::<f64>()
+            && v > 0.0
+            && v.is_finite()
+        {
+            w.width = v;
+        }
+    });
+    ui.horizontal(|ui| {
+        let auto = tr!("自動", "auto");
+        ui.add_sized([46.0, 22.0], egui::Label::new(tr!("下限:", "Min:")));
+        ui.add(
+            egui::TextEdit::singleline(&mut w.lo_text)
+                .desired_width(90.0)
+                .hint_text(auto),
+        );
+        ui.label(tr!("上限:", "Max:"));
+        ui.add(
+            egui::TextEdit::singleline(&mut w.hi_text)
+                .desired_width(90.0)
+                .hint_text(auto),
+        );
+    });
+}
+
+/// 線つなぎと、拡大する軸の選択
+fn scatter_controls(ui: &mut Ui, w: &mut SubWin) {
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut w.connect, tr!("点を線でつなぐ", "Connect points"));
+        ui.separator();
+        ui.label(tr!("ズーム:", "Zoom:"));
+        ui.radio_value(&mut w.zoom_axes, ZoomAxes::Both, tr!("両方", "Both"));
+        ui.radio_value(&mut w.zoom_axes, ZoomAxes::X, tr!("X軸のみ", "X only"));
+        ui.radio_value(&mut w.zoom_axes, ZoomAxes::Y, tr!("Y軸のみ", "Y only"));
+        let zoomed = w.sc_x.is_some() || w.sc_y.is_some();
+        if ui
+            .add_enabled(zoomed, egui::Button::new(tr!("ズーム解除", "Reset zoom")))
+            .clicked()
+        {
+            (w.sc_x, w.sc_y) = (None, None);
+        }
+    });
+}
+
+fn bin_error_message(e: BinError) -> &'static str {
+    match e {
+        BinError::Reversed => tr!(
+            "上限は下限より大きい値にしてください",
+            "Max must be greater than min"
+        ),
+        BinError::TooMany => tr!(
+            "区分が 500 を超えます。幅を大きくするか、範囲を狭めてください",
+            "More than 500 bins. Use a larger width or a narrower range"
+        ),
+    }
+}
+
 fn window_label(k: FftWindow) -> &'static str {
     match k {
         FftWindow::Rect => tr!("矩形(生データ)", "Rectangular (raw)"),
@@ -686,22 +882,31 @@ fn info_label(w: &SubWin) -> String {
                 )
             }
         }
-        Output::Histogram(r) if r.total > 0 => tr!(
-            format!(
-                "件数: {}件　ビン数: {}　平均: {}　標準偏差: {}",
-                r.total,
-                r.counts.len(),
-                fmt_g(r.mean, 4),
-                fmt_g(r.std_dev, 4)
-            ),
-            format!(
-                "Count: {}   Bins: {}   Mean: {}   Std dev: {}",
-                r.total,
-                r.counts.len(),
-                fmt_g(r.mean, 4),
-                fmt_g(r.std_dev, 4)
-            )
-        ),
+        Output::Histogram(Ok(r)) if r.total > 0 || r.outside > 0 => {
+            let n = r.counts.len();
+            let width = fmt_g((r.v_max - r.v_min) / n.max(1) as f64, 4);
+            let mut text = tr!(
+                format!(
+                    "件数: {}件　ビン数: {n}　幅: {width}　平均: {}　標準偏差: {}",
+                    r.total,
+                    fmt_g(r.mean, 4),
+                    fmt_g(r.std_dev, 4)
+                ),
+                format!(
+                    "Count: {}   Bins: {n}   Width: {width}   Mean: {}   Std dev: {}",
+                    r.total,
+                    fmt_g(r.mean, 4),
+                    fmt_g(r.std_dev, 4)
+                )
+            );
+            if r.outside > 0 {
+                text += &tr!(
+                    format!("　範囲外: {}件", r.outside),
+                    format!("   Outside: {}", r.outside)
+                );
+            }
+            text
+        }
         Output::Fft(Ok(r)) if !r.freq.is_empty() => tr!(
             format!(
                 "サンプリング周波数: {} {}　FFT点数(N): {}　スペクトル点数: {}",
@@ -741,7 +946,7 @@ fn save_table(w: &SubWin, is_csv: bool) {
                     .map(|(x, y)| vec![fmt_g(*x, 6), fmt_g(*y, 6)]),
                 is_csv,
             ),
-            Output::Histogram(r) => {
+            Output::Histogram(Ok(r)) => {
                 let n = r.counts.len();
                 let width = if n > 0 {
                     (r.v_max - r.v_min) / n as f64
@@ -995,6 +1200,140 @@ fn empty_message(p: &Painter, plot: Rect, msg: &str) {
     );
 }
 
+/// 散布図の全体表示の範囲（実データ範囲の上下 5% を余白にする）
+fn scatter_full(r: &ScatterResult) -> ((f64, f64), (f64, f64)) {
+    let pad = |lo: f64, hi: f64| {
+        let mut span = hi - lo;
+        if span <= 0.0 {
+            span = if hi.abs() > 0.0 { hi.abs() } else { 1.0 };
+        }
+        (lo - span * 0.05, hi + span * 0.05)
+    };
+    (pad(r.x_min, r.x_max), pad(r.y_min, r.y_max))
+}
+
+/// 範囲 (a, b) を、下端から ratio の位置を動かさずに factor 倍にする。
+/// 全体の幅に対して細かすぎる・広すぎる範囲になるときは変えない
+fn zoom_range((a, b): (f64, f64), ratio: f64, factor: f64, full: (f64, f64)) -> (f64, f64) {
+    let anchor = a + ratio * (b - a);
+    let span = (b - a) * factor;
+    let whole = full.1 - full.0;
+    // 軸の数字が区別できる細かさまで
+    let min = (whole * 1e-6).max(a.abs().max(b.abs()) * 1e-12);
+    if span < min || span > whole * 20.0 {
+        return (a, b);
+    }
+    let lo = anchor - ratio * span;
+    (lo, lo + span)
+}
+
+/// 線分のうち、幅 w・高さ h の枠に入る部分（入らなければ None）
+fn clip_segment(p: (f64, f64), q: (f64, f64), w: f64, h: f64) -> Option<((f64, f64), (f64, f64))> {
+    let (dx, dy) = (q.0 - p.0, q.1 - p.1);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (d, room) in [(-dx, p.0), (dx, w - p.0), (-dy, p.1), (dy, h - p.1)] {
+        if d == 0.0 {
+            if room < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let t = room / d;
+        if d < 0.0 {
+            t0 = t0.max(t);
+        } else {
+            t1 = t1.min(t);
+        }
+        if t0 > t1 {
+            return None;
+        }
+    }
+    let at = |t: f64| (p.0 + dx * t, p.1 + dy * t);
+    Some((at(t0), at(t1)))
+}
+
+/// 画像に 1px の線を打つ（両端は画像の中）
+fn draw_line(img: &mut egui::ColorImage, p: (f64, f64), q: (f64, f64), color: Color32) {
+    let [w, h] = img.size;
+    let steps = (q.0 - p.0).abs().max((q.1 - p.1).abs()).ceil().max(1.0) as usize;
+    for i in 0..=steps {
+        let t = i as f64 / steps as f64;
+        let x = (p.0 + (q.0 - p.0) * t) as usize;
+        let y = (p.1 + (q.1 - p.1) * t) as usize;
+        if x < w && y < h {
+            img.pixels[y * w + x] = color;
+        }
+    }
+}
+
+/// 散布図のホイールズーム・左ドラッグの移動・ダブルクリックでの解除。
+/// 軸の数字の上でホイールを回すと、その軸だけを拡大する
+fn scatter_input(ui: &Ui, plot: Rect, w: &mut SubWin) {
+    let Output::Scatter(r) = &w.out else {
+        return;
+    };
+    if r.points.is_empty() {
+        return;
+    }
+    let area = plot_area(plot);
+    if area.width() <= 0.0 || area.height() <= 0.0 {
+        return;
+    }
+    let resp = ui.interact(
+        plot,
+        ui.make_persistent_id("scatter_plot"),
+        Sense::click_and_drag(),
+    );
+    if resp.double_clicked() {
+        (w.sc_x, w.sc_y) = (None, None);
+        return;
+    }
+    let (full_x, full_y) = scatter_full(r);
+    if let Some(p) = resp.hover_pos() {
+        let wheel: f32 = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::MouseWheel { delta, .. } => Some(delta.y),
+                    _ => None,
+                })
+                .sum()
+        });
+        if wheel != 0.0 {
+            let (zx, zy) = if p.x < area.left() {
+                (false, true)
+            } else if p.y > area.bottom() {
+                (true, false)
+            } else {
+                w.zoom_axes.flags()
+            };
+            let factor = if wheel > 0.0 { 0.8 } else { 1.25 };
+            if zx {
+                let ratio = f64::from((p.x - area.left()) / area.width()).clamp(0.0, 1.0);
+                w.sc_x = Some(zoom_range(w.sc_x.unwrap_or(full_x), ratio, factor, full_x));
+            }
+            if zy {
+                let ratio = f64::from((area.bottom() - p.y) / area.height()).clamp(0.0, 1.0);
+                w.sc_y = Some(zoom_range(w.sc_y.unwrap_or(full_y), ratio, factor, full_y));
+            }
+        }
+    }
+    if resp.dragged_by(PointerButton::Primary) {
+        let d = resp.drag_delta();
+        let (mx, my) = w.zoom_axes.flags();
+        if mx && d.x != 0.0 {
+            let (a, b) = w.sc_x.unwrap_or(full_x);
+            let shift = -f64::from(d.x / area.width()) * (b - a);
+            w.sc_x = Some((a + shift, b + shift));
+        }
+        if my && d.y != 0.0 {
+            let (a, b) = w.sc_y.unwrap_or(full_y);
+            let shift = f64::from(d.y / area.height()) * (b - a);
+            w.sc_y = Some((a + shift, b + shift));
+        }
+    }
+}
+
 fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
     let r = match &w.out {
         Output::Scatter(r) if !r.points.is_empty() => r,
@@ -1014,41 +1353,46 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
     if area.width() <= 0.0 || area.height() <= 0.0 {
         return;
     }
-    // 実データ範囲の上下 5% を余白にする
-    let mut xr = r.x_max - r.x_min;
-    if xr <= 0.0 {
-        xr = if r.x_max.abs() > 0.0 {
-            r.x_max.abs()
-        } else {
-            1.0
-        };
-    }
-    let mut yr = r.y_max - r.y_min;
-    if yr <= 0.0 {
-        yr = if r.y_max.abs() > 0.0 {
-            r.y_max.abs()
-        } else {
-            1.0
-        };
-    }
-    let (x_lo, x_hi) = (r.x_min - xr * 0.05, r.x_max + xr * 0.05);
-    let (y_lo, y_hi) = (r.y_min - yr * 0.05, r.y_max + yr * 0.05);
+    let (full_x, full_y) = scatter_full(r);
+    let (x_lo, x_hi) = w.sc_x.unwrap_or(full_x);
+    let (y_lo, y_hi) = w.sc_y.unwrap_or(full_y);
     let (xs, ys) = (x_hi - x_lo, y_hi - y_lo);
     let ticks = sub_ticks(w, area, (x_lo, x_hi), (y_lo, y_hi), 0.0);
     frame_and_grid(p, area, w, &ticks);
     let (aw, ah) = (area.width().trunc(), area.height().trunc());
+    let (fw, fh) = (f64::from(aw), f64::from(ah));
+    // データの値 → プロットの左上からの位置
+    let to_px = |(x, y): (f64, f64)| ((x - x_lo) / xs * fw, fh - (y - y_lo) / ys * fh);
+    let segments = || {
+        r.points
+            .windows(2)
+            .filter_map(|s| clip_segment(to_px(s[0]), to_px(s[1]), fw, fh))
+    };
+    let screen = |(x, y): (f64, f64)| pos2(area.left() + x as f32, area.top() + y as f32);
     if r.points.len() > 3000 {
-        // 点が多いときは 3×3 の点を画像に打ってまとめて描く
-        let key = format!("{:?}{}", area, theme::is_dark());
+        // 点が多いときは線と 3×3 の点を画像に打ってまとめて描く
+        let key = format!(
+            "{:?}{}{:?}{:?}{}",
+            area,
+            theme::is_dark(),
+            (x_lo, x_hi),
+            (y_lo, y_hi),
+            w.connect
+        );
         if w.dense_tex.as_ref().is_none_or(|(k, _)| *k != key) {
             let (iw, ih) = (aw as usize, ah as usize);
             let mut img = egui::ColorImage::filled([iw, ih], Color32::TRANSPARENT);
-            for &(x, y) in &r.points {
-                let cx = ((x - x_lo) / xs * f64::from(aw)) as i64;
-                let cy = ah as i64 - ((y - y_lo) / ys * f64::from(ah)) as i64;
+            if w.connect {
+                for (a, b) in segments() {
+                    draw_line(&mut img, a, b, theme::data1());
+                }
+            }
+            for &pt in &r.points {
+                let (px, py) = to_px(pt);
+                let (cx, cy) = (px.floor() as i64, py.floor() as i64);
                 for dy in -1..=1 {
                     for dx in -1..=1 {
-                        let (xx, yy) = (cx + dx, cy + dy);
+                        let (xx, yy) = (cx.saturating_add(dx), cy.saturating_add(dy));
                         if xx >= 0 && yy >= 0 && (xx as usize) < iw && (yy as usize) < ih {
                             img.pixels[yy as usize * iw + xx as usize] = theme::data1();
                         }
@@ -1069,40 +1413,46 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
             );
         }
     } else {
-        for &(x, y) in &r.points {
-            let px = area.left() + ((x - x_lo) / xs * f64::from(aw)).trunc() as f32;
-            let py = area.bottom() - ((y - y_lo) / ys * f64::from(ah)).trunc() as f32;
-            if area.contains(pos2(px, py)) {
-                p.circle_filled(pos2(px, py), 2.0, theme::data1());
+        if w.connect {
+            for (a, b) in segments() {
+                p.line_segment([screen(a), screen(b)], Stroke::new(1.0, theme::data1()));
+            }
+        }
+        for &pt in &r.points {
+            let c = screen(to_px(pt));
+            if area.contains(c) {
+                p.circle_filled(c, 2.0, theme::data1());
             }
         }
     }
     if r.has_regression {
-        let clip = p.with_clip_rect(area);
-        let y1 = r.slope * x_lo + r.intercept;
-        let y2 = r.slope * x_hi + r.intercept;
-        let py1 =
-            (f64::from(area.bottom()) - (y1 - y_lo) / ys * f64::from(ah)).clamp(-1e5, 1e5) as f32;
-        let py2 =
-            (f64::from(area.bottom()) - (y2 - y_lo) / ys * f64::from(ah)).clamp(-1e5, 1e5) as f32;
-        clip.line_segment(
-            [pos2(area.left(), py1), pos2(area.right(), py2)],
-            Stroke::new(2.0, Color32::from_rgb(220, 0, 0)),
-        );
+        let at = |x: f64| to_px((x, r.slope * x + r.intercept));
+        if let Some((a, b)) = clip_segment(at(x_lo), at(x_hi), fw, fh) {
+            p.line_segment(
+                [screen(a), screen(b)],
+                Stroke::new(2.0, Color32::from_rgb(220, 0, 0)),
+            );
+        }
     }
     let g = |v: f64| fmt_g(v, 6);
+    // 両端の値は、全体表示ならデータの最小・最大、拡大中は見えている範囲
+    let ends = |zoom: Option<(f64, f64)>, data: (f64, f64)| zoom.unwrap_or(data);
+    let (ex, ey) = (
+        ends(w.sc_x, (r.x_min, r.x_max)),
+        ends(w.sc_y, (r.y_min, r.y_max)),
+    );
     axis_labels(
         p,
         area,
         &ticks,
         AxisText {
-            lo: &g(r.x_min),
-            hi: &g(r.x_max),
+            lo: &g(ex.0),
+            hi: &g(ex.1),
             mid: &g,
         },
         AxisText {
-            lo: &g(r.y_min),
-            hi: &g(r.y_max),
+            lo: &g(ey.0),
+            hi: &g(ey.1),
             mid: &g,
         },
         "",
@@ -1112,16 +1462,20 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
 
 fn paint_histogram(p: &Painter, plot: Rect, w: &SubWin) {
     let r = match &w.out {
-        Output::Histogram(r) if !r.counts.is_empty() && r.total > 0 => r,
-        _ => {
-            empty_message(
-                p,
-                plot,
-                tr!(
+        Output::Histogram(Ok(r)) if !r.counts.is_empty() && r.total > 0 => r,
+        other => {
+            let msg = match other {
+                Output::Histogram(Err(e)) => bin_error_message(*e),
+                Output::Histogram(Ok(r)) if r.outside > 0 => tr!(
+                    "指定した下限・上限の中に値がありません",
+                    "No values between min and max"
+                ),
+                _ => tr!(
                     "列を選択してください（データがありません）",
                     "Select a column (no data)"
                 ),
-            );
+            };
+            empty_message(p, plot, msg);
             return;
         }
     };
@@ -1390,6 +1744,43 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn width_is_rounded_up_to_1_2_5() {
+        assert_eq!(nice_width(0.0), 1.0);
+        assert_eq!(nice_width(7.3), 10.0);
+        assert_eq!(nice_width(13.0), 20.0);
+        assert!((nice_width(0.031) - 0.05).abs() < 1e-12);
+    }
+
+    #[test]
+    fn segments_are_cut_at_the_plot_edges() {
+        let clip = |p, q| clip_segment(p, q, 100.0, 50.0);
+        assert_eq!(
+            clip((-100.0, 25.0), (200.0, 25.0)),
+            Some(((0.0, 25.0), (100.0, 25.0)))
+        );
+        assert_eq!(
+            clip((10.0, 10.0), (20.0, 20.0)),
+            Some(((10.0, 10.0), (20.0, 20.0)))
+        );
+        assert_eq!(clip((-10.0, -10.0), (-5.0, 80.0)), None);
+    }
+
+    #[test]
+    fn zoom_keeps_the_pointed_value_and_stops_at_limits() {
+        let full = (0.0, 100.0);
+        assert_eq!(zoom_range(full, 0.25, 0.8, full), (5.0, 85.0));
+        let mut r = full;
+        for _ in 0..500 {
+            r = zoom_range(r, 0.3, 0.8, full);
+            assert!(r.1 > r.0, "{r:?}");
+        }
+        for _ in 0..500 {
+            r = zoom_range(r, 0.3, 1.25, full);
+        }
+        assert!(r.1 - r.0 <= 2000.0);
+    }
 
     #[test]
     fn axis_title_stays_inside_the_plot_with_a_long_name() {

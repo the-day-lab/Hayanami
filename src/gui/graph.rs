@@ -484,6 +484,15 @@ impl DrawState<'_> {
         (c < d.column_count()).then_some((d, c))
     }
 
+    /// グラフ gi に描いている（ソース番号, 列番号）。自分の列、重ねた列の順
+    pub fn drawn_columns(&self, gi: usize) -> Vec<(usize, usize)> {
+        std::iter::once(gi)
+            .chain(self.overlays_on(gi))
+            .filter(|&i| self.data_col(i).is_some())
+            .filter_map(|i| Some((self.graphs[i].src?, self.graphs[i].col?)))
+            .collect()
+    }
+
     /// 重ね表示に関係しているグラフは、時刻の横軸で描く（XY 表示にできない）
     pub fn xy_allowed(&self, gi: usize) -> bool {
         self.overlay_target(gi).is_none() && self.overlays_on(gi).next().is_none()

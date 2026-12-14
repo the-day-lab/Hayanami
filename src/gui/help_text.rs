@@ -145,6 +145,10 @@ const USAGE_JA: &str = concat!(
     "・実際に集計された時間範囲（開始〜終了時刻）が画面上に明記されます。\n",
     "・点数・相関係数(r)・決定係数(R^2)・最小二乗法による近似直線を自動計算し、\n",
     "  赤い近似直線として重ねて表示します。\n",
+    "・「点を線でつなぐ」をオンにすると、点を時刻の順に線でつなぎます。\n",
+    "・グラフの上でホイールを回すと拡大・縮小、左ドラッグで移動します。「ズーム:」で\n",
+    "  両方／X軸のみ／Y軸のみ を選べます。軸の数字の上で回すと、その軸だけ拡大します。\n",
+    "  「ズーム解除」かダブルクリックで全体に戻ります。CSV/TSV の保存は全部の点です。\n",
     "・散布図ウィンドウを開いたままでも、メイン画面のグラフ操作（ズーム・パン等）を\n",
     "  続けられます（軸の列を選び直すと再描画されます）。\n",
     "・「目盛り線」チェックボックスと本数コンボで、点線グリッドのON/OFFと本数\n",
@@ -158,8 +162,11 @@ const USAGE_JA: &str = concat!(
     "【9. ヒストグラム（度数分布）】\n",
     "・「ヒストグラム」ボタン: 任意のソース・列を1つ選び、値の分布を棒グラフで\n",
     "  確認できるモードレスの別窓を開きます。\n",
-    "・ビン数（区間数）はスタージェスの公式で自動計算されますが、入力欄で手動\n",
-    "  上書きもできます（空欄・0以下・非数値を入力した間は直前の有効値を維持します）。\n",
+    "・区分は「個数」か「幅」で指定します。個数（ビン数）はスタージェスの公式で自動計算され、\n",
+    "  入力欄で上書きできます（空欄・0以下・非数値を入力した間は直前の有効値を維持します）。\n",
+    "  「幅」では 1 区分の幅を指定します（区分は 500 まで）。\n",
+    "・「下限」「上限」で区分の範囲を指定できます（空欄はデータに合わせます）。範囲の外の値は\n",
+    "  数えず、件数を「範囲外」に出します。平均と標準偏差は、数えた値で求めます。\n",
     "・「表示中の区間のみ（メイン画面のズーム範囲に連動）」チェックをONにすると、\n",
     "  メイン画面の先頭グラフの表示区間に集計対象を絞り込み、ズーム・パンにも\n",
     "  自動追従します。OFFの場合はデータ全域が対象です。\n",
@@ -255,6 +262,8 @@ const USAGE_JA: &str = concat!(
     "【16. 右クリックメニュー・XY 表示】\n",
     "・グラフの上でドラッグせずに右クリックすると、目印の追加、Y 軸の対数、横軸の選択、\n",
     "  全体表示、表示範囲の指定、PNG 保存のメニューが出ます（右ドラッグは範囲の統計）。\n",
+    "  「グラフN のヒストグラム／散布図／FFT」で、そのグラフの列を選んだ状態の窓を開きます。\n",
+    "  散布図は、重ねたグラフなら先の 2 本、XY 表示ならその横軸と縦軸が入ります。\n",
     "・「横軸」で時刻の代わりに同じデータの列を選ぶと、XY 表示（点の散布）になります。\n",
     "  打つのは表示範囲の時間帯の点です。「日時同期」をオンにすると、他のグラフの拡大・移動に\n",
     "  合わせて時間帯が変わります。横軸の範囲は列全体で固定です。\n",
@@ -300,8 +309,8 @@ const FEATURES_JA: &str = concat!(
     "  目盛り線もON/OFF・本数・色を個別に設定できます。\n",
     "・グラフ上を中クリックすると青い破線の基準点（デュアルカーソル）を固定でき、\n",
     "  マウス位置との経過時間(ΔT)・各グラフの値の差(ΔY)をツールチップで確認できます。\n",
-    "・任意の1列の値の分布をヒストグラム（度数分布）として確認できます。ビン数は\n",
-    "  自動計算（手動上書き可）、集計範囲は表示中区間／データ全域を切り替えられます。\n",
+    "・任意の1列の値の分布をヒストグラム（度数分布）として確認できます。区分は個数か幅で\n",
+    "  指定でき、集計範囲は表示中区間／データ全域を切り替えられます。\n",
     "・任意の1列の周波数スペクトルをFFTで確認できます。窓関数（矩形／ハニング／\n",
     "  フラットトップ）を切り替えられ、周波数軸はズーム・パンにも対応します。\n",
     "・グラフ画像はBMPに加え、PNG、PDF形式（単一ページ・画像埋め込み）でも保存できます。\n",
@@ -460,6 +469,10 @@ const USAGE_EN: &str = r#"
 [8. Scatter plot (XY correlation)]
 - "Scatter Plot" opens a modeless window: choose any two columns (also from different
   files) for the X and Y axes to see their correlation.
+- "Connect points" joins the points in time order.
+- Turn the wheel on the plot to zoom and drag to pan. "Zoom" chooses both axes, X only or
+  Y only; turning the wheel on an axis's numbers zooms that axis. "Reset zoom" or a
+  double-click shows everything. CSV/TSV output always has all points.
 - "Visible range only" limits the data to the range shown in the top graph and follows
   zoom and pan. When off (default), all data of the X column's source is used.
 - The time range actually used is shown on the window.
@@ -472,8 +485,11 @@ const USAGE_EN: &str = r#"
 
 [9. Histogram]
 - "Histogram" opens a modeless window showing the value distribution of one column.
-- The number of bins follows Sturges' formula and can be overwritten
-  (the last valid value is kept while the field is empty or invalid).
+- Bins are set by "Count" or "Width". The count follows Sturges' formula and can be
+  overwritten (the last valid value is kept while the field is empty or invalid).
+  Up to 500 bins.
+- "Min" / "Max" limit the range of the bins (empty follows the data). Values outside are
+  not counted and shown as "Outside". Mean and std dev use the counted values.
 - "Visible range only" limits the data to the range shown in the top graph.
 - The time range actually used is shown on the window.
 - "Grid lines" and "Color..." work as in the scatter plot.
@@ -548,6 +564,8 @@ const USAGE_EN: &str = r#"
 [16. Context menu and XY view]
 - Right-click a graph without dragging for a menu: add mark, log Y axis, X axis, show all,
   time range and save as PNG. (Right-drag still shows statistics.)
+  "Histogram / Scatter Plot / FFT (Graph N)" open the window with that graph's column
+  selected. The scatter plot takes the first two merged lines, or the XY view's axes.
 - Under "X axis", choose a column of the same data instead of time for an XY (scatter) view.
   Points in the graph's time range are plotted. With "Sync date/time", zooming or panning
   another graph changes that range. The X range covers the whole column.

@@ -133,40 +133,107 @@ pub struct HistogramResult {
     pub mean: f64,
     pub std_dev: f64,
     pub label: String,
+    /// 下限・上限を指定したときに、その外にあった件数
+    pub outside: u64,
 }
 
-/// 度数分布を集計する。range が None ならデータ全域（キャッシュ済みの値を使う）
+/// 区分の切り方
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BinSpec {
+    /// 下限から上限までを、この個数に等分する
+    Count(usize),
+    /// この幅ごとに区切る
+    Width(f64),
+}
+
+/// 度数分布の区分を作れない理由
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinError {
+    /// 上限が下限以下
+    Reversed,
+    /// 幅が細かすぎて、区分が HG_BINS_MAX を超える
+    TooMany,
+}
+
+/// 区分の（下限, 上限, 個数）。(min, max) はデータの値の範囲で、lo・hi は指定があるときだけ。
+/// 幅で区切るときの下限は、指定がなければ幅のきりのいい値にそろえ、上限は幅の倍数に広げる
+pub fn histogram_bins(
+    spec: BinSpec,
+    (min, max): (f64, f64),
+    lo: Option<f64>,
+    hi: Option<f64>,
+) -> Result<(f64, f64, usize), BinError> {
+    // 0.3 / 0.1 が 2.999… になるような誤差で、区分の数がずれないようにする
+    const EPS: f64 = 1e-9;
+    let manual = lo.is_some() || hi.is_some();
+    match spec {
+        BinSpec::Count(n) => {
+            let (a, b) = (lo.unwrap_or(min), hi.unwrap_or(max));
+            if manual && b <= a {
+                return Err(BinError::Reversed);
+            }
+            Ok((a, b, n.clamp(1, HG_BINS_MAX as usize)))
+        }
+        BinSpec::Width(w) => {
+            let a = lo.unwrap_or_else(|| (min / w + EPS).floor() * w);
+            let b = hi.unwrap_or(max);
+            if b < a || (hi.is_some() && b <= a) {
+                return Err(BinError::Reversed);
+            }
+            let n = ((b - a) / w - EPS).ceil().max(1.0);
+            if n > HG_BINS_MAX as f64 {
+                return Err(BinError::TooMany);
+            }
+            Ok((a, a + n * w, n as usize))
+        }
+    }
+}
+
+/// 度数分布を集計する。range が None ならデータ全域（キャッシュ済みの値を使う）。
+/// lo・hi は区分の下限・上限（None はデータに合わせる）
 pub fn compute_histogram(
     d: &LogData,
     col: usize,
-    bins: usize,
+    spec: BinSpec,
+    lo: Option<f64>,
+    hi: Option<f64>,
     range: Option<(f64, f64)>,
-) -> HistogramResult {
-    let bins = bins.max(1);
+) -> Result<HistogramResult, BinError> {
     let values = &d.cols[col];
-    let in_range = |i: usize| range.is_none_or(|(lo, hi)| d.ts[i] >= lo && d.ts[i] <= hi);
-    let ((v_min, v_max), (mean, std_dev)) = match range {
-        None => (d.raw_min_max(col), d.mean_std(col)),
-        Some(_) => {
-            let it = (0..d.count()).filter(|&i| in_range(i)).map(|i| values[i]);
-            (compute_raw_min_max(it.clone()), compute_mean_std(it))
-        }
+    let in_range = |i: usize| range.is_none_or(|(a, b)| d.ts[i] >= a && d.ts[i] <= b);
+    let in_time = || (0..d.count()).filter(|&i| in_range(i)).map(|i| values[i]);
+    let data_range = match range {
+        None => d.raw_min_max(col),
+        Some(_) => compute_raw_min_max(in_time()),
     };
+    let (v_min, v_max, bins) = histogram_bins(spec, data_range, lo, hi)?;
     let mut counts = vec![0u64; bins];
-    let mut span = v_max - v_min;
-    if span <= 0.0 {
-        span = 1.0;
-    }
-    let mut total = 0;
-    for (i, &v) in values.iter().enumerate() {
-        if !in_range(i) || !v.is_finite() {
+    let width = match spec {
+        BinSpec::Width(w) => w,
+        BinSpec::Count(_) if v_max > v_min => (v_max - v_min) / bins as f64,
+        BinSpec::Count(_) => 1.0 / bins as f64,
+    };
+    let manual = lo.is_some() || hi.is_some();
+    let counted = |v: f64| v.is_finite() && (!manual || (v >= v_min && v <= v_max));
+    let (mut total, mut outside) = (0, 0);
+    for v in in_time().filter(|v| v.is_finite()) {
+        if !counted(v) {
+            outside += 1;
             continue;
         }
-        let b = (((v - v_min) / span * bins as f64) as i64).clamp(0, bins as i64 - 1) as usize;
+        let b = (((v - v_min) / width + 1e-9) as i64).clamp(0, bins as i64 - 1) as usize;
         counts[b] += 1;
         total += 1;
     }
-    HistogramResult {
+    // 平均と標準偏差は、数えた値だけで求める
+    let (mean, std_dev) = if manual {
+        compute_mean_std(in_time().filter(|&v| counted(v)))
+    } else if range.is_some() {
+        compute_mean_std(in_time())
+    } else {
+        d.mean_std(col)
+    };
+    Ok(HistogramResult {
         max_count: counts.iter().copied().max().unwrap_or(0),
         counts,
         v_min,
@@ -175,7 +242,8 @@ pub fn compute_histogram(
         mean,
         std_dev,
         label: d.names[col].clone(),
-    }
+        outside,
+    })
 }
 
 // ------------------------------------------------------------
@@ -366,9 +434,28 @@ mod tests {
         let x: Vec<f64> = (0..10).map(f64::from).collect();
         let y: Vec<f64> = (0..10).map(|i| f64::from(i) * 2.0 + 1.0).collect();
         let d = LogData::new("x".into(), ts, vec![x, y], vec!["x".into(), "y".into()]);
-        let h = compute_histogram(&d, 0, 3, None);
+        let h = compute_histogram(&d, 0, BinSpec::Count(3), None, None, None).unwrap();
         assert_eq!(h.counts, vec![3, 3, 4]);
         assert_eq!(h.total, 10);
+        // 下限・上限を指定すると、外の値は数えない
+        let h = compute_histogram(&d, 0, BinSpec::Count(2), Some(2.0), Some(6.0), None).unwrap();
+        assert_eq!((h.counts, h.total, h.outside), (vec![2, 3], 5, 5));
+        assert_eq!(h.mean, 4.0);
+        // 幅で区切ると、下限は幅の倍数にそろい、上限は幅の倍数に広がる
+        let h = compute_histogram(&d, 0, BinSpec::Width(4.0), None, None, None).unwrap();
+        assert_eq!((h.v_min, h.v_max, h.counts), (0.0, 12.0, vec![4, 4, 2]));
+        assert_eq!(
+            histogram_bins(BinSpec::Width(0.1), (0.0, 0.3), None, None),
+            Ok((0.0, 3.0 * 0.1, 3))
+        );
+        assert_eq!(
+            histogram_bins(BinSpec::Width(0.001), (0.0, 9.0), None, None),
+            Err(BinError::TooMany)
+        );
+        assert_eq!(
+            histogram_bins(BinSpec::Count(5), (0.0, 9.0), Some(10.0), None),
+            Err(BinError::Reversed)
+        );
         assert_eq!(auto_bin_count(1000), 11);
         let s = compute_scatter(&d, 0, &d, 1, true, 0.0, 9000.0);
         assert_eq!(s.points.len(), 10);

@@ -12,6 +12,7 @@ use super::state::{
     place_graph, place_in_new_column, split_graph, used_columns,
 };
 use super::subwin::CaptureTarget;
+use super::subwin::SubKind;
 use super::{platform, win32};
 use egui::{CursorIcon, Key, PointerButton, Pos2, Rect, Sense, Ui};
 use hayanami::core::stats::{RectF, build_stats_text, calculate_selection_stats};
@@ -618,6 +619,7 @@ impl App {
         }
         self.x_axis_menu(ui, gi);
         self.all_x_axis_menu(ui);
+        self.analysis_menu(ui, gi);
         ui.separator();
         if ui
             .button(tr!("全体を表示 (Home)", "Show All (Home)"))
@@ -637,6 +639,57 @@ impl App {
         if ui.button(tr!("PNG形式で保存", "Save as PNG")).clicked() {
             ui.close();
             self.request_capture(CaptureTarget::Main, CaptureAction::Png, self.graph_area);
+        }
+    }
+
+    /// そのグラフの列を選んだ状態で、散布図・ヒストグラム・FFT の窓を開く
+    fn analysis_menu(&mut self, ui: &mut Ui, gi: usize) {
+        if gi >= self.graph_count {
+            return;
+        }
+        let st = self.draw_state();
+        let cols = st.drawn_columns(gi);
+        let Some(&first) = cols.first() else {
+            return;
+        };
+        // 散布図の軸は、XY 表示ならその横軸と縦軸、重ねていれば先の 2 本。
+        // 1 本だけなら縦軸に入れて、横軸は窓で選ぶ
+        let (x, y) = match (st.xy(gi), cols.get(1)) {
+            (Some((_, xc, _)), _) => (Some((first.0, xc)), Some(first)),
+            (None, Some(&second)) => (Some(first), Some(second)),
+            (None, None) => (None, Some(first)),
+        };
+        ui.separator();
+        let n = gi + 1;
+        let items = [
+            (
+                SubKind::Histogram,
+                tr!(
+                    format!("グラフ{n} のヒストグラム"),
+                    format!("Histogram (Graph {n})")
+                ),
+            ),
+            (
+                SubKind::Scatter,
+                tr!(
+                    format!("グラフ{n} の散布図"),
+                    format!("Scatter Plot (Graph {n})")
+                ),
+            ),
+            (
+                SubKind::Fft,
+                tr!(format!("グラフ{n} の FFT"), format!("FFT (Graph {n})")),
+            ),
+        ];
+        for (kind, label) in items {
+            if ui.button(label).clicked() {
+                ui.close();
+                if kind == SubKind::Scatter {
+                    self.open_sub_with(kind, x, y);
+                } else {
+                    self.open_sub_with(kind, Some(first), None);
+                }
+            }
         }
     }
 
