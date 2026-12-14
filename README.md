@@ -77,6 +77,23 @@ Empty or non-numeric values are bridged by a line. Turn on "Break lines where va
 
 Try it with the files in `samples/`.
 
+## Load time and size guide
+Measured on the development PC. Speed depends on your hardware.
+
+- CPU: Intel Core i7-11700K (8 cores, 16 threads)
+- Memory: 32 GB
+- Storage: NVMe SSD
+- OS: Windows 11
+
+| Rows (999 columns) | File size | Load (first run) | Load (later runs) | Peak memory |
+|---|---|---|---|---|
+| 10,000 | 56 MB | 0.3 s | 0.1 s | about 0.1 GB |
+| 100,000 | 561 MB | 1.7 s | 0.7 s | about 1.0 GB |
+| 1,000,000 | 5.5 GB | 16.8 s | 5.7 s | about 7.7 GB |
+
+- Time to read the file and prepare it for display (drawing not included). "Later runs" means the file is already in the Windows cache.
+- The limit is set by free memory, not by file size. Allow roughly rows × (columns + 1) × 8 bytes, plus 0.5 GB. If it is not expected to fit, loading is canceled with a message.
+
 ## Build
 Requires the Rust GNU toolchain (`stable-x86_64-pc-windows-gnu`).
 
