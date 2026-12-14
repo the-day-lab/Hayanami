@@ -1353,13 +1353,16 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             pos2(h.right() + 6.0, (h.center().y - 9.0).max(rect.top())),
             rect.max,
         );
-        c.text_in(
-            name,
-            Align2::LEFT_TOP,
-            &tr!(format!("グラフ{}", gi + 1), format!("Graph {}", gi + 1)),
-            ui_font(),
-            theme::label(),
-        );
+        let mut title = tr!(format!("グラフ{}", gi + 1), format!("Graph {}", gi + 1));
+        let merged: Vec<String> = st.overlays_on(gi).map(|i| format!("G{}", i + 1)).collect();
+        if !merged.is_empty() {
+            let merged = merged.join(" ");
+            title += &tr!(
+                format!("（重ね：{merged}）"),
+                format!(" (overlaid: {merged})")
+            );
+        }
+        c.text_in(name, Align2::LEFT_TOP, &title, ui_font(), theme::label());
         return;
     }
     let gr = st.plot_of(gi, rect);
@@ -1840,10 +1843,17 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
     let own = graph_line_color(st.settings, st.graphs[gi].color);
     let mut entries: Vec<LegendEntry> = series(gi, own)
         .into_iter()
-        .chain(
-            st.overlays_on(gi)
-                .filter_map(|oi| series(oi, st.overlay_color(oi))),
-        )
+        .chain(st.overlays_on(gi).map(|oi| {
+            // 列を選んでいない枠も、重ねていることが分かるように並べる
+            series(oi, st.overlay_color(oi)).unwrap_or_else(|| LegendEntry {
+                color: theme::label(),
+                label: tr!(
+                    format!("G{} 未選択", oi + 1),
+                    format!("G{} not selected", oi + 1)
+                ),
+                file: None,
+            })
+        }))
         .collect();
     if gi == 0 && st.diff_pair().is_some() {
         entries.push(LegendEntry {
@@ -3132,6 +3142,20 @@ mod tests {
         assert_eq!(st.y_range(0), d.raw_min_max(col));
         assert_eq!(st.axis_range(0), st.effective_range(1));
         assert_eq!(legend_entries(&st, 0).len(), 1);
+    }
+
+    #[test]
+    fn legend_lists_overlaid_graphs_without_a_column() {
+        let (sources, mut graphs) = merged(0.0);
+        graphs[1].col = None;
+        let settings = DisplaySettings::default();
+        let st = state(&sources, &graphs, &settings);
+        let labels: Vec<String> = legend_entries(&st, 0)
+            .into_iter()
+            .map(|e| e.label)
+            .collect();
+        assert_eq!(labels.len(), 2);
+        assert_eq!(labels[1], "G2 未選択");
     }
 
     #[test]
