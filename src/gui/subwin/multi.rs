@@ -545,13 +545,13 @@ fn matrix(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, r: &MultiResult) {
 }
 
 /// 立体の中の点（各軸 -0.5〜0.5）を、向きに合わせて画面の右・上の成分にする。
-/// 回転も見下ろしもないときは、X が右、Y が上（Z は奥）
+/// 回転も見下ろしもないときは、X が右、Z が上（Y は奥）。高さは CAD と同じく Z
 fn project([x, y, z]: [f64; 3], (yaw, pitch): (f32, f32)) -> (f64, f64) {
     let (sy, cy) = f64::from(yaw).sin_cos();
     let (sp, cp) = f64::from(pitch).sin_cos();
-    let right = x * cy + z * sy;
-    let depth = -x * sy + z * cy;
-    (right, y * cp + depth * sp)
+    let right = x * cy + y * sy;
+    let depth = -x * sy + y * cy;
+    (right, z * cp + depth * sp)
 }
 
 /// 3D。左ドラッグで回転、ホイールで拡大、ダブルクリックで元の向き
@@ -720,8 +720,8 @@ mod tests {
         };
         let p = [0.1, 0.2, 0.3];
         let quarter = std::f32::consts::FRAC_PI_2;
-        near(project(p, (0.0, 0.0)), (0.1, 0.2));
-        near(project(p, (0.0, quarter)), (0.1, 0.3));
-        near(project(p, (quarter, 0.0)), (0.3, 0.2));
+        near(project(p, (0.0, 0.0)), (0.1, 0.3));
+        near(project(p, (0.0, quarter)), (0.1, 0.2));
+        near(project(p, (quarter, 0.0)), (0.2, 0.3));
     }
 }

@@ -862,9 +862,9 @@ fn scatter_controls(ui: &mut Ui, w: &mut SubWin) {
             ui.label(tr!("向き:", "View from:"));
             let quarter = std::f32::consts::FRAC_PI_2;
             for (label, view) in [
-                (tr!("正面(XY)", "Front (XY)"), (0.0, 0.0)),
-                (tr!("上(XZ)", "Top (XZ)"), (0.0, quarter)),
-                (tr!("横(ZY)", "Side (ZY)"), (quarter, 0.0)),
+                (tr!("正面(XZ)", "Front (XZ)"), (0.0, 0.0)),
+                (tr!("上(XY)", "Top (XY)"), (0.0, quarter)),
+                (tr!("横(YZ)", "Side (YZ)"), (quarter, 0.0)),
                 (tr!("斜め", "Angled"), VIEW_DEFAULT),
             ] {
                 if ui.button(label).clicked() {
