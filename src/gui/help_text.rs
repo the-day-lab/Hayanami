@@ -165,7 +165,8 @@ const USAGE_JA: &str = concat!(
     "・区分は「個数」か「幅」で指定します。個数（ビン数）はスタージェスの公式で自動計算され、\n",
     "  入力欄で上書きできます（空欄・0以下・非数値を入力した間は直前の有効値を維持します）。\n",
     "  「幅」では 1 区分の幅を指定します（区分は 500 まで）。\n",
-    "・「下限」「上限」で区分の範囲を指定できます（空欄はデータに合わせます）。範囲の外の値は\n",
+    "・「横軸の範囲（値）」の下限・上限で、左端と右端の値を指定できます\n",
+    "  （空欄はデータに合わせます）。範囲の外の値は\n",
     "  数えず、件数を「範囲外」に出します。平均と標準偏差は、数えた値で求めます。\n",
     "・「表示中の区間のみ（メイン画面のズーム範囲に連動）」チェックをONにすると、\n",
     "  メイン画面の先頭グラフの表示区間に集計対象を絞り込み、ズーム・パンにも\n",
@@ -488,7 +489,7 @@ const USAGE_EN: &str = r#"
 - Bins are set by "Count" or "Width". The count follows Sturges' formula and can be
   overwritten (the last valid value is kept while the field is empty or invalid).
   Up to 500 bins.
-- "Min" / "Max" limit the range of the bins (empty follows the data). Values outside are
+- "X axis range (values)" sets the left and right ends (empty follows the data). Values outside are
   not counted and shown as "Outside". Mean and std dev use the counted values.
 - "Visible range only" limits the data to the range shown in the top graph.
 - The time range actually used is shown on the window.

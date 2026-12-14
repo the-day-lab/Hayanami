@@ -757,19 +757,34 @@ fn histogram_controls(ui: &mut Ui, w: &mut SubWin) {
             w.width = v;
         }
     });
+    // 空欄のときは、今の横軸の端の値を薄く出す
+    let (auto_lo, auto_hi) = match &w.out {
+        Output::Histogram(Ok(r)) if !r.counts.is_empty() && r.total > 0 => {
+            let hint = |v: f64| {
+                let v = fmt_g(v, 6);
+                tr!(format!("自動 ({v})"), format!("auto ({v})"))
+            };
+            (hint(r.v_min), hint(r.v_max))
+        }
+        _ => {
+            let auto = tr!("自動", "auto").to_string();
+            (auto.clone(), auto)
+        }
+    };
     ui.horizontal(|ui| {
-        let auto = tr!("自動", "auto");
-        ui.add_sized([46.0, 22.0], egui::Label::new(tr!("下限:", "Min:")));
+        ui.label(tr!("横軸の範囲（値）:", "X axis range (values):"));
+        ui.add_space(4.0);
+        ui.label(tr!("下限（左端）", "Min (left)"));
         ui.add(
             egui::TextEdit::singleline(&mut w.lo_text)
-                .desired_width(90.0)
-                .hint_text(auto),
+                .desired_width(110.0)
+                .hint_text(auto_lo),
         );
-        ui.label(tr!("上限:", "Max:"));
+        ui.label(tr!("〜 上限（右端）", "- Max (right)"));
         ui.add(
             egui::TextEdit::singleline(&mut w.hi_text)
-                .desired_width(90.0)
-                .hint_text(auto),
+                .desired_width(110.0)
+                .hint_text(auto_hi),
         );
     });
 }
