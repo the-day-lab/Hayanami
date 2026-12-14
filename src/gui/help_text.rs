@@ -149,7 +149,7 @@ const USAGE_JA: &str = concat!(
     "　－ 3列目を色で：点の色が 3 列目の値（小さいと青、大きいと赤）になります。\n",
     "　－ Yを重ねる：同じ X に Y を 4 本まで重ねます。大きさが違うときは「列ごとの範囲にそろえる」。\n",
     "　－ 総当たり：5 列までの全部の組み合わせを並べ、相関係数(r)を添えます。\n",
-    "　－ 3D：Z が高さ方向です。左ドラッグで回転、ホイールで拡大、ダブルクリックで元に戻ります。\n",
+    "　－ 3D：高さ方向は Z（「高さ:」で Y に変更可）。左ドラッグで回転、ホイールで拡大、ダブルクリックで元に戻ります。\n",
     "　　「向き」で正面・上・横から見られます。点の色は Z の値です。\n",
     "　　近似直線と相関の式は「2列」のときだけ出します。\n",
     "・「点を線でつなぐ」をオンにすると、点を時刻の順に線でつなぎます。\n",
@@ -481,7 +481,7 @@ const USAGE_EN: &str = r#"
   "Color by 3rd" colors points by a third column (blue = small, red = large).
   "Several Y" draws up to 4 Y columns over one X ("Fit each column" for different sizes).
   "All pairs" lays out every pair of up to 5 columns with its correlation r.
-  "3D": Z is up. Left-drag rotates, the wheel zooms, a double-click resets; points are colored by Z.
+  "3D": Z is up ("Up:" switches to Y). Left-drag rotates, the wheel zooms, a double-click resets; points are colored by Z.
   The fit line is shown only with "2 columns".
 - "Connect points" joins the points in time order.
 - Turn the wheel on the plot to zoom and drag to pan. "Zoom" chooses both axes, X only or

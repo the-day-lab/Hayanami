@@ -601,9 +601,11 @@ fn space(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, r: &MultiResult) {
         f64::from(area.width().trunc()),
         f64::from(area.height().trunc()),
     );
-    let view = w.view;
+    let (view, z_up) = (w.view, w.z_up);
     let scale = fw.min(fh) * 0.62 * f64::from(w.view_scale);
-    let place = |v: [f64; 3]| {
+    let place = |[a, b, c]: [f64; 3]| {
+        // 高さを Y にするときは、Y と Z を入れ替えて投影する
+        let v = if z_up { [a, b, c] } else { [a, c, b] };
         let (x, y) = project(v, view);
         (fw / 2.0 + x * scale, fh / 2.0 - y * scale)
     };
@@ -644,7 +646,7 @@ fn space(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, r: &MultiResult) {
     };
     let connect = w.connect;
     let key = format!(
-        "{:?}{area:?}{}{view:?}{}{connect}",
+        "{:?}{area:?}{}{view:?}{}{connect}{z_up}",
         w.mode,
         theme::is_dark(),
         w.view_scale

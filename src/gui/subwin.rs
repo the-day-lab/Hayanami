@@ -172,6 +172,8 @@ pub struct SubWin {
     /// 3D の向きと拡大率
     view: (f32, f32),
     view_scale: f32,
+    /// 3D の高さ方向を Z にする（false は Y）
+    z_up: bool,
     /// 散布図で拡大・移動した表示範囲（None は全体）
     sc_x: Option<(f64, f64)>,
     sc_y: Option<(f64, f64)>,
@@ -222,6 +224,7 @@ impl SubWin {
             normalize: false,
             view: VIEW_DEFAULT,
             view_scale: 1.0,
+            z_up: true,
             sc_x: None,
             sc_y: None,
             window: FftWindow::Rect,
@@ -861,16 +864,33 @@ fn scatter_controls(ui: &mut Ui, w: &mut SubWin) {
         if mode == ScatterMode::Space {
             ui.label(tr!("向き:", "View from:"));
             let quarter = std::f32::consts::FRAC_PI_2;
-            for (label, view) in [
-                (tr!("正面(XZ)", "Front (XZ)"), (0.0, 0.0)),
-                (tr!("上(XY)", "Top (XY)"), (0.0, quarter)),
-                (tr!("横(YZ)", "Side (YZ)"), (quarter, 0.0)),
-                (tr!("斜め", "Angled"), VIEW_DEFAULT),
-            ] {
+            let labels = if w.z_up {
+                [
+                    tr!("正面(XZ)", "Front (XZ)"),
+                    tr!("上(XY)", "Top (XY)"),
+                    tr!("横(YZ)", "Side (YZ)"),
+                ]
+            } else {
+                [
+                    tr!("正面(XY)", "Front (XY)"),
+                    tr!("上(XZ)", "Top (XZ)"),
+                    tr!("横(ZY)", "Side (ZY)"),
+                ]
+            };
+            let views = [(0.0, 0.0), (0.0, quarter), (quarter, 0.0)];
+            for (label, view) in labels
+                .into_iter()
+                .zip(views)
+                .chain([(tr!("斜め", "Angled"), VIEW_DEFAULT)])
+            {
                 if ui.button(label).clicked() {
                     (w.view, w.view_scale) = (view, 1.0);
                 }
             }
+            ui.separator();
+            ui.label(tr!("高さ:", "Up:"));
+            ui.radio_value(&mut w.z_up, true, "Z");
+            ui.radio_value(&mut w.z_up, false, "Y");
             return;
         }
         ui.label(tr!("ズーム:", "Zoom:"));
