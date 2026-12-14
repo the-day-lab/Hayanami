@@ -275,6 +275,53 @@ fn axis_label_w(text: &str) -> f32 {
     text.len() as f32 * 7.0 + 8.0
 }
 
+/// 「自動」の時刻の目盛り 1 つ分の間隔の下限（px）
+const TIME_TICK_SPACING: f32 = 48.0;
+
+/// 時刻の目盛り（時刻, 文字）と、左下に 1 回だけ出す日付
+type TimeLabels = (Vec<(f64, String)>, Option<String>);
+
+/// 書式も本数も「自動」の日時の横軸。きりのいい時刻に、重ならない範囲でできるだけ置く。
+/// 目盛りには時刻だけを書き、日付は分けて返す。1 分より細かい間隔では、分の変わり目と
+/// 先頭を除いて秒だけ（`:30`）にする。2 つ置けないときは None
+fn auto_time_labels(t_min: f64, t_max: f64, plot_w: f32) -> Option<TimeLabels> {
+    const DAY_MS: i64 = 86_400_000;
+    let ticks = |spacing: f32| {
+        let min_ms = (t_max - t_min) * f64::from(spacing) / f64::from(plot_w);
+        time_ticks(t_min, t_max, i32::MAX, min_ms)
+    };
+    let mut at = ticks(TIME_TICK_SPACING);
+    if at.len() >= 2 && at[1] - at[0] < 1000.0 {
+        // ミリ秒まで書くと文字が長いので、間隔を広げる
+        at = ticks(axis_label_w("00:00:00.000"));
+    }
+    if at.len() < 2 {
+        return None;
+    }
+    let step = at[1] - at[0];
+    let date = |t: f64| format_timestamp_axis(t, "%#m/%#d");
+    let labels = at
+        .iter()
+        .enumerate()
+        .map(|(i, &t)| {
+            let ms = t.round() as i64;
+            let fmt = if step >= DAY_MS as f64 || ms.rem_euclid(DAY_MS) == 0 {
+                "%#m/%#d"
+            } else if step < 1000.0 {
+                "%#H:%M:%S.%f"
+            } else if ms.rem_euclid(60_000) == 0 {
+                "%#H:%M"
+            } else if i == 0 {
+                "%#H:%M:%S"
+            } else {
+                ":%S"
+            };
+            (t, format_timestamp_axis(t, fmt))
+        })
+        .collect();
+    Some((labels, (step < DAY_MS as f64).then(|| date(t_min))))
+}
+
 /// 「自動」の横軸。詳しい書式から順に、区切りが 2 つ以上入るものを選ぶ。
 /// 戻り値は（書式, 区切りの数）。区切りが 0 なら中央に 1 つだけ出す。
 /// 1 区切りが `ms_below` ミリ秒より短くなる時は、ミリ秒まで出す書式にする
@@ -1385,33 +1432,65 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         );
         c.text_in(r, Align2::CENTER_TOP, s, ui_font(), theme::axis_label());
     };
-    if x_divs == 0 {
-        // 1 つしか入らない幅では、中央の時刻だけを出す
-        let s = format_timestamp_axis(t_min + t_range / 2.0, fmt);
-        label_at(c, gr.center().x, &s);
-    }
-    // （位置, 時刻）。「自動」はきりのいい時刻に置き、入らなければ等分にする
-    let nice = if st.grid_x == GRID_AUTO && x_divs > 0 {
-        time_ticks(t_min, t_max, x_divs, label_step_ms(fmt))
-    } else {
-        Vec::new()
-    };
-    let (x_ticks, _) = place_ticks(nice, t_min, t_max, x_divs);
-    for (i, (f, t)) in x_ticks.into_iter().enumerate() {
+    let x_line = |c: &mut Canvas, f: f64| {
         let px = frac_px(gw, f);
         let x = gr.left() + px as f32;
         if px > 0 && px < gw {
             c.dotted((x, gr.top() + 1.0), (x, gr.bottom() - 1.0), theme::grid());
         }
-        let s = format_timestamp_axis(t, fmt);
-        // 書式を指定している時は本数を保ち、重ならないように文字だけ間引く
-        let step = if auto {
-            1
+        x
+    };
+    let timed = (auto && st.grid_x == GRID_AUTO && !is_row_ts(t_min))
+        .then(|| auto_time_labels(t_min, t_max, gr.width()))
+        .flatten();
+    if let Some((labels, mut date)) = timed {
+        // 直前の文字の右端。端の目盛りなどで重なる文字は飛ばす
+        let mut right = f32::MIN;
+        for (t, mut s) in labels {
+            let x = x_line(c, (t - t_min) / t_range);
+            let mut half = c.text_width(&s, ui_font()) / 2.0;
+            if let Some(d) = date.take() {
+                // 日付は左の余白に出す。入らない狭い列では、先頭の目盛りに付ける
+                let end = (gr.left() - 4.0).min(x - half - 8.0);
+                if end - c.text_width(&d, ui_font()) >= rect.left() + 2.0 {
+                    let pos = pos2(end, gr.bottom() + 8.0);
+                    let color = theme::axis_label();
+                    c.text(pos, Align2::RIGHT_TOP, &d, ui_font(), color);
+                } else {
+                    s = format!("{d} {s}");
+                    half = c.text_width(&s, ui_font()) / 2.0;
+                }
+            }
+            if x - half >= right + 4.0 {
+                label_at(c, x, &s);
+                right = x + half;
+            }
+        }
+    } else {
+        if x_divs == 0 {
+            // 1 つしか入らない幅では、中央の時刻だけを出す
+            let s = format_timestamp_axis(t_min + t_range / 2.0, fmt);
+            label_at(c, gr.center().x, &s);
+        }
+        // （位置, 時刻）。「自動」はきりのいい時刻に置き、入らなければ等分にする
+        let nice = if st.grid_x == GRID_AUTO && x_divs > 0 {
+            time_ticks(t_min, t_max, x_divs, label_step_ms(fmt))
         } else {
-            (axis_label_w(&s) as i32 * x_divs / gw.max(1) + 1).max(1)
+            Vec::new()
         };
-        if i as i32 % step == 0 {
-            label_at(c, x, &s);
+        let (x_ticks, _) = place_ticks(nice, t_min, t_max, x_divs);
+        for (i, (f, t)) in x_ticks.into_iter().enumerate() {
+            let x = x_line(c, f);
+            let s = format_timestamp_axis(t, fmt);
+            // 書式を指定している時は本数を保ち、重ならないように文字だけ間引く
+            let step = if auto {
+                1
+            } else {
+                (axis_label_w(&s) as i32 * x_divs / gw.max(1) + 1).max(1)
+            };
+            if i as i32 % step == 0 {
+                label_at(c, x, &s);
+            }
         }
     }
 
@@ -3110,6 +3189,36 @@ mod tests {
             assert_eq!(cached_movavg(&mut slot, &new, 0, 2)[2], v, "{i} 回目");
         }
     }
+    #[test]
+    fn auto_time_labels_fill_the_width_and_keep_the_date_apart() {
+        use hayanami::core::time::parse_datetime_to_ms as ms;
+        let text = |from: &str, to: &str, w: f32| {
+            let (labels, date) =
+                auto_time_labels(ms(from.as_bytes()), ms(to.as_bytes()), w).unwrap();
+            let labels: Vec<String> = labels.into_iter().map(|(_, s)| s).collect();
+            (labels.join(" "), date)
+        };
+        let day = Some("9/14".to_string());
+        assert_eq!(
+            text("2026/09/14 12:44:39", "2026/09/14 12:46:59", 231.0),
+            ("12:45 :30 12:46 :30".to_string(), day.clone())
+        );
+        assert_eq!(
+            text("2026/09/14 12:44:15", "2026/09/14 12:44:55", 200.0),
+            ("12:44:20 :30 :40 :50".to_string(), day.clone())
+        );
+        // 日をまたぐ所は日付を書く。日単位の間隔では左下の日付は要らない
+        assert_eq!(
+            text("2026/09/14 22:00:00", "2026/09/15 02:00:00", 300.0).0,
+            "22:00 23:00 9/15 1:00 2:00"
+        );
+        assert_eq!(
+            text("2026/09/14 00:00:00", "2026/09/17 00:00:00", 200.0),
+            ("9/14 9/15 9/16 9/17".to_string(), None)
+        );
+        assert!(auto_time_labels(0.0, 1000.0, 10.0).is_none());
+    }
+
     #[test]
     fn auto_axis_shows_milliseconds_below_a_second() {
         let t = 1_700_000_000_000.0;
