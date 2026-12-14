@@ -51,6 +51,8 @@ const USAGE_JA: &str = concat!(
     "・グラフ左上のつまみ（点が並んだ印）を上下にドラッグすると、グラフの順番を\n",
     "  入れ替えられます。行の中央（青い枠が出る位置）に落とすと、そのグラフへ重ねて\n",
     "  1つにまとめられます。まとめたグラフは「重」を外すと元の行に戻ります（Escで取り消し）。\n",
+    "  重ね先の見出し（G2 など）をドラッグして境目や列の右端で離すと、好きな位置へ\n",
+    "  分けて戻せます。別のグラフの中央で離すと、重ね先が移ります。\n",
     "  列の右端（青い帯が出る位置）に落とすと、そのグラフがすぐ右の新しい列に移ります。\n",
     "  列と列の間にも入れられます（列は最大10。空いた列は詰まります）。メニュー\n",
     "  「表示 → 1列に戻す」で、すべてのグラフを1列にまとめられます。\n",
@@ -376,6 +378,8 @@ const USAGE_EN: &str = r#"
 - Drag the handle (dots) at the top left of a graph to reorder graphs.
   Drop it at the center of a row (blue frame) to overlay it onto that graph.
   Uncheck "Ov" to put it back in its own row (Esc cancels a drag).
+  You can also drag its legend entry (G2 ...) and drop it between rows or at the right edge
+  of a column to separate it there. Dropping it on another graph moves the overlay.
   Drop it at the right edge of a column (blue band) to move it to a new column on the right.
   It can also go between columns (up to 10; empty columns are removed). The menu
   "View > Back to 1 column" puts all graphs back into one column.

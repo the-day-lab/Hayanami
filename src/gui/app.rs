@@ -112,6 +112,8 @@ pub struct App {
     pub resize: Option<ResizeDrag>,
     /// 並べ替えでドラッグ中のグラフ番号
     pub reorder: Option<usize>,
+    /// 持っているグラフを見出しから持ち出した（離すと重ねを外す）
+    pub split_drag: bool,
     /// つまんでいるグラフの半透明の写し（番号, 大きさ, 左上を原点にした図形）
     pub ghost: Option<(usize, egui::Vec2, Vec<egui::Shape>)>,
     pub right_drag: Option<(usize, Pos2, Pos2)>,
@@ -195,6 +197,7 @@ impl App {
             drag: None,
             resize: None,
             reorder: None,
+            split_drag: false,
             ghost: None,
             right_drag: None,
             cursor2: None,

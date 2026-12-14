@@ -45,6 +45,8 @@ With two or more graphs, each has a handle (dots) at its top left. Drag it and d
 | Center of a row (blue frame) | Overlay onto that graph (not for the top graph) |
 | Right edge of a column (blue band) | Move to a new column on the right (up to 10 columns) |
 
+To separate an overlaid graph, drag its legend entry (`G2 …`) and drop it between rows or at the right edge of a column. Dropping it on the center of another graph moves the overlay there.
+
 - "View" → "Back to 1 column" puts all graphs back into one column.
 
 ## Supported data

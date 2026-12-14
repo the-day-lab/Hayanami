@@ -9,7 +9,7 @@ use super::graph::{
 };
 use super::state::{
     WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN, add_mark, alone_beside, compact_columns, merge_graph,
-    place_graph, place_in_new_column, used_columns,
+    place_graph, place_in_new_column, split_graph, used_columns,
 };
 use super::subwin::CaptureTarget;
 use super::{platform, win32};
@@ -87,11 +87,16 @@ impl App {
             .unwrap_or(from)
     }
 
+    /// 表示中のグラフの番号
+    fn visible_graphs(&self) -> Vec<usize> {
+        (0..self.graph_count)
+            .filter(|&i| self.graphs[i].is_visible(i))
+            .collect()
+    }
+
     /// 並べ替えのつまみが出ているグラフ（表示中のグラフが 2 つ以上のとき）
     fn handle_graphs(&self) -> Vec<usize> {
-        let v: Vec<usize> = (0..self.graph_count)
-            .filter(|&i| self.graphs[i].is_visible(i))
-            .collect();
+        let v = self.visible_graphs();
         if v.len() < 2 || self.sources.is_empty() {
             Vec::new()
         } else {
@@ -116,7 +121,8 @@ impl App {
         let col = column_at(a, p.x, n);
         let (l, r) = column_x_range(a.width(), col, n);
         if p.x >= a.left() + r - (r - l) * NEW_COLUMN_ZONE
-            && !alone_beside(&self.graphs[..self.graph_count], from, col + 1)
+            && (!self.graphs[from].is_visible(from)
+                || !alone_beside(&self.graphs[..self.graph_count], from, col + 1))
         {
             DropColumn::New(col + 1)
         } else {
@@ -127,7 +133,7 @@ impl App {
     /// 列 col の y の位置へ落とすと、表示中の何番目の前に入るか。
     /// 戻り値は（番号, 挿入位置の線の y）。列が空なら末尾
     fn drop_target(&self, col: usize, y: f32) -> (usize, f32) {
-        let v = self.handle_graphs();
+        let v = self.visible_graphs();
         let mut line = self.graph_area.top();
         let mut last_in_col: Option<usize> = None;
         for (k, &gi) in v.iter().enumerate() {
@@ -153,7 +159,7 @@ impl App {
         let DropColumn::Into(col) = self.drop_column(from, p) else {
             return None;
         };
-        self.handle_graphs().into_iter().find(|&gi| {
+        self.visible_graphs().into_iter().find(|&gi| {
             let row = self.row_of(gi);
             gi != from
                 && column_of(&self.graphs, self.graph_count, gi) == col
@@ -167,6 +173,17 @@ impl App {
             return;
         }
         let count = self.graph_count;
+        if !self.graphs[from].is_visible(from) {
+            self.drop_split(from, p);
+            return;
+        }
+        if self.split_drag {
+            // 別の枠も出ているグラフ：元の重ね先へ戻したら何もせず、それ以外は重ねを外して動かす
+            if self.merge_target(from, p) == Some(self.graphs[from].overlay_to) {
+                return;
+            }
+            self.graphs[from].overlay = false;
+        }
         if let Some(to) = self.merge_target(from, p) {
             if merge_graph(&mut self.graphs[..count], from, to) {
                 compact_columns(&mut self.graphs[..count]);
@@ -185,14 +202,57 @@ impl App {
                 place_graph(&mut self.graphs[..count], from, to, column)
             }
         };
-        let Some(moved) = moved else {
-            return;
-        };
-        compact_columns(&mut self.graphs[..count]);
+        if let Some(moved) = moved {
+            self.after_move(&moved);
+        }
+    }
+
+    /// 並べ替えのあとの後始末
+    fn after_move(&mut self, moved: &[usize]) {
+        compact_columns(&mut self.graphs[..self.graph_count]);
         // 差分の指定は移動先のグラフを追う
         for d in [&mut self.diff_a, &mut self.diff_b] {
             if let Some(&n) = moved.get(*d) {
                 *d = n;
+            }
+        }
+    }
+
+    /// 見出しから持ち出した、重ねて隠れているグラフを離す。
+    /// 別のグラフの中央なら重ね先を移し、それ以外は独立させてその位置に置く
+    fn drop_split(&mut self, from: usize, p: Pos2) {
+        let count = self.graph_count;
+        if let Some(to) = self.merge_target(from, p) {
+            self.graphs[from].overlay_to = to;
+            return;
+        }
+        // 重ね先で見えていた範囲のまま独立させる
+        let zoomed = {
+            let to = &self.graphs[self.graphs[from].overlay_to];
+            to.view_max > to.view_min
+        };
+        let range = self.draw_state().effective_range(from);
+        if let Some((a, b)) = range.filter(|_| zoomed) {
+            self.graphs[from].set_view(a, b);
+        }
+        let target_column = self.graphs[self.graphs[from].overlay_to].column;
+        match self.drop_column(from, p) {
+            DropColumn::Into(col) => {
+                let (k, _) = self.drop_target(col, p.y);
+                let column = used_columns(&self.graphs[..count])
+                    .get(col)
+                    .copied()
+                    .unwrap_or(0);
+                if let Some(moved) = split_graph(&mut self.graphs[..count], from, k, column) {
+                    self.after_move(&moved);
+                }
+            }
+            DropColumn::New(at) => {
+                let g = &mut self.graphs[from];
+                (g.overlay, g.visible, g.column) = (false, true, target_column);
+                if let Some(moved) = place_in_new_column(&mut self.graphs[..count], from, at) {
+                    self.after_move(&moved);
+                }
             }
         }
     }
@@ -211,7 +271,13 @@ impl App {
             egui::Id::unique("drag_ghost"),
         ));
         if self.ghost.as_ref().is_none_or(|g| g.0 != from) {
-            let row = self.row_of(from);
+            // 重ねて隠れているグラフには行がないので、重ね先の大きさを使う
+            let g = &self.graphs[from];
+            let row = self.row_of(if g.is_visible(from) {
+                from
+            } else {
+                g.overlay_to
+            });
             let size = egui::vec2(row.width().min(360.0), row.height().clamp(80.0, 220.0));
             let rect = Rect::from_min_size(Pos2::ZERO, size);
             let mut caches = std::mem::take(&mut self.draw_caches);
@@ -826,11 +892,14 @@ impl App {
                 }
             };
             let (to, y) = self.drop_target(col, m.y);
-            let v = self.handle_graphs();
-            // 動かしても並びも列も変わらない位置には線を出さない
-            if v.iter().position(|&i| i == from).is_some_and(|k| {
-                column_of(&self.graphs, self.graph_count, from) != col || (to != k && to != k + 1)
-            }) {
+            let v = self.visible_graphs();
+            // 動かしても並びも列も変わらない位置には線を出さない（重ねから持ち出すときは常に出す）
+            if self.split_drag
+                || v.iter().position(|&i| i == from).is_none_or(|k| {
+                    column_of(&self.graphs, self.graph_count, from) != col
+                        || (to != k && to != k + 1)
+                })
+            {
                 let cr = column_rect(area, col, &self.graphs, self.graph_count);
                 graph::draw_insert_line(&painter, cr, y);
             }
@@ -919,7 +988,9 @@ impl App {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         } else if self.drag.is_none()
             && self.resize.is_none()
-            && self.mouse.is_some_and(|m| self.hit_handle(m).is_some())
+            && self.mouse.is_some_and(|m| {
+                self.hit_handle(m).is_some() || self.draw_state().legend_hit(area, m).is_some()
+            })
         {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
@@ -929,7 +1000,7 @@ impl App {
             && let Some(p) = press_origin
         {
             if let Some(gi) = self.hit_handle(p) {
-                self.reorder = Some(gi);
+                (self.reorder, self.split_drag) = (Some(gi), false);
             } else if let Some(i) = self.hit_boundary(p) {
                 let j = self.next_visible(i);
                 let gh = area.height();
@@ -941,6 +1012,9 @@ impl App {
                     top: ta,
                     bottom: bb,
                 });
+            } else if let Some(oi) = self.draw_state().legend_hit(area, p) {
+                // 見出しの重ねたグラフを持ち出す
+                (self.reorder, self.split_drag) = (Some(oi), true);
             } else {
                 let st = self.draw_state();
                 let start = (0..self.graph_count)

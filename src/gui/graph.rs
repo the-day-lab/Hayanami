@@ -631,6 +631,27 @@ impl DrawState<'_> {
         })
     }
 
+    /// 見出しの、重ねたグラフの項目の上にあれば、そのグラフの番号（つまんで分けられる）
+    pub fn legend_hit(&self, area: Rect, mouse: Pos2) -> Option<usize> {
+        let gi = graph_index_at(area, mouse, self.graphs, self.graph_count);
+        let row = row_rect(area, gi, self.graphs, self.graph_count);
+        let plot = self.plot_of(gi, row);
+        let lr = legend_area(row, plot);
+        if !lr.contains(mouse) {
+            return None;
+        }
+        let (entries, widths, lines) = self.legend_layout(gi, row.height(), plot.width());
+        let line_h = lr.height() / lines.len().max(1) as f32;
+        let range = lines.get(((mouse.y - lr.top()) / line_h) as usize)?.clone();
+        let x = mouse.x - lr.left();
+        legend_slots(lr.width(), &widths[range.clone()])
+            .into_iter()
+            .zip(&entries[range])
+            .find(|&((left, w), _)| (left..left + w).contains(&x))?
+            .1
+            .graph
+    }
+
     /// 見出しの項目ごとの幅（色の印を含む）
     fn legend_widths(&self, entries: &[LegendEntry]) -> Vec<f32> {
         entries
@@ -1817,6 +1838,8 @@ struct LegendEntry {
     color: Color32,
     label: String,
     file: Option<String>,
+    /// 重ねたグラフの番号（自分の線と差分は None）
+    graph: Option<usize>,
 }
 
 /// グラフ gi に 2 本以上の意味の違う線があるときの説明（自分、重ねた線、差分）。1 本だけなら空
@@ -1838,6 +1861,7 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
             color,
             label: format!("G{} {}", i + 1, d.names[col]),
             file: Some(file_label(st.sources, d)),
+            graph: (i != gi).then_some(i),
         })
     };
     let own = graph_line_color(st.settings, st.graphs[gi].color);
@@ -1852,6 +1876,7 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
                     format!("G{} not selected", oi + 1)
                 ),
                 file: None,
+                graph: Some(oi),
             })
         }))
         .collect();
@@ -1863,6 +1888,7 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
                 format!("Diff (G{}−G{})", st.diff_a + 1, st.diff_b + 1)
             ),
             file: None,
+            graph: None,
         });
     }
     // 自分の列がないグラフは、重ねた線が 1 本でも名前を出す
@@ -1920,16 +1946,30 @@ fn legend_rows(widths: &[f32], avail: f32, max_rows: usize) -> Vec<Range<usize>>
     rows
 }
 
+/// 見出し 1 行の各項目の（左端, 幅）。全部は入らないときは、幅を等分する
+fn legend_slots(avail: f32, widths: &[f32]) -> Vec<(f32, f32)> {
+    let n = widths.len() as f32;
+    let all_fit = row_width(widths) <= avail;
+    let slot = (avail - LEGEND_GAP * (n - 1.0)) / n;
+    let mut x = 0.0;
+    widths
+        .iter()
+        .map(|&full| {
+            let w = if all_fit { full } else { slot };
+            let left = x;
+            x += w + LEGEND_GAP;
+            (left, w)
+        })
+        .collect()
+}
+
 /// 「色の印 名前 - ファイル名」を横に並べる。全部は入らないときは、幅を等分して縮める
 fn draw_legend(c: &mut Canvas, area: Rect, entries: &[LegendEntry], widths: &[f32]) {
-    let n = entries.len() as f32;
     let mark = LEGEND_MARK + LEGEND_MARK_GAP;
     let all_fit = row_width(widths) <= area.width();
-    let slot = (area.width() - LEGEND_GAP * (n - 1.0)) / n;
-    let mut x = area.left();
     let y = area.center().y.trunc();
-    for (e, &full_w) in entries.iter().zip(widths) {
-        let w = if all_fit { full_w } else { slot };
+    for (e, (left, w)) in entries.iter().zip(legend_slots(area.width(), widths)) {
+        let x = area.left() + left;
         if w < LEGEND_MARK {
             break;
         }
@@ -1943,7 +1983,6 @@ fn draw_legend(c: &mut Canvas, area: Rect, entries: &[LegendEntry], widths: &[f3
             let r = Rect::from_min_max(pos2(x + mark, area.top()), pos2(x + w, area.bottom()));
             c.text_in(r, Align2::LEFT_CENTER, &s, ui_font(), theme::label());
         }
-        x += w + LEGEND_GAP;
     }
 }
 
@@ -2801,6 +2840,7 @@ mod tests {
     fn legend_keeps_the_name_and_shortens_the_file() {
         let w = |s: &str| s.chars().count() as f32;
         let e = LegendEntry {
+            graph: None,
             color: Color32::BLACK,
             label: "G2 volt".into(),
             file: Some("sample_10k.csv".into()),

@@ -401,6 +401,20 @@ pub fn place_graph(
     }
 }
 
+/// 重ねて隠れているグラフ from を独立させ、列 column の表示中（from を除く）の k 番目の前へ置く。
+/// 戻り値は「元の番号 → 新しい番号」。番号が変わらなければ None
+pub fn split_graph(
+    graphs: &mut [GraphState],
+    from: usize,
+    k: usize,
+    column: usize,
+) -> Option<Vec<usize>> {
+    let g = graphs.get_mut(from)?;
+    (g.overlay, g.visible, g.column) = (false, true, column);
+    let pos = (0..from).filter(|&i| graphs[i].is_visible(i)).count();
+    place_graph(graphs, from, if k > pos { k + 1 } else { k }, column)
+}
+
 /// グラフ from が列に 1 つだけで、左から at 番目の新しい列がそのすぐ左右になるか（動かしても変わらない）
 pub fn alone_beside(graphs: &[GraphState], from: usize, at: usize) -> bool {
     let column = graphs[from].column;
@@ -753,6 +767,25 @@ mod tests {
         assert!(!merge_graph(&mut g, 0, 1));
         assert!(!merge_graph(&mut g, 1, 1));
         assert!(!merge_graph(&mut g, 1, 2));
+    }
+
+    #[test]
+    fn split_brings_a_merged_graph_back_at_the_chosen_place() {
+        let merged = || {
+            let mut g = graphs(3);
+            assert!(merge_graph(&mut g, 1, 0));
+            g
+        };
+        // 末尾（表示中の 0・2 番の後ろ）へ
+        let mut g = merged();
+        assert_eq!(split_graph(&mut g, 1, 2, 0), Some(vec![0, 2, 1]));
+        assert_eq!(colors(&g), vec![0, 2, 1]);
+        assert!(g.iter().all(|g| g.visible && !g.overlay));
+        // 元の番号の位置へ
+        let mut g = merged();
+        assert_eq!(split_graph(&mut g, 1, 1, 0), None);
+        assert_eq!(colors(&g), vec![0, 1, 2]);
+        assert!(g[1].visible && !g[1].overlay);
     }
 
     #[test]
