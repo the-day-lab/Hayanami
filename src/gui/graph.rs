@@ -1300,6 +1300,19 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             FontId::proportional(21.0),
             theme::text(),
         );
+        // 左の表の何番目の枠かが分かるように、つまみの右に番号を出す
+        let h = handle_rect(rect);
+        let name = Rect::from_min_max(
+            pos2(h.right() + 6.0, (h.center().y - 9.0).max(rect.top())),
+            rect.max,
+        );
+        c.text_in(
+            name,
+            Align2::LEFT_TOP,
+            &tr!(format!("グラフ{}", gi + 1), format!("Graph {}", gi + 1)),
+            ui_font(),
+            theme::label(),
+        );
         return;
     }
     let gr = st.plot_of(gi, rect);
