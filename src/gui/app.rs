@@ -1534,7 +1534,7 @@ impl App {
 
 /// ステータスバー右下のサイズ変更つまみ。
 /// 点を斜めに並べて描き、ドラッグで窓の右下からのサイズ変更を始める。最大化中は出さない
-fn size_grip(ui: &mut egui::Ui) {
+pub(super) fn size_grip(ui: &mut egui::Ui) {
     if ui.input(|i| i.viewport().maximized.unwrap_or(false)) {
         return;
     }

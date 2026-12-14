@@ -2,7 +2,7 @@
 //!
 //! 集計は別スレッドで行い、世代番号で古い結果を捨てる（実行中に来た要求は完了後に最新の選択でやり直す）。
 
-use super::app::{App, CaptureAction};
+use super::app::{App, CaptureAction, size_grip};
 use super::dialogs::t_stats;
 use super::graph::AUTO_Y_SPACING;
 use super::graph::fit_label;
@@ -380,6 +380,7 @@ impl App {
                 .exact_size(22.0)
                 .show(ui, |ui| {
                     ui.label(status_text(w));
+                    size_grip(ui);
                 });
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(8.0))
