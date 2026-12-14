@@ -105,6 +105,75 @@ pub fn compute_scatter(
     r
 }
 
+/// 3 列以上を、先頭の列（X）の時刻にそろえた表
+#[derive(Debug, Clone, Default)]
+pub struct MultiResult {
+    /// 列ごとの値（どれも同じ長さ。対応する値がない行は NaN）
+    pub cols: Vec<Vec<f64>>,
+    /// 列ごとの最小・最大（値がなければ 0, 0）
+    pub ranges: Vec<(f64, f64)>,
+    pub labels: Vec<String>,
+    /// 2 列の組ごとの相関係数（求められない組は None）
+    pub r: Vec<Vec<Option<f64>>>,
+}
+
+/// vars は（データ, 列）。先頭の時刻 [range_min, range_max] の行を対象に、
+/// 同じデータなら同じ行、別のデータなら最も近い時刻の行の値をそろえる。
+/// 先頭の値が欠損の行は除く
+pub fn compute_multi(vars: &[(&LogData, usize)], range_min: f64, range_max: f64) -> MultiResult {
+    let mut out = MultiResult {
+        cols: vec![Vec::new(); vars.len()],
+        labels: vars.iter().map(|&(d, c)| d.names[c].clone()).collect(),
+        ..Default::default()
+    };
+    let Some(&(first, first_col)) = vars.first() else {
+        return out;
+    };
+    for (i, &t) in first.ts.iter().enumerate() {
+        if t < range_min || t > range_max || !first.cols[first_col][i].is_finite() {
+            continue;
+        }
+        for (k, &(d, c)) in vars.iter().enumerate() {
+            let v = if std::ptr::eq(d, first) {
+                d.cols[c][i]
+            } else if d.is_row_axis() == first.is_row_axis() {
+                d.find_nearest(t).map_or(f64::NAN, |j| d.cols[c][j])
+            } else {
+                // 日時のデータと行番号のデータは横軸で対応づけられない
+                f64::NAN
+            };
+            out.cols[k].push(if v.is_finite() { v } else { f64::NAN });
+        }
+    }
+    out.ranges = out
+        .cols
+        .iter()
+        .map(|col| {
+            col.iter()
+                .filter(|v| v.is_finite())
+                .fold(None, |m: Option<(f64, f64)>, &v| {
+                    Some(m.map_or((v, v), |(a, b)| (a.min(v), b.max(v))))
+                })
+                .unwrap_or((0.0, 0.0))
+        })
+        .collect();
+    let n = vars.len();
+    out.r = vec![vec![None; n]; n];
+    for i in 0..n {
+        for j in i + 1..n {
+            let pairs: Vec<(f64, f64)> = out.cols[i]
+                .iter()
+                .zip(&out.cols[j])
+                .filter(|(a, b)| a.is_finite() && b.is_finite())
+                .map(|(&a, &b)| (a, b))
+                .collect();
+            let r = regression(&pairs).map(|(slope, _, r2)| r2.sqrt().copysign(slope));
+            (out.r[i][j], out.r[j][i]) = (r, r);
+        }
+    }
+    out
+}
+
 // ------------------------------------------------------------
 // ヒストグラム
 // ------------------------------------------------------------
@@ -461,6 +530,30 @@ mod tests {
         assert_eq!(s.points.len(), 10);
         assert!((s.slope - 2.0).abs() < 1e-12);
         assert!((s.intercept - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn multi_columns_follow_the_time_of_the_first() {
+        let ts: Vec<f64> = (0..4).map(|i| f64::from(i) * 1000.0).collect();
+        let d = LogData::new(
+            "x".into(),
+            ts,
+            vec![vec![0.0, 1.0, f64::NAN, 3.0], vec![3.0, 2.0, 1.0, f64::NAN]],
+            vec!["a".into(), "b".into()],
+        );
+        let e = LogData::new(
+            "y".into(),
+            vec![10.0, 3010.0],
+            vec![vec![5.0, 7.0]],
+            vec!["c".into()],
+        );
+        let r = compute_multi(&[(&d, 0), (&d, 1), (&e, 0)], 0.0, 3000.0);
+        assert_eq!(r.cols[0], vec![0.0, 1.0, 3.0]);
+        assert_eq!(r.cols[2], vec![5.0, 5.0, 7.0]);
+        assert!(r.cols[1][2].is_nan());
+        assert_eq!(r.ranges, vec![(0.0, 3.0), (2.0, 3.0), (5.0, 7.0)]);
+        assert_eq!(r.r[0][1], Some(-1.0));
+        assert_eq!(r.r[1][0], r.r[0][1]);
     }
 
     #[test]

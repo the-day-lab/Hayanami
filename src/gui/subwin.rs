@@ -2,6 +2,9 @@
 //!
 //! 集計は別スレッドで行い、世代番号で古い結果を捨てる（実行中に来た要求は完了後に最新の選択でやり直す）。
 
+mod multi;
+
+use self::multi::{ScatterMode, VIEW_DEFAULT, selected_vars};
 use super::app::{App, CaptureAction, size_grip};
 use super::dialogs::t_stats;
 use super::graph::AUTO_Y_SPACING;
@@ -23,8 +26,8 @@ use hayanami::tr;
 
 use hayanami::core::analysis::{
     BinError, BinSpec, FftResult, FftWindow, HG_BINS_DEFAULT, HG_BINS_MAX, HG_BINS_MIN,
-    HistogramResult, ScatterResult, auto_bin_count, compute_fft, compute_histogram,
-    compute_scatter,
+    HistogramResult, MultiResult, ScatterResult, auto_bin_count, compute_fft, compute_histogram,
+    compute_multi, compute_scatter,
 };
 use hayanami::core::data::LogData;
 use hayanami::core::export::write_table;
@@ -109,6 +112,8 @@ enum Output {
     Scatter(ScatterResult),
     Histogram(Result<HistogramResult, BinError>),
     Fft(Result<FftResult, String>),
+    /// 散布図の 3 列以上の見せ方（どの見せ方の結果かも持つ）
+    Multi(ScatterMode, MultiResult),
     Empty,
 }
 
@@ -158,6 +163,15 @@ pub struct SubWin {
     /// 散布図の点を時刻の順に線でつなぐ
     connect: bool,
     zoom_axes: ZoomAxes,
+    /// 散布図の見せ方
+    mode: ScatterMode,
+    /// 散布図の 3 本目以降の列（ソース, 列）
+    extra: [(Option<u64>, Option<usize>); 3],
+    /// Y を重ねるとき、列ごとの範囲を縦いっぱいにそろえる
+    normalize: bool,
+    /// 3D の向きと拡大率
+    view: (f32, f32),
+    view_scale: f32,
     /// 散布図で拡大・移動した表示範囲（None は全体）
     sc_x: Option<(f64, f64)>,
     sc_y: Option<(f64, f64)>,
@@ -203,6 +217,11 @@ impl SubWin {
             hi_text: String::new(),
             connect: false,
             zoom_axes: ZoomAxes::Both,
+            mode: ScatterMode::Basic,
+            extra: [(None, None); 3],
+            normalize: false,
+            view: VIEW_DEFAULT,
+            view_scale: 1.0,
             sc_x: None,
             sc_y: None,
             window: FftWindow::Rect,
@@ -389,11 +408,20 @@ impl App {
         };
         let (kind, x_col, y_col, window) = (w.kind, w.x_col, w.y_col, w.window);
         let (spec, (lo, hi)) = (w.bin_spec(), w.bounds());
+        let (mode, vars) = (w.mode, selected_vars(w, &self.sources));
         let same = xi.is_some() && xi == yi;
         let (tx, rx) = channel();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
             let out = match kind {
+                SubKind::Scatter if mode != ScatterMode::Basic => match vars {
+                    Some(vars) => {
+                        let vars: Vec<(&LogData, usize)> =
+                            vars.iter().map(|(d, c)| (&**d, *c)).collect();
+                        Output::Multi(mode, compute_multi(&vars, range.0, range.1))
+                    }
+                    None => Output::Empty,
+                },
                 SubKind::Scatter => match (xd, x_col, yd, y_col) {
                     (Some(dx), Some(cx), Some(dy), Some(cy))
                         if cx < dx.column_count()
@@ -443,7 +471,7 @@ impl App {
             Some(self.resolve_range(i, d))
         });
         let key = format!(
-            "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
+            "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
             index_of(&self.sources, w.x_src),
             w.x_col,
             index_of(&self.sources, w.y_src),
@@ -451,7 +479,9 @@ impl App {
             view_range,
             w.bin_spec(),
             w.bounds(),
-            w.window
+            w.window,
+            w.mode,
+            w.extra.map(|(s, c)| (index_of(&self.sources, s), c))
         );
         if w.last_req.as_deref() == Some(key.as_str()) {
             return;
@@ -476,7 +506,11 @@ impl App {
 
     fn sub_window_ui(&mut self, ctx: &egui::Context, w: &mut SubWin) -> bool {
         // 消えたソースを選んでいたら未選択に戻す
-        for (src, col) in [(&mut w.x_src, &mut w.x_col), (&mut w.y_src, &mut w.y_col)] {
+        let extra = w.extra.iter_mut().map(|(s, c)| (s, c));
+        for (src, col) in [(&mut w.x_src, &mut w.x_col), (&mut w.y_src, &mut w.y_col)]
+            .into_iter()
+            .chain(extra)
+        {
             if src.is_some() && index_of(&self.sources, *src).is_none() {
                 *src = None;
                 *col = None;
@@ -488,7 +522,11 @@ impl App {
         let builder = super::icon::with_app_icon(
             ViewportBuilder::default()
                 .with_title(w.kind.title())
-                .with_inner_size([620.0, 560.0])
+                .with_inner_size(if w.kind == SubKind::Scatter {
+                    [660.0, 680.0]
+                } else {
+                    [620.0, 560.0]
+                })
                 .with_visible(super::dialogs::viewport_exists(ctx, w.kind.viewport_id())),
         );
         let sources = &self.sources;
@@ -511,6 +549,9 @@ impl App {
                     w.plot_rect = plot;
                     let painter = ui.painter_at(plot);
                     match w.kind {
+                        SubKind::Scatter if w.mode != ScatterMode::Basic => {
+                            multi::show_multi(ui, &painter, plot, w);
+                        }
                         SubKind::Scatter => {
                             scatter_input(ui, plot, w);
                             paint_scatter(ui, &painter, plot, w);
@@ -577,6 +618,10 @@ fn status_text(w: &SubWin) -> String {
             format!("Ready   Spectrum points: {}", r.freq.len())
         ),
         Output::Fft(Err(e)) => e.clone(),
+        Output::Multi(_, r) => tr!(
+            format!("準備完了　点数: {}件", r.cols[0].len()),
+            format!("Ready   Points: {}", r.cols[0].len())
+        ),
         Output::Empty => match w.kind {
             SubKind::Scatter => tr!("準備完了　点数: 0件", "Ready   Points: 0").to_string(),
             SubKind::Fft => tr!(
@@ -619,10 +664,24 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
     };
     match w.kind {
         SubKind::Scatter => {
-            let x = pick(ui, tr!("X軸:", "X axis:"), &mut w.x_src, &mut w.x_col, "x");
-            let y = pick(ui, tr!("Y軸:", "Y axis:"), &mut w.y_src, &mut w.y_col, "y");
-            if x || y {
+            let before = w.mode;
+            ui.horizontal(|ui| {
+                ui.label(tr!("見せ方:", "View:"));
+                for m in ScatterMode::ALL {
+                    ui.radio_value(&mut w.mode, m, m.label());
+                }
+            });
+            let (xl, yl) = w.mode.axis_names();
+            let mut changed = before != w.mode;
+            changed |= pick(ui, xl, &mut w.x_src, &mut w.x_col, "x");
+            changed |= pick(ui, yl, &mut w.y_src, &mut w.y_col, "y");
+            for (k, name) in w.mode.extra_names().iter().enumerate() {
+                let (src, col) = &mut w.extra[k];
+                changed |= pick(ui, name, src, col, ["e0", "e1", "e2"][k]);
+            }
+            if changed {
                 w.column_changed(sources);
+                w.dense_tex = None;
             }
             scatter_controls(ui, w);
         }
@@ -791,9 +850,29 @@ fn histogram_controls(ui: &mut Ui, w: &mut SubWin) {
 
 /// 線つなぎと、拡大する軸の選択
 fn scatter_controls(ui: &mut Ui, w: &mut SubWin) {
+    let mode = w.mode;
+    // 総当たりには、線もズームもない
+    if mode == ScatterMode::Matrix {
+        return;
+    }
     ui.horizontal(|ui| {
         ui.checkbox(&mut w.connect, tr!("点を線でつなぐ", "Connect points"));
         ui.separator();
+        if mode == ScatterMode::Space {
+            ui.label(tr!("向き:", "View from:"));
+            let quarter = std::f32::consts::FRAC_PI_2;
+            for (label, view) in [
+                (tr!("正面(XY)", "Front (XY)"), (0.0, 0.0)),
+                (tr!("上(XZ)", "Top (XZ)"), (0.0, quarter)),
+                (tr!("横(ZY)", "Side (ZY)"), (quarter, 0.0)),
+                (tr!("斜め", "Angled"), VIEW_DEFAULT),
+            ] {
+                if ui.button(label).clicked() {
+                    (w.view, w.view_scale) = (view, 1.0);
+                }
+            }
+            return;
+        }
         ui.label(tr!("ズーム:", "Zoom:"));
         ui.radio_value(&mut w.zoom_axes, ZoomAxes::Both, tr!("両方", "Both"));
         ui.radio_value(&mut w.zoom_axes, ZoomAxes::X, tr!("X軸のみ", "X only"));
@@ -806,6 +885,19 @@ fn scatter_controls(ui: &mut Ui, w: &mut SubWin) {
             (w.sc_x, w.sc_y) = (None, None);
         }
     });
+    if mode == ScatterMode::Overlay
+        && ui
+            .checkbox(
+                &mut w.normalize,
+                tr!(
+                    "列ごとの範囲にそろえる（大きさの違う列を見比べる）",
+                    "Fit each column to the height"
+                ),
+            )
+            .changed()
+    {
+        w.sc_y = None;
+    }
 }
 
 fn bin_error_message(e: BinError) -> &'static str {
@@ -922,6 +1014,10 @@ fn info_label(w: &SubWin) -> String {
             }
             text
         }
+        Output::Multi(_, r) => tr!(
+            format!("点数: {}件", r.cols[0].len()),
+            format!("Points: {}", r.cols[0].len())
+        ),
         Output::Fft(Ok(r)) if !r.freq.is_empty() => tr!(
             format!(
                 "サンプリング周波数: {} {}　FFT点数(N): {}　スペクトル点数: {}",
@@ -981,6 +1077,26 @@ fn save_table(w: &SubWin, is_csv: bool) {
                             fmt_g(r.v_min + (i + 1) as f64 * width, 6),
                             r.counts[i].to_string(),
                         ]
+                    }),
+                    is_csv,
+                )
+            }
+            Output::Multi(_, r) => {
+                let labels: Vec<&str> = r.labels.iter().map(String::as_str).collect();
+                write_table(
+                    &mut bw,
+                    &labels,
+                    (0..r.cols[0].len()).map(|i| {
+                        r.cols
+                            .iter()
+                            .map(|c| {
+                                if c[i].is_finite() {
+                                    fmt_g(c[i], 6)
+                                } else {
+                                    String::new()
+                                }
+                            })
+                            .collect()
                     }),
                     is_csv,
                 )
@@ -1217,14 +1333,16 @@ fn empty_message(p: &Painter, plot: Rect, msg: &str) {
 
 /// 散布図の全体表示の範囲（実データ範囲の上下 5% を余白にする）
 fn scatter_full(r: &ScatterResult) -> ((f64, f64), (f64, f64)) {
-    let pad = |lo: f64, hi: f64| {
-        let mut span = hi - lo;
-        if span <= 0.0 {
-            span = if hi.abs() > 0.0 { hi.abs() } else { 1.0 };
-        }
-        (lo - span * 0.05, hi + span * 0.05)
-    };
-    (pad(r.x_min, r.x_max), pad(r.y_min, r.y_max))
+    (pad_range((r.x_min, r.x_max)), pad_range((r.y_min, r.y_max)))
+}
+
+/// 範囲の上下に 5% の余白を足す
+fn pad_range((lo, hi): (f64, f64)) -> (f64, f64) {
+    let mut span = hi - lo;
+    if span <= 0.0 {
+        span = if hi.abs() > 0.0 { hi.abs() } else { 1.0 };
+    }
+    (lo - span * 0.05, hi + span * 0.05)
 }
 
 /// 範囲 (a, b) を、下端から ratio の位置を動かさずに factor 倍にする。
@@ -1290,7 +1408,19 @@ fn scatter_input(ui: &Ui, plot: Rect, w: &mut SubWin) {
     if r.points.is_empty() {
         return;
     }
-    let area = plot_area(plot);
+    let (full_x, full_y) = scatter_full(r);
+    zoom_input(ui, plot, plot_area(plot), w, full_x, full_y);
+}
+
+/// 平面の見せ方の操作。area は点を打つ枠、full_x・full_y は全体表示の範囲
+fn zoom_input(
+    ui: &Ui,
+    plot: Rect,
+    area: Rect,
+    w: &mut SubWin,
+    full_x: (f64, f64),
+    full_y: (f64, f64),
+) {
     if area.width() <= 0.0 || area.height() <= 0.0 {
         return;
     }
@@ -1303,7 +1433,6 @@ fn scatter_input(ui: &Ui, plot: Rect, w: &mut SubWin) {
         (w.sc_x, w.sc_y) = (None, None);
         return;
     }
-    let (full_x, full_y) = scatter_full(r);
     if let Some(p) = resp.hover_pos() {
         let wheel: f32 = ui.input(|i| {
             i.events
@@ -1384,62 +1513,25 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
             .filter_map(|s| clip_segment(to_px(s[0]), to_px(s[1]), fw, fh))
     };
     let screen = |(x, y): (f64, f64)| pos2(area.left() + x as f32, area.top() + y as f32);
-    if r.points.len() > 3000 {
-        // 点が多いときは線と 3×3 の点を画像に打ってまとめて描く
-        let key = format!(
-            "{:?}{}{:?}{:?}{}",
-            area,
-            theme::is_dark(),
-            (x_lo, x_hi),
-            (y_lo, y_hi),
-            w.connect
-        );
-        if w.dense_tex.as_ref().is_none_or(|(k, _)| *k != key) {
-            let (iw, ih) = (aw as usize, ah as usize);
-            let mut img = egui::ColorImage::filled([iw, ih], Color32::TRANSPARENT);
-            if w.connect {
-                for (a, b) in segments() {
-                    draw_line(&mut img, a, b, theme::data1());
-                }
-            }
-            for &pt in &r.points {
-                let (px, py) = to_px(pt);
-                let (cx, cy) = (px.floor() as i64, py.floor() as i64);
-                for dy in -1..=1 {
-                    for dx in -1..=1 {
-                        let (xx, yy) = (cx.saturating_add(dx), cy.saturating_add(dy));
-                        if xx >= 0 && yy >= 0 && (xx as usize) < iw && (yy as usize) < ih {
-                            img.pixels[yy as usize * iw + xx as usize] = theme::data1();
-                        }
-                    }
-                }
-            }
-            let tex = ui
-                .ctx()
-                .load_texture("scatter_dense", img, egui::TextureOptions::NEAREST);
-            w.dense_tex = Some((key, tex));
-        }
-        if let Some((_, tex)) = &w.dense_tex {
-            p.image(
-                tex.id(),
-                Rect::from_min_size(area.min, vec2(aw, ah)),
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        }
-    } else {
-        if w.connect {
+    let connect = w.connect;
+    let key = format!(
+        "{area:?}{}{:?}{:?}{connect}",
+        theme::is_dark(),
+        (x_lo, x_hi),
+        (y_lo, y_hi),
+    );
+    let color = theme::data1();
+    let count = r.points.len();
+    multi::draw_cloud(ui, p, area, &mut w.dense_tex, key, count, |put| {
+        if connect {
             for (a, b) in segments() {
-                p.line_segment([screen(a), screen(b)], Stroke::new(1.0, theme::data1()));
+                put(multi::Mark::Line(a, b, color));
             }
         }
         for &pt in &r.points {
-            let c = screen(to_px(pt));
-            if area.contains(c) {
-                p.circle_filled(c, 2.0, theme::data1());
-            }
+            put(multi::Mark::Dot(to_px(pt), color));
         }
-    }
+    });
     if r.has_regression {
         let at = |x: f64| to_px((x, r.slope * x + r.intercept));
         if let Some((a, b)) = clip_segment(at(x_lo), at(x_hi), fw, fh) {
