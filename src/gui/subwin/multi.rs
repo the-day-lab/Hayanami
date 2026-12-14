@@ -666,6 +666,10 @@ fn space(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, r: &MultiResult) {
         }
     });
     for (axis, name) in ["X", "Y", "Z"].iter().enumerate() {
+        // 手前を向いて点にしか見えない軸の名前は、角に重なるので出さない
+        if screen(place(corner(1 << axis))).distance(screen(place(corner(0)))) < 12.0 {
+            continue;
+        }
         let end = corner(1 << axis).map(|v| v * 1.08);
         clip.text(
             screen(place(end)),
