@@ -5,16 +5,17 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW,
-    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ReleaseDC, SelectObject,
+    CreateSolidBrush, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, GetMonitorInfoW,
+    HGDIOBJ, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ReleaseDC, SelectObject,
 };
 use windows_sys::Win32::Storage::Xps::{PW_CLIENTONLY, PrintWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumThreadWindows, GW_OWNER, GWLP_HWNDPARENT, GetClassNameW, GetClientRect, GetWindow,
-    GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, SW_SHOWMAXIMIZED,
-    SW_SHOWMINIMIZED, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW,
-    SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
+    EnumThreadWindows, GCLP_HBRBACKGROUND, GW_OWNER, GWLP_HWNDPARENT, GetClassNameW, GetClientRect,
+    GetWindow, GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+    SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetClassLongPtrW, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT,
+    WPF_RESTORETOMAXIMIZED,
 };
 
 /// 操作できないときの警告音
@@ -30,6 +31,22 @@ pub fn main_hwnd(frame: &eframe::Frame) -> Option<HWND> {
     match frame.window_handle().ok()?.as_raw() {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get() as HWND),
         _ => None,
+    }
+}
+
+/// 窓の下地の色を指定する。大きさを変えた直後は、描画（DirectComposition）が追いつくまで
+/// 下地が見える。winit は下地を指定しないため、そのままだと白や黒が出る。
+/// 窓の種類（クラス）への指定なので、同じ種類の別窓にも効く
+pub fn set_window_background(main: HWND, [r, g, b]: [u8; 3]) {
+    let color = u32::from(r) | u32::from(g) << 8 | u32::from(b) << 16;
+    // SAFETY: 生きている窓。前に指定した筆は、差し替えた後は使われないので消してよい
+    // （最初は指定なしの 0 が返る）
+    unsafe {
+        let brush = CreateSolidBrush(color);
+        let old = SetClassLongPtrW(main, GCLP_HBRBACKGROUND, brush as isize);
+        if old != 0 {
+            DeleteObject(old as HGDIOBJ);
+        }
     }
 }
 

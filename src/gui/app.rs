@@ -155,6 +155,8 @@ pub struct App {
     layout_request: Option<bool>,
     /// 起動時の位置合わせが済んだか
     placed: bool,
+    /// 窓の下地の色を指定したときの明暗（未指定は None）
+    window_bg_dark: Option<bool>,
     /// 表示言語の選び方（設定ファイルに保存する）
     language: LanguageMode,
     /// 今の窓の位置と大きさ（終了時に保存する。起動直後は前回の値）
@@ -223,6 +225,7 @@ impl App {
             pasted: 0,
             layout_request: None,
             placed: false,
+            window_bg_dark: None,
             language: config.language,
             window: config.window,
             ctx,
@@ -1692,6 +1695,12 @@ impl eframe::App for App {
 
         // 別窓をメイン画面の持ち主付きにし、モーダルの間は下の窓を無効にする
         if let Some(main) = super::win32::main_hwnd(frame) {
+            let dark = super::theme::is_dark();
+            if self.window_bg_dark != Some(dark) {
+                self.window_bg_dark = Some(dark);
+                let c = super::theme::btnface();
+                super::win32::set_window_background(main, [c.r(), c.g(), c.b()]);
+            }
             // 起動時は前回の位置へ。初回は画面の中央に出す（最初の 1 回だけ）
             if !self.placed {
                 self.placed = true;
