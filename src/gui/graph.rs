@@ -1866,9 +1866,18 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
     }
     let series = |i: usize, color: Color32| {
         let (d, col) = st.data_col(i)?;
+        // 重ねた線には「重ね」を付け、別のグラフとして並んでいるのではないと分かるようにする
+        let label = if i == gi {
+            format!("G{} {}", i + 1, d.names[col])
+        } else {
+            tr!(
+                format!("重ね G{} {}", i + 1, d.names[col]),
+                format!("Overlay G{} {}", i + 1, d.names[col])
+            )
+        };
         Some(LegendEntry {
             color,
-            label: format!("G{} {}", i + 1, d.names[col]),
+            label,
             file: Some(file_label(st.sources, d)),
             graph: (i != gi).then_some(i),
         })
@@ -1881,8 +1890,8 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
             series(oi, st.overlay_color(oi)).unwrap_or_else(|| LegendEntry {
                 color: theme::label(),
                 label: tr!(
-                    format!("G{} 未選択", oi + 1),
-                    format!("G{} not selected", oi + 1)
+                    format!("重ね G{} 未選択", oi + 1),
+                    format!("Overlay G{} not selected", oi + 1)
                 ),
                 file: None,
                 graph: Some(oi),
@@ -3204,7 +3213,7 @@ mod tests {
             .map(|e| e.label)
             .collect();
         assert_eq!(labels.len(), 2);
-        assert_eq!(labels[1], "G2 未選択");
+        assert_eq!(labels[1], tr!("重ね G2 未選択", "Overlay G2 not selected"));
     }
 
     #[test]
