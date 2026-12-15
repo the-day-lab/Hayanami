@@ -802,9 +802,11 @@ impl App {
         for gi in 0..self.graph_count {
             let st = self.draw_state();
             if !st.xy_allowed(gi) {
-                // 重ね表示中。黙って飛ばすと変わらない理由が分からないので、番号を知らせる
-                // 重ねられた側（データ未選択でもよい）と、重ねる先の両方を数える
-                overlaid.push(gi + 1);
+                // 重ね表示中（重ねられた側と重ねる先の両方）。黙って飛ばすと変わらない理由が
+                // 分からないので番号を知らせる。時刻へ戻すときは変える必要がないので知らせない
+                if name.is_some() {
+                    overlaid.push(gi + 1);
+                }
                 continue;
             }
             let found = st

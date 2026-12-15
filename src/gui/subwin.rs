@@ -1012,20 +1012,26 @@ fn info_label(w: &SubWin) -> String {
         Output::Histogram(Ok(r)) if r.total > 0 || r.outside > 0 => {
             let n = r.counts.len();
             let width = fmt_g((r.v_max - r.v_min) / n.max(1) as f64, 4);
+            // 範囲内が 0 件のときの平均・標準偏差は 0 になるだけなので出さない
+            let stats = r.total > 0;
             let mut text = tr!(
-                format!(
-                    "件数: {}件　ビン数: {n}　幅: {width}　平均: {}　標準偏差: {}",
-                    r.total,
-                    fmt_g(r.mean, 4),
-                    fmt_g(r.std_dev, 4)
-                ),
-                format!(
-                    "Count: {}   Bins: {n}   Width: {width}   Mean: {}   Std dev: {}",
-                    r.total,
-                    fmt_g(r.mean, 4),
-                    fmt_g(r.std_dev, 4)
-                )
+                format!("件数: {}件　ビン数: {n}　幅: {width}", r.total),
+                format!("Count: {}   Bins: {n}   Width: {width}", r.total)
             );
+            if stats {
+                text += &tr!(
+                    format!(
+                        "　平均: {}　標準偏差: {}",
+                        fmt_g(r.mean, 4),
+                        fmt_g(r.std_dev, 4)
+                    ),
+                    format!(
+                        "   Mean: {}   Std dev: {}",
+                        fmt_g(r.mean, 4),
+                        fmt_g(r.std_dev, 4)
+                    )
+                );
+            }
             if r.outside > 0 {
                 text += &tr!(
                     format!("　範囲外: {}件", r.outside),
