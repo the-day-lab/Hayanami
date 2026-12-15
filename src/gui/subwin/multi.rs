@@ -213,9 +213,10 @@ fn ratio(v: f64, (lo, hi): (f64, f64)) -> f64 {
 fn series_color(i: usize) -> Color32 {
     match i {
         0 => theme::data1(),
-        1 => Color32::from_rgb(235, 130, 0),
-        2 => Color32::from_rgb(30, 160, 80),
-        _ => Color32::from_rgb(170, 70, 200),
+        // 暗い画面でも見えるよう、メインの画面の線と同じ明るさの調整を通す
+        1 => theme::line_color(Color32::from_rgb(235, 130, 0)),
+        2 => theme::line_color(Color32::from_rgb(30, 160, 80)),
+        _ => theme::line_color(Color32::from_rgb(170, 70, 200)),
     }
 }
 

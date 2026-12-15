@@ -18,7 +18,7 @@ const TIME_STEPS: [f64; 32] = [
 ];
 
 /// `raw` 以上で最も小さい 1・2・5 × 10^n
-fn nice_step(raw: f64) -> f64 {
+pub fn nice_step(raw: f64) -> f64 {
     let mag = 10f64.powf(raw.log10().floor());
     [1.0, 2.0, 5.0]
         .into_iter()

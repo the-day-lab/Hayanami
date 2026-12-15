@@ -287,18 +287,7 @@ fn nice_width(raw: f64) -> f64 {
     if !(raw > 0.0 && raw.is_finite()) {
         return 1.0;
     }
-    let unit = 10f64.powf(raw.log10().floor());
-    let r = raw / unit;
-    let step = if r <= 1.0 {
-        1.0
-    } else if r <= 2.0 {
-        2.0
-    } else if r <= 5.0 {
-        5.0
-    } else {
-        10.0
-    };
-    step * unit
+    hayanami::core::ticks::nice_step(raw)
 }
 
 /// 開いている別窓
