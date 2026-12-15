@@ -780,9 +780,7 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
 fn histogram_controls(ui: &mut Ui, w: &mut SubWin) {
     ui.horizontal(|ui| {
         ui.add_sized([46.0, 22.0], egui::Label::new(tr!("区分:", "Bins:")));
-        if ui.radio(!w.by_width, tr!("個数", "Count")).clicked() && w.by_width {
-            w.by_width = false;
-        }
+        ui.radio_value(&mut w.by_width, false, tr!("個数", "Count"));
         let edit = egui::TextEdit::singleline(&mut w.bins_text).desired_width(52.0);
         if ui.add_enabled(!w.by_width, edit).changed()
             && let Some(v) = strtol_prefix(w.bins_text.as_bytes())
@@ -842,6 +840,54 @@ fn histogram_controls(ui: &mut Ui, w: &mut SubWin) {
     });
 }
 
+/// 3D の向きのボタンと、高さにする軸（Z か Y）
+fn space_controls(ui: &mut Ui, w: &mut SubWin) {
+    ui.label(tr!("向き:", "View from:"));
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let labels = if w.z_up {
+        [
+            tr!("正面(XZ)", "Front (XZ)"),
+            tr!("上(XY)", "Top (XY)"),
+            tr!("横(YZ)", "Side (YZ)"),
+        ]
+    } else {
+        [
+            tr!("正面(XY)", "Front (XY)"),
+            tr!("上(XZ)", "Top (XZ)"),
+            tr!("横(ZY)", "Side (ZY)"),
+        ]
+    };
+    let views = [(0.0, 0.0), (0.0, quarter), (quarter, 0.0)];
+    for (label, view) in labels
+        .into_iter()
+        .zip(views)
+        .chain([(tr!("斜め", "Angled"), VIEW_DEFAULT)])
+    {
+        if ui.button(label).clicked() {
+            (w.view, w.view_scale) = (view, 1.0);
+        }
+    }
+    ui.separator();
+    ui.label(tr!("高さ:", "Up:"));
+    ui.radio_value(&mut w.z_up, true, "Z");
+    ui.radio_value(&mut w.z_up, false, "Y");
+}
+
+/// 平面の見せ方のズームする軸の選択と解除
+fn zoom_controls(ui: &mut Ui, w: &mut SubWin) {
+    ui.label(tr!("ズーム:", "Zoom:"));
+    ui.radio_value(&mut w.zoom_axes, ZoomAxes::Both, tr!("両方", "Both"));
+    ui.radio_value(&mut w.zoom_axes, ZoomAxes::X, tr!("X軸のみ", "X only"));
+    ui.radio_value(&mut w.zoom_axes, ZoomAxes::Y, tr!("Y軸のみ", "Y only"));
+    let zoomed = w.sc_x.is_some() || w.sc_y.is_some();
+    if ui
+        .add_enabled(zoomed, egui::Button::new(tr!("ズーム解除", "Reset zoom")))
+        .clicked()
+    {
+        (w.sc_x, w.sc_y) = (None, None);
+    }
+}
+
 /// 線つなぎと、拡大する軸の選択
 fn scatter_controls(ui: &mut Ui, w: &mut SubWin) {
     let mode = w.mode;
@@ -853,47 +899,9 @@ fn scatter_controls(ui: &mut Ui, w: &mut SubWin) {
         ui.checkbox(&mut w.connect, tr!("点を線でつなぐ", "Connect points"));
         ui.separator();
         if mode == ScatterMode::Space {
-            ui.label(tr!("向き:", "View from:"));
-            let quarter = std::f32::consts::FRAC_PI_2;
-            let labels = if w.z_up {
-                [
-                    tr!("正面(XZ)", "Front (XZ)"),
-                    tr!("上(XY)", "Top (XY)"),
-                    tr!("横(YZ)", "Side (YZ)"),
-                ]
-            } else {
-                [
-                    tr!("正面(XY)", "Front (XY)"),
-                    tr!("上(XZ)", "Top (XZ)"),
-                    tr!("横(ZY)", "Side (ZY)"),
-                ]
-            };
-            let views = [(0.0, 0.0), (0.0, quarter), (quarter, 0.0)];
-            for (label, view) in labels
-                .into_iter()
-                .zip(views)
-                .chain([(tr!("斜め", "Angled"), VIEW_DEFAULT)])
-            {
-                if ui.button(label).clicked() {
-                    (w.view, w.view_scale) = (view, 1.0);
-                }
-            }
-            ui.separator();
-            ui.label(tr!("高さ:", "Up:"));
-            ui.radio_value(&mut w.z_up, true, "Z");
-            ui.radio_value(&mut w.z_up, false, "Y");
-            return;
-        }
-        ui.label(tr!("ズーム:", "Zoom:"));
-        ui.radio_value(&mut w.zoom_axes, ZoomAxes::Both, tr!("両方", "Both"));
-        ui.radio_value(&mut w.zoom_axes, ZoomAxes::X, tr!("X軸のみ", "X only"));
-        ui.radio_value(&mut w.zoom_axes, ZoomAxes::Y, tr!("Y軸のみ", "Y only"));
-        let zoomed = w.sc_x.is_some() || w.sc_y.is_some();
-        if ui
-            .add_enabled(zoomed, egui::Button::new(tr!("ズーム解除", "Reset zoom")))
-            .clicked()
-        {
-            (w.sc_x, w.sc_y) = (None, None);
+            space_controls(ui, w);
+        } else {
+            zoom_controls(ui, w);
         }
     });
     if mode == ScatterMode::Overlay
