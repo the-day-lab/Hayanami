@@ -1361,6 +1361,19 @@ fn scatter_full(r: &ScatterResult) -> ((f64, f64), (f64, f64)) {
     (pad_range((r.x_min, r.x_max)), pad_range((r.y_min, r.y_max)))
 }
 
+/// このフレームのマウスホイールの回転量（手前に回すと負）
+fn wheel_delta(ui: &Ui) -> f32 {
+    ui.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::MouseWheel { delta, .. } => Some(delta.y),
+                _ => None,
+            })
+            .sum()
+    })
+}
+
 /// 散布図のホイールズーム・左ドラッグの移動・ダブルクリックでの解除。
 /// 軸の数字の上でホイールを回すと、その軸だけを拡大する
 fn scatter_input(ui: &Ui, plot: Rect, w: &mut SubWin) {
@@ -1396,15 +1409,7 @@ fn zoom_input(
         return;
     }
     if let Some(p) = resp.hover_pos() {
-        let wheel: f32 = ui.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::MouseWheel { delta, .. } => Some(delta.y),
-                    _ => None,
-                })
-                .sum()
-        });
+        let wheel = wheel_delta(ui);
         if wheel != 0.0 {
             let (zx, zy) = if p.x < area.left() {
                 (false, true)

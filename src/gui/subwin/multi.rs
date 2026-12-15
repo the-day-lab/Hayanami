@@ -3,7 +3,7 @@
 use super::geom::{clip_segment, draw_line, pad_range};
 use super::{
     AxisText, Output, SubWin, axis_labels, empty_message, frame_and_grid, index_of, plot_area,
-    sub_ticks, zoom_input,
+    sub_ticks, wheel_delta, zoom_input,
 };
 use crate::gui::graph::{fit_label, ui_font};
 use crate::gui::state::Source;
@@ -478,13 +478,7 @@ fn matrix(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, r: &MultiResult) {
     };
     for i in 0..n {
         for j in 0..n {
-            p.rect_filled(cell(i, j), 0.0, theme::plot_bg());
-            p.rect_stroke(
-                cell(i, j),
-                0.0,
-                Stroke::new(1.0, theme::graph_border()),
-                StrokeKind::Inside,
-            );
+            fill_frame(p, cell(i, j));
         }
     }
     let rows = r.cols[0].len();
@@ -556,13 +550,8 @@ fn project([x, y, z]: [f64; 3], (yaw, pitch): (f32, f32)) -> (f64, f64) {
     (right, z * cp + depth * sp)
 }
 
-/// 3D。左ドラッグで回転、ホイールで拡大、ダブルクリックで元の向き
-fn space(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, r: &MultiResult) {
-    let mut area = plot.shrink(2.0);
-    area.max.x -= BAR_WIDTH;
-    if area.width() <= 0.0 || area.height() <= 0.0 {
-        return;
-    }
+/// 3D の操作：左ドラッグで回転、ホイールで拡大、ダブルクリックで元の向き
+fn space_input(ui: &Ui, plot: Rect, w: &mut SubWin) {
     let resp = ui.interact(
         plot,
         ui.make_persistent_id("scatter_space"),
@@ -578,27 +567,34 @@ fn space(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, r: &MultiResult) {
         w.view.1 = (w.view.1 + d.y * 0.01).clamp(-limit, limit);
     }
     if resp.hovered() {
-        let wheel: f32 = ui.input(|i| {
-            i.events
-                .iter()
-                .filter_map(|e| match e {
-                    egui::Event::MouseWheel { delta, .. } => Some(delta.y),
-                    _ => None,
-                })
-                .sum()
-        });
+        let wheel = wheel_delta(ui);
         if wheel != 0.0 {
             let factor = if wheel > 0.0 { 1.25 } else { 0.8 };
             w.view_scale = (w.view_scale * factor).clamp(0.2, 20.0);
         }
     }
-    p.rect_filled(area, 0.0, theme::plot_bg());
+}
+
+/// 背景と枠を塗る
+fn fill_frame(p: &Painter, rect: Rect) {
+    p.rect_filled(rect, 0.0, theme::plot_bg());
     p.rect_stroke(
-        area,
+        rect,
         0.0,
         Stroke::new(1.0, theme::graph_border()),
         StrokeKind::Inside,
     );
+}
+
+/// 3D。操作は space_input
+fn space(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, r: &MultiResult) {
+    let mut area = plot.shrink(2.0);
+    area.max.x -= BAR_WIDTH;
+    if area.width() <= 0.0 || area.height() <= 0.0 {
+        return;
+    }
+    space_input(ui, plot, w);
+    fill_frame(p, area);
     let (fw, fh) = (
         f64::from(area.width().trunc()),
         f64::from(area.height().trunc()),
@@ -620,14 +616,14 @@ fn space(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, r: &MultiResult) {
             if b >> axis & 1 == 1 {
                 continue;
             }
+            if b != 0 && !w.grid_on {
+                continue;
+            }
             let stroke = if b == 0 {
                 Stroke::new(2.0, theme::axis_label())
             } else {
                 Stroke::new(1.0, w.grid_color.unwrap_or_else(theme::grid))
             };
-            if b != 0 && !w.grid_on {
-                continue;
-            }
             clip.line_segment(
                 [
                     screen(place(corner(b))),
