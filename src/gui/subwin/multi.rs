@@ -1,8 +1,9 @@
 //! 散布図で 3 列以上を扱う見せ方（色で表す・Y を重ねる・総当たり・3D）
 
+use super::geom::{clip_segment, draw_line, pad_range};
 use super::{
-    AxisText, Output, SubWin, axis_labels, clip_segment, draw_line, empty_message, frame_and_grid,
-    index_of, pad_range, plot_area, sub_ticks, zoom_input,
+    AxisText, Output, SubWin, axis_labels, empty_message, frame_and_grid, index_of, plot_area,
+    sub_ticks, zoom_input,
 };
 use crate::gui::graph::{fit_label, ui_font};
 use crate::gui::state::Source;
