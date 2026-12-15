@@ -52,6 +52,32 @@ impl ScatterMode {
         }
     }
 
+    /// マウスを乗せたときの説明
+    pub(super) fn tip(self) -> &'static str {
+        match self {
+            ScatterMode::Basic => tr!(
+                "X と Y の 2 列の散布図。相関係数と近似直線を出す",
+                "Scatter of two columns, with the correlation and a fit line"
+            ),
+            ScatterMode::Color => tr!(
+                "X・Y の点を、3 列目の値の色（青：小 → 赤：大）で塗る",
+                "Colors each X-Y point by a 3rd column (blue: low, red: high)"
+            ),
+            ScatterMode::Overlay => tr!(
+                "同じ X に対して、Y を最大 4 列まで重ねて見比べる",
+                "Overlays up to 4 Y columns against the same X"
+            ),
+            ScatterMode::Matrix => tr!(
+                "最大 5 列の全部の組み合わせを並べ、相関係数 r を添える",
+                "Shows every pair of up to 5 columns, with the correlation r"
+            ),
+            ScatterMode::Space => tr!(
+                "X・Y・Z の 3 列を立体で見る。ドラッグで回転、ホイールで拡大・縮小",
+                "X, Y and Z as a 3D view. Drag to rotate, wheel to zoom"
+            ),
+        }
+    }
+
     /// 1 本目・2 本目の選択欄の見出し
     pub(super) fn axis_names(self) -> (&'static str, &'static str) {
         match self {

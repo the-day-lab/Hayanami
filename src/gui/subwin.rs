@@ -628,6 +628,11 @@ fn status_text(w: &SubWin) -> String {
     }
 }
 
+/// マウスを乗せたときの説明を付ける（使えない状態の部品にも出す）
+fn tip(resp: egui::Response, text: &str) -> egui::Response {
+    resp.on_hover_text(text).on_disabled_hover_text(text)
+}
+
 /// 上部のコントロール（ソース・列の選択、目盛り線、集計範囲、情報、出力ボタン）
 fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Option<CaptureAction>) {
     let width = ui.available_width();
@@ -662,7 +667,7 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
             ui.horizontal(|ui| {
                 ui.label(tr!("見せ方:", "View:"));
                 for m in ScatterMode::ALL {
-                    ui.radio_value(&mut w.mode, m, m.label());
+                    tip(ui.radio_value(&mut w.mode, m, m.label()), m.tip());
                 }
             });
             let (xl, yl) = w.mode.axis_names();
@@ -703,35 +708,74 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
                 if w.window != before {
                     w.zoom = None;
                 }
-                if ui.button(tr!("ズーム解除", "Reset zoom")).clicked() {
+                let reset = ui.button(tr!("ズーム解除", "Reset zoom"));
+                if tip(
+                    reset,
+                    tr!(
+                        "拡大した周波数の範囲を、全体表示に戻す",
+                        "Returns the zoomed frequency range to the full view"
+                    ),
+                )
+                .clicked()
+                {
                     w.zoom = None;
                 }
-                ui.checkbox(&mut w.db, tr!("dB 表示", "dB"));
+                tip(
+                    ui.checkbox(&mut w.db, tr!("dB 表示", "dB")),
+                    tr!(
+                        "縦軸を振幅から dB（対数）の表示に切り替える",
+                        "Shows the vertical axis in dB instead of amplitude"
+                    ),
+                );
             });
         }
     }
     ui.horizontal(|ui| {
-        ui.checkbox(&mut w.grid_on, tr!("目盛り線", "Grid lines"));
-        ComboBox::from_id_salt("grid_lines")
-            .width(60.0)
-            .selected_text(grid_label(w.grid_lines))
-            .show_ui(ui, |ui| {
-                for n in std::iter::once(GRID_AUTO).chain(GRID_LINES_MIN..=GRID_LINES_MAX) {
-                    ui.selectable_value(&mut w.grid_lines, n, grid_label(n));
-                }
-            });
+        tip(
+            ui.checkbox(&mut w.grid_on, tr!("目盛り線", "Grid lines")),
+            tr!(
+                "目盛りの線と数字を出す（3D では軸の数字）",
+                "Shows grid lines and tick numbers (axis numbers in 3D)"
+            ),
+        );
+        tip(
+            ComboBox::from_id_salt("grid_lines")
+                .width(60.0)
+                .selected_text(grid_label(w.grid_lines))
+                .show_ui(ui, |ui| {
+                    for n in std::iter::once(GRID_AUTO).chain(GRID_LINES_MIN..=GRID_LINES_MAX) {
+                        ui.selectable_value(&mut w.grid_lines, n, grid_label(n));
+                    }
+                })
+                .response,
+            tr!(
+                "目盛り線の本数。「自動」は窓の大きさに合わせる",
+                "Number of grid lines. Auto fits the window size"
+            ),
+        );
         ui.label(tr!("色...", "Color..."));
         let mut gc = w.grid_color.unwrap_or_else(theme::grid);
-        if ui.color_edit_button_srgba(&mut gc).changed() {
+        let picker = ui.color_edit_button_srgba(&mut gc);
+        if picker.changed() {
             w.grid_color = Some(gc);
         }
+        tip(
+            picker,
+            tr!("目盛り線の色を変える", "Changes the grid line color"),
+        );
     });
     // 切り替えは refresh のキーの違いで集計し直される
-    ui.checkbox(
-        &mut w.use_view_range,
+    tip(
+        ui.checkbox(
+            &mut w.use_view_range,
+            tr!(
+                "表示中の区間のみ（メイン画面のズーム範囲に連動）",
+                "Visible range only (follows the main view zoom)"
+            ),
+        ),
         tr!(
-            "表示中の区間のみ（メイン画面のズーム範囲に連動）",
-            "Visible range only (follows the main view zoom)"
+            "メイン画面で拡大している時間の範囲だけを集計する。外すとデータ全体",
+            "Uses only the time range zoomed in the main view. Off: all data"
         ),
     );
     ui.label(range_label(w));
@@ -739,37 +783,57 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
     ui.horizontal(|ui| {
         let bw = ((width - 4.0 * 4.0) / 5.0).trunc();
         ui.spacing_mut().item_spacing.x = 4.0;
-        if ui
-            .add_sized([bw, 24.0], egui::Button::new(tr!("CSV保存", "Save CSV")))
-            .clicked()
-        {
+        let button = |ui: &mut Ui, label: &str, text: &str| {
+            tip(ui.add_sized([bw, 24.0], egui::Button::new(label)), text).clicked()
+        };
+        if button(
+            ui,
+            tr!("CSV保存", "Save CSV"),
+            tr!(
+                "この窓の集計結果を CSV（カンマ区切り）で保存する",
+                "Saves the results of this window as CSV"
+            ),
+        ) {
             save_table(w, true);
         }
-        if ui
-            .add_sized([bw, 24.0], egui::Button::new(tr!("TSV保存", "Save TSV")))
-            .clicked()
-        {
+        if button(
+            ui,
+            tr!("TSV保存", "Save TSV"),
+            tr!(
+                "この窓の集計結果を TSV（タブ区切り）で保存する",
+                "Saves the results of this window as TSV"
+            ),
+        ) {
             save_table(w, false);
         }
-        if ui
-            .add_sized([bw, 24.0], egui::Button::new(tr!("BMP保存", "Save BMP")))
-            .clicked()
-        {
+        if button(
+            ui,
+            tr!("BMP保存", "Save BMP"),
+            tr!(
+                "この窓のグラフの画像をデスクトップに保存",
+                "Saves an image of this plot to the desktop"
+            ),
+        ) {
             *capture = Some(CaptureAction::Bmp);
         }
-        if ui
-            .add_sized([bw, 24.0], egui::Button::new(tr!("PNG保存", "Save PNG")))
-            .clicked()
-        {
+        if button(
+            ui,
+            tr!("PNG保存", "Save PNG"),
+            tr!(
+                "この窓のグラフの画像をデスクトップに保存（BMPより小さい）",
+                "Saves an image of this plot to the desktop (smaller than BMP)"
+            ),
+        ) {
             *capture = Some(CaptureAction::Png);
         }
-        if ui
-            .add_sized(
-                [bw, 24.0],
-                egui::Button::new(tr!("クリップボード転送", "Copy to Clipboard")),
-            )
-            .clicked()
-        {
+        if button(
+            ui,
+            tr!("クリップボード転送", "Copy to Clipboard"),
+            tr!(
+                "この窓のグラフの画像をコピー（他のアプリに貼り付けられる）",
+                "Copies an image of this plot (paste it into other apps)"
+            ),
+        ) {
             *capture = Some(CaptureAction::Clipboard);
         }
     });
@@ -780,16 +844,33 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
 fn histogram_controls(ui: &mut Ui, w: &mut SubWin) {
     ui.horizontal(|ui| {
         ui.add_sized([46.0, 22.0], egui::Label::new(tr!("区分:", "Bins:")));
-        ui.radio_value(&mut w.by_width, false, tr!("個数", "Count"));
+        tip(
+            ui.radio_value(&mut w.by_width, false, tr!("個数", "Count")),
+            tr!(
+                "下限から上限までを、指定した個数に等分する",
+                "Splits min to max into the given number of bins"
+            ),
+        );
         let edit = egui::TextEdit::singleline(&mut w.bins_text).desired_width(52.0);
-        if ui.add_enabled(!w.by_width, edit).changed()
+        let resp = tip(
+            ui.add_enabled(!w.by_width, edit),
+            tr!("区分の個数（1〜500）", "Number of bins (1-500)"),
+        );
+        if resp.changed()
             && let Some(v) = strtol_prefix(w.bins_text.as_bytes())
             && (HG_BINS_MIN..=HG_BINS_MAX).contains(&v)
         {
             w.bins = v as usize;
         }
         ui.add_space(12.0);
-        if ui.radio(w.by_width, tr!("幅", "Width")).clicked() && !w.by_width {
+        let by_width = tip(
+            ui.radio(w.by_width, tr!("幅", "Width")),
+            tr!(
+                "1 つの区分の幅（値）を指定する。下限から幅ごとに区切る",
+                "Sets the width (in value) of one bin, counted from min"
+            ),
+        );
+        if by_width.clicked() && !w.by_width {
             w.by_width = true;
             // 今の区分に近い、きりのいい幅から始める
             if let Output::Histogram(Ok(r)) = &w.out
@@ -800,7 +881,14 @@ fn histogram_controls(ui: &mut Ui, w: &mut SubWin) {
             }
         }
         let edit = egui::TextEdit::singleline(&mut w.width_text).desired_width(72.0);
-        if ui.add_enabled(w.by_width, edit).changed()
+        let resp = tip(
+            ui.add_enabled(w.by_width, edit),
+            tr!(
+                "区分の幅（値）。0 より大きい数",
+                "Bin width (in value). Must be greater than 0"
+            ),
+        );
+        if resp.changed()
             && let Ok(v) = w.width_text.trim().parse::<f64>()
             && v > 0.0
             && v.is_finite()
@@ -826,16 +914,26 @@ fn histogram_controls(ui: &mut Ui, w: &mut SubWin) {
         ui.label(tr!("横軸の範囲（値）:", "X axis range (values):"));
         ui.add_space(4.0);
         ui.label(tr!("下限（左端）", "Min (left)"));
-        ui.add(
-            egui::TextEdit::singleline(&mut w.lo_text)
-                .desired_width(110.0)
-                .hint_text(auto_lo),
+        let edge = tr!(
+            "空欄ならデータの端に合わせる。範囲の外の値は数えず、「範囲外」に出す",
+            "Empty follows the data. Values outside are not counted and shown as Outside"
+        );
+        tip(
+            ui.add(
+                egui::TextEdit::singleline(&mut w.lo_text)
+                    .desired_width(110.0)
+                    .hint_text(auto_lo),
+            ),
+            edge,
         );
         ui.label(tr!("〜 上限（右端）", "- Max (right)"));
-        ui.add(
-            egui::TextEdit::singleline(&mut w.hi_text)
-                .desired_width(110.0)
-                .hint_text(auto_hi),
+        tip(
+            ui.add(
+                egui::TextEdit::singleline(&mut w.hi_text)
+                    .desired_width(110.0)
+                    .hint_text(auto_hi),
+            ),
+            edge,
         );
     });
 }
@@ -863,26 +961,56 @@ fn space_controls(ui: &mut Ui, w: &mut SubWin) {
         .zip(views)
         .chain([(tr!("斜め", "Angled"), VIEW_DEFAULT)])
     {
-        if ui.button(label).clicked() {
+        let resp = tip(
+            ui.button(label),
+            tr!(
+                "この向きから見る（拡大も元に戻す）",
+                "Views from this direction (also resets the zoom)"
+            ),
+        );
+        if resp.clicked() {
             (w.view, w.view_scale) = (view, 1.0);
         }
     }
     ui.separator();
     ui.label(tr!("高さ:", "Up:"));
-    ui.radio_value(&mut w.z_up, true, "Z");
-    ui.radio_value(&mut w.z_up, false, "Y");
+    let up = tr!(
+        "上向きにする軸。CAD などと同じ Z が標準",
+        "The axis pointing up. Z is the CAD convention"
+    );
+    tip(ui.radio_value(&mut w.z_up, true, "Z"), up);
+    tip(ui.radio_value(&mut w.z_up, false, "Y"), up);
 }
 
 /// 平面の見せ方のズームする軸の選択と解除
 fn zoom_controls(ui: &mut Ui, w: &mut SubWin) {
     ui.label(tr!("ズーム:", "Zoom:"));
-    ui.radio_value(&mut w.zoom_axes, ZoomAxes::Both, tr!("両方", "Both"));
-    ui.radio_value(&mut w.zoom_axes, ZoomAxes::X, tr!("X軸のみ", "X only"));
-    ui.radio_value(&mut w.zoom_axes, ZoomAxes::Y, tr!("Y軸のみ", "Y only"));
+    let axes = tr!(
+        "ホイールとドラッグで動かす軸。軸の数字の上でホイールを回すと、その軸だけ拡大する",
+        "Axes moved by wheel and drag. The wheel over an axis zooms only that axis"
+    );
+    tip(
+        ui.radio_value(&mut w.zoom_axes, ZoomAxes::Both, tr!("両方", "Both")),
+        axes,
+    );
+    tip(
+        ui.radio_value(&mut w.zoom_axes, ZoomAxes::X, tr!("X軸のみ", "X only")),
+        axes,
+    );
+    tip(
+        ui.radio_value(&mut w.zoom_axes, ZoomAxes::Y, tr!("Y軸のみ", "Y only")),
+        axes,
+    );
     let zoomed = w.sc_x.is_some() || w.sc_y.is_some();
-    if ui
-        .add_enabled(zoomed, egui::Button::new(tr!("ズーム解除", "Reset zoom")))
-        .clicked()
+    let reset = ui.add_enabled(zoomed, egui::Button::new(tr!("ズーム解除", "Reset zoom")));
+    if tip(
+        reset,
+        tr!(
+            "拡大・移動を元に戻す（グラフ上のダブルクリックでも戻る）",
+            "Resets zoom and pan (double-click the plot also resets)"
+        ),
+    )
+    .clicked()
     {
         (w.sc_x, w.sc_y) = (None, None);
     }
@@ -896,7 +1024,13 @@ fn scatter_controls(ui: &mut Ui, w: &mut SubWin) {
         return;
     }
     ui.horizontal(|ui| {
-        ui.checkbox(&mut w.connect, tr!("点を線でつなぐ", "Connect points"));
+        tip(
+            ui.checkbox(&mut w.connect, tr!("点を線でつなぐ", "Connect points")),
+            tr!(
+                "データの順（時刻順）に点を線でつなぐ",
+                "Joins the points with lines in data (time) order"
+            ),
+        );
         ui.separator();
         if mode == ScatterMode::Space {
             space_controls(ui, w);
@@ -905,15 +1039,20 @@ fn scatter_controls(ui: &mut Ui, w: &mut SubWin) {
         }
     });
     if mode == ScatterMode::Overlay
-        && ui
-            .checkbox(
+        && tip(
+            ui.checkbox(
                 &mut w.normalize,
                 tr!(
                     "列ごとの範囲にそろえる（大きさの違う列を見比べる）",
                     "Fit each column to the height"
                 ),
-            )
-            .changed()
+            ),
+            tr!(
+                "各列を 0〜1 の高さに伸ばして重ねる。単位や大きさが違う列の形を見比べられる",
+                "Stretches each column to the same height so shapes can be compared"
+            ),
+        )
+        .changed()
     {
         w.sc_y = None;
     }
