@@ -1913,12 +1913,11 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
     let bottom = if w.db { top - DB_RANGE } else { 0.0 };
     let ticks = sub_ticks(w, area, (dmin, dmin + span), (bottom, top), 0.0);
     frame_and_grid(p, area, w, &ticks);
-    // 画面の拡大率が 1 でないとき（125% など）に、線が 2 画素にまたがって濃淡の縞に
-    // ならないよう、物理画素の列ごとに、画素の中心へ 1 画素幅で引く
+    // 物理画素の列ごとに 1 画素幅で塗る。枠線（内側 1 点）には重ねない
     let ppp = p.ctx().pixels_per_point();
-    let left = (area.left() * ppp).ceil();
+    let left = ((area.left() + 1.0) * ppp).ceil();
     let (aw, ah) = (
-        ((area.right() * ppp).floor() - left).max(1.0) as i64,
+        (((area.right() - 1.0) * ppp).floor() - left).max(1.0) as i64,
         f64::from(area.height().trunc()),
     );
     // 1 ピクセル列ごとに最大の振幅で縦線を引く
@@ -1927,8 +1926,13 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
         .iter()
         .position(|&f| f >= dmin)
         .unwrap_or(r.freq.len());
-    for x in 0..=aw {
-        let f_end = dmin + span * (x + 1) as f64 / aw as f64;
+    for x in 0..aw {
+        // 最後の列は、残りの点をすべて受け持つ（右端の点を落とさない）
+        let f_end = if x + 1 == aw {
+            f64::INFINITY
+        } else {
+            dmin + span * (x + 1) as f64 / aw as f64
+        };
         let mut mx = 0.0f64;
         let mut has = false;
         while idx < r.freq.len() && r.freq[idx] < f_end {
@@ -1937,14 +1941,15 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
             idx += 1;
         }
         if has {
-            let px = (left + x as f32 + 0.5) / ppp;
             let h = ((level(mx) - bottom) / (top - bottom)).max(0.0);
-            let py =
-                (f64::from(area.bottom()) - (h * ah).trunc()).max(f64::from(area.top())) as f32;
-            p.line_segment(
-                [pos2(px, area.bottom()), pos2(px, py)],
-                Stroke::new(1.0 / ppp, theme::data1()),
+            let py = (f64::from(area.bottom()) - (h * ah).trunc()).max(f64::from(area.top()) + 1.0)
+                as f32;
+            // 線ではなく 1 画素幅の塗りつぶしにして、画素の境目での濃淡を出さない
+            let bar = Rect::from_min_max(
+                pos2((left + x as f32) / ppp, py),
+                pos2((left + x as f32 + 1.0) / ppp, area.bottom() - 1.0),
             );
+            p.rect_filled(bar, 0.0, theme::data1());
         }
     }
     axis_labels(
