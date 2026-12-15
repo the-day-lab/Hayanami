@@ -122,6 +122,7 @@ const USAGE_JA: &str = concat!(
     "\n",
     "【6. データ整理・データクリア】\n",
     "・「データ整理」ボタン: 読み込み済みのデータを一覧から選び、結合や削除ができます。\n",
+    "  「↑ 上へ」「↓ 下へ」で、選んだデータの並びを変えられます（ソース欄の選択肢の順になります）。\n",
     "・「データクリア」ボタン: 読み込んだデータをすべて消去し、初期状態に戻します。\n",
     "\n",
     "【7. 表示設定】\n",
@@ -461,7 +462,7 @@ const USAGE_EN: &str = r#"
     "Record as B & compare" to see both side by side with differences and change rates.
 
 [6. Data Management and Clear Data]
-- "Data Management": merge or delete loaded data from a list.
+- "Data Management": merge or delete loaded data from a list. "Up" / "Down" reorders the selected data (the order of the source lists).
 - "Clear Data": removes all loaded data and returns to the initial state.
 
 [7. Display Settings]

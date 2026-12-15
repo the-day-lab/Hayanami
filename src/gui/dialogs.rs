@@ -31,6 +31,27 @@ pub struct DataManage {
     reorder: Option<(Vec<usize>, Option<usize>)>,
 }
 
+/// n 個の並びで、選んだ番号を 1 つ上（または下）へ動かした並び（order[新しい位置] = 今の番号）。
+/// 端にいるものは動かさず、連続して選んだものはひとかたまりで動く
+fn move_order(n: usize, selected: &BTreeSet<usize>, up: bool) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..n).collect();
+    let sel = |i: usize| selected.contains(&i);
+    if up {
+        for pos in 1..n {
+            if sel(order[pos]) && !sel(order[pos - 1]) {
+                order.swap(pos - 1, pos);
+            }
+        }
+    } else {
+        for pos in (0..n.saturating_sub(1)).rev() {
+            if sel(order[pos]) && !sel(order[pos + 1]) {
+                order.swap(pos, pos + 1);
+            }
+        }
+    }
+    order
+}
+
 /// 表示設定ダイアログの状態（開いた時点の設定。キャンセルで戻す）
 pub struct DisplaySettingsDlg {
     initial: DisplaySettings,
@@ -343,6 +364,33 @@ impl App {
                                 {
                                     self.dm_delete(s);
                                 }
+                                ui.add_space(8.0);
+                                let up = ui.add_sized(
+                                    [90.0, 28.0],
+                                    egui::Button::new(tr!("↑ 上へ", "↑ Up")),
+                                );
+                                if up
+                                    .on_hover_text(tr!(
+                                        "選択したデータを 1 つ上へ。並びはソース欄の選択肢の順になる",
+                                        "Moves the selected data up by one (sets the order of the source lists)"
+                                    ))
+                                    .clicked()
+                                {
+                                    self.dm_move(s, true);
+                                }
+                                let down = ui.add_sized(
+                                    [90.0, 28.0],
+                                    egui::Button::new(tr!("↓ 下へ", "↓ Down")),
+                                );
+                                if down
+                                    .on_hover_text(tr!(
+                                        "選択したデータを 1 つ下へ",
+                                        "Moves the selected data down by one"
+                                    ))
+                                    .clicked()
+                                {
+                                    self.dm_move(s, false);
+                                }
                             });
                         });
                         ui.add_space(8.0);
@@ -362,6 +410,23 @@ impl App {
             s.reorder = None;
         }
         open
+    }
+
+    /// 選択したデータを 1 つ上（または下）へ動かす。連続して選んだものはひとかたまりで動く
+    fn dm_move(&mut self, s: &mut DataManage, up: bool) {
+        let order = move_order(self.sources.len(), &s.selected, up);
+        if order.iter().enumerate().all(|(new, &old)| new == old) {
+            return;
+        }
+        let moved: BTreeSet<usize> = order
+            .iter()
+            .enumerate()
+            .filter(|&(_, &old)| s.selected.contains(&old))
+            .map(|(new, _)| new)
+            .collect();
+        self.reorder_sources(&order);
+        s.selected = moved;
+        s.anchor = None;
     }
 
     fn dm_delete(&mut self, s: &mut DataManage) {
@@ -1023,4 +1088,27 @@ fn now_tm() -> Tm {
         yday: 0,
         msec: 0,
     })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(v: &[usize]) -> BTreeSet<usize> {
+        v.iter().copied().collect()
+    }
+
+    #[test]
+    fn selected_items_move_up_and_down_by_one() {
+        assert_eq!(move_order(4, &set(&[2]), true), [0, 2, 1, 3]);
+        assert_eq!(move_order(4, &set(&[1]), false), [0, 2, 1, 3]);
+    }
+
+    #[test]
+    fn items_at_the_end_stay_and_blocks_move_together() {
+        assert_eq!(move_order(3, &set(&[0]), true), [0, 1, 2]);
+        assert_eq!(move_order(3, &set(&[2]), false), [0, 1, 2]);
+        assert_eq!(move_order(5, &set(&[2, 3]), true), [0, 2, 3, 1, 4]);
+        // 先頭にいるものはそのままで、ほかは動く
+        assert_eq!(move_order(4, &set(&[0, 2]), true), [0, 2, 1, 3]);
+    }
 }

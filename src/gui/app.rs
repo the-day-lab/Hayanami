@@ -595,6 +595,36 @@ impl App {
         self.subs.sources_changed();
     }
 
+    /// ソースの並びを変える。order[新しい位置] = 今の番号。グラフが持つ番号も付け替える
+    pub fn reorder_sources(&mut self, order: &[usize]) {
+        let n = self.sources.len();
+        let mut seen = vec![false; n];
+        // 全部の番号が 1 回ずつ入っているときだけ受け付ける
+        if order.len() != n
+            || order
+                .iter()
+                .any(|&i| i >= n || std::mem::replace(&mut seen[i], true))
+        {
+            return;
+        }
+        let mut old_to_new = vec![0; n];
+        for (new, &old) in order.iter().enumerate() {
+            old_to_new[old] = new;
+        }
+        let mut old: Vec<Option<_>> = std::mem::take(&mut self.sources)
+            .into_iter()
+            .map(Some)
+            .collect();
+        self.sources = order.iter().filter_map(|&i| old[i].take()).collect();
+        for g in &mut self.graphs {
+            g.src = g.src.and_then(|s| old_to_new.get(s).copied());
+        }
+        // 番号で持っている計算済みの値・描画の保存分は作り直す
+        self.draw_caches = DrawCaches::default();
+        self.shape_cache = None;
+        self.subs.sources_changed();
+    }
+
     /// 結合などでソースを追加する
     pub fn add_source(&mut self, data: hayanami::core::data::LogData) {
         self.push_source(Some(Arc::new(data)));
