@@ -944,7 +944,7 @@ impl App {
                     && self
                         .mouse
                         .is_some_and(|m| graph::handle_rect(row).contains(m)));
-            graph::draw_handle(&painter, row, active);
+            graph::draw_handle(&painter, row, active, !st.xy_allowed(gi));
         }
         if let Some(from) = self.reorder
             && let Some(m) = self.mouse

@@ -2165,7 +2165,7 @@ pub fn handle_rect(row: Rect) -> Rect {
 }
 
 /// つまみ（点を 2 列 × 3 段）
-pub fn draw_handle(p: &egui::Painter, row: Rect, active: bool) {
+pub fn draw_handle(p: &egui::Painter, row: Rect, active: bool, merged: bool) {
     let r = handle_rect(row);
     let (back, dot) = if active {
         (COLOR_DROP, Color32::WHITE)
@@ -2183,6 +2183,19 @@ pub fn draw_handle(p: &egui::Painter, row: Rect, active: bool) {
             };
             p.circle_filled(r.center() + d, 1.5, dot);
         }
+    }
+    // 重ね表示の関係にあるグラフは、つまみの下に印を出す（見出しの文字だけだと気づきにくい）
+    if merged {
+        let text = if wide {
+            tr!("重", "Ov")
+        } else {
+            tr!("重ね", "Ovl")
+        };
+        let galley = p.layout_no_wrap(text.to_string(), FontId::proportional(11.0), Color32::WHITE);
+        let size = galley.size() + egui::vec2(6.0, 2.0);
+        let tag = Rect::from_min_size(pos2(r.left(), r.bottom() + 3.0), size);
+        p.rect_filled(tag, 3.0, COLOR_DROP);
+        p.galley(tag.min + egui::vec2(3.0, 1.0), galley, Color32::WHITE);
     }
 }
 
