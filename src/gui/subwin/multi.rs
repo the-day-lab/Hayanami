@@ -14,6 +14,7 @@ use egui::{
 use hayanami::core::analysis::MultiResult;
 use hayanami::core::data::LogData;
 use hayanami::core::numfmt::fmt_g;
+use hayanami::core::ticks::nice_ticks;
 use hayanami::tr;
 use std::sync::Arc;
 
@@ -678,6 +679,38 @@ fn space(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, r: &MultiResult) {
             ui_font(),
             theme::text(),
         );
+    }
+    if w.grid_on {
+        // 目盛りの数字。原点の角から出る 3 辺に沿って、立方体の外側へ少しずらして置く
+        let center = screen(place([0.0; 3]));
+        let tick_font = egui::FontId::proportional(10.0);
+        for axis in 0..3 {
+            let (a, b) = (screen(place(corner(0))), screen(place(corner(1 << axis))));
+            let edge = b - a;
+            // 手前を向いて点にしか見えない辺には置かない
+            if edge.length() < 40.0 {
+                continue;
+            }
+            let normal = vec2(-edge.y, edge.x).normalized();
+            let range = r.ranges[axis];
+            for v in nice_ticks(range.0, range.1, 5, 0.0) {
+                let mut at = corner(0);
+                at[axis] = ratio(v, range) - 0.5;
+                let s = screen(place(at));
+                let out = if normal.dot(s - center) >= 0.0 {
+                    normal
+                } else {
+                    -normal
+                };
+                clip.text(
+                    s + out * 10.0,
+                    Align2::CENTER_CENTER,
+                    fmt_g(v, 4),
+                    tick_font.clone(),
+                    theme::axis_label(),
+                );
+            }
+        }
     }
     let lines: Vec<_> = ["X", "Y", "Z"]
         .iter()
