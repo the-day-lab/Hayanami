@@ -325,7 +325,55 @@ pub enum FftWindow {
     #[default]
     Rect,
     Hanning,
+    Hamming,
+    /// 三角窓
+    Triangular,
+    Blackman,
+    BlackmanHarris,
     FlatTop,
+}
+
+impl FftWindow {
+    /// 選択肢に並べる順
+    pub const ALL: [FftWindow; 7] = [
+        FftWindow::Rect,
+        FftWindow::Hanning,
+        FftWindow::Hamming,
+        FftWindow::Triangular,
+        FftWindow::Blackman,
+        FftWindow::BlackmanHarris,
+        FftWindow::FlatTop,
+    ];
+
+    /// 区間の i 番目（0〜n-1）にかける重み。nm1 は n - 1
+    fn weight(self, i: f64, nm1: f64) -> f64 {
+        let t = 2.0 * std::f64::consts::PI * i / nm1;
+        match self {
+            FftWindow::Rect => 1.0,
+            FftWindow::Hanning => 0.5 - 0.5 * t.cos(),
+            FftWindow::Hamming => 0.54 - 0.46 * t.cos(),
+            FftWindow::Triangular => 1.0 - (2.0 * i / nm1 - 1.0).abs(),
+            FftWindow::Blackman => 0.42 - 0.5 * t.cos() + 0.08 * (2.0 * t).cos(),
+            FftWindow::BlackmanHarris => {
+                0.35875 - 0.48829 * t.cos() + 0.14128 * (2.0 * t).cos() - 0.01168 * (3.0 * t).cos()
+            }
+            FftWindow::FlatTop => {
+                1.0 - 1.93 * t.cos() + 1.29 * (2.0 * t).cos() - 0.388 * (3.0 * t).cos()
+                    + 0.032 * (4.0 * t).cos()
+            }
+        }
+    }
+
+    /// 窓で小さくなった振幅を元に戻す倍率（窓の平均の逆数）
+    fn amp_scale(self) -> f64 {
+        match self {
+            FftWindow::Rect | FftWindow::FlatTop => 1.0,
+            FftWindow::Hanning | FftWindow::Triangular => 2.0,
+            FftWindow::Hamming => 1.0 / 0.54,
+            FftWindow::Blackman => 1.0 / 0.42,
+            FftWindow::BlackmanHarris => 1.0 / 0.35875,
+        }
+    }
 }
 
 /// FFT の結果
@@ -425,24 +473,11 @@ pub fn compute_fft(
         mean += v;
     }
     mean /= n as f64;
-    let pi = std::f64::consts::PI;
     let nm1 = (n - 1) as f64;
     let mut re: Vec<f64> = interp
         .iter()
         .enumerate()
-        .map(|(i, &v)| {
-            let x = i as f64;
-            let w = match window {
-                FftWindow::Rect => 1.0,
-                FftWindow::Hanning => 0.5 - 0.5 * (2.0 * pi * x / nm1).cos(),
-                FftWindow::FlatTop => {
-                    1.0 - 1.93 * (2.0 * pi * x / nm1).cos() + 1.29 * (4.0 * pi * x / nm1).cos()
-                        - 0.388 * (6.0 * pi * x / nm1).cos()
-                        + 0.032 * (8.0 * pi * x / nm1).cos()
-                }
-            };
-            (v - mean) * w
-        })
+        .map(|(i, &v)| (v - mean) * window.weight(i as f64, nm1))
         .collect();
     let mut im = vec![0.0; n];
     fft_inplace(&mut re, &mut im);
@@ -452,10 +487,7 @@ pub fn compute_fft(
     let mut max_amp = 0.0f64;
     for i in 0..out_n {
         freq.push(i as f64 * fs / n as f64);
-        let mut mag = (re[i] * re[i] + im[i] * im[i]).sqrt() * 2.0 / n as f64;
-        if window == FftWindow::Hanning {
-            mag *= 2.0;
-        }
+        let mag = (re[i] * re[i] + im[i] * im[i]).sqrt() * 2.0 / n as f64 * window.amp_scale();
         amp.push(mag);
         if mag > max_amp {
             max_amp = mag;
@@ -475,6 +507,21 @@ pub fn compute_fft(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_window_keeps_the_peak_amplitude_near_one() {
+        // 100Hz サンプリングで、ちょうど 10 周期ぶん（区間にぴったり入る）の振幅 1 の正弦波
+        let n = 256;
+        let ts: Vec<f64> = (0..n).map(|i| i as f64 * 10.0).collect();
+        let v: Vec<f64> = (0..n)
+            .map(|i| (2.0 * std::f64::consts::PI * 10.0 * i as f64 / n as f64).sin())
+            .collect();
+        let d = LogData::new("x".into(), ts, vec![v], vec!["v".into()]);
+        for w in FftWindow::ALL {
+            let r = compute_fft(&d, 0, 0, n, w).unwrap();
+            assert!((0.9..=1.1).contains(&r.max_amp), "{w:?}: {}", r.max_amp);
+        }
+    }
 
     #[test]
     fn fft_finds_sine_peak() {

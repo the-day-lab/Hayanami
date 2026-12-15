@@ -695,16 +695,28 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
                 w.column_changed(sources);
             }
             ui.horizontal(|ui| {
-                ui.add_sized([32.0, 22.0], egui::Label::new(tr!("窓:", "Window:")));
+                tip(
+                    ui.add_sized([32.0, 22.0], egui::Label::new(tr!("窓:", "Window:"))),
+                    tr!(
+                        "FFT の前にデータの両端をなだらかにする窓関数。\n\
+                         漏れ（にじみ）を抑えるが、ピークは少し太くなる",
+                        "The window function that tapers the data edges before the FFT.\n\
+                         It reduces leakage but widens the peaks a little"
+                    ),
+                );
                 let before = w.window;
-                ComboBox::from_id_salt("fft_window")
-                    .width(130.0)
+                let combo = ComboBox::from_id_salt("fft_window")
+                    .width(170.0)
                     .selected_text(window_label(w.window))
                     .show_ui(ui, |ui| {
-                        for k in [FftWindow::Rect, FftWindow::Hanning, FftWindow::FlatTop] {
-                            ui.selectable_value(&mut w.window, k, window_label(k));
+                        for k in FftWindow::ALL {
+                            tip(
+                                ui.selectable_value(&mut w.window, k, window_label(k)),
+                                window_tip(k),
+                            );
                         }
                     });
+                tip(combo.response, window_tip(w.window));
                 if w.window != before {
                     w.zoom = None;
                 }
@@ -1075,7 +1087,45 @@ fn window_label(k: FftWindow) -> &'static str {
     match k {
         FftWindow::Rect => tr!("矩形(生データ)", "Rectangular (raw)"),
         FftWindow::Hanning => tr!("ハニング", "Hanning"),
+        FftWindow::Hamming => tr!("ハミング", "Hamming"),
+        FftWindow::Triangular => tr!("三角", "Triangular"),
+        FftWindow::Blackman => tr!("ブラックマン", "Blackman"),
+        FftWindow::BlackmanHarris => tr!("ブラックマン・ハリス", "Blackman-Harris"),
         FftWindow::FlatTop => tr!("フラットトップ", "Flat top"),
+    }
+}
+
+/// 窓関数の特徴（選んだときの使いどころ）
+fn window_tip(k: FftWindow) -> &'static str {
+    match k {
+        FftWindow::Rect => tr!(
+            "窓をかけない。周期がぴったり合うデータ向き。そうでないと周波数がにじむ",
+            "No window. Best when the data fits whole cycles; otherwise the spectrum leaks"
+        ),
+        FftWindow::Hanning => tr!(
+            "定番。にじみが少なく、周波数の分解能も良い。迷ったらこれ",
+            "The usual choice: low leakage and good frequency resolution"
+        ),
+        FftWindow::Hamming => tr!(
+            "ハニングに近いが、すぐ隣のにじみをより抑える（遠くはやや残る）",
+            "Like Hanning, but suppresses the nearest leakage more (far leakage remains)"
+        ),
+        FftWindow::Triangular => tr!(
+            "両端に向かって直線的に小さくする単純な窓。にじみ・分解能は中程度",
+            "A simple linear taper. Moderate leakage and resolution"
+        ),
+        FftWindow::Blackman => tr!(
+            "ハニングよりにじみが少ないが、ピークは太くなる",
+            "Less leakage than Hanning, with wider peaks"
+        ),
+        FftWindow::BlackmanHarris => tr!(
+            "にじみを最も抑える。小さな成分が大きな成分の裾に埋もれるときに向く",
+            "Lowest leakage. Good when small components hide near large ones"
+        ),
+        FftWindow::FlatTop => tr!(
+            "ピークの高さ（振幅）が最も正確に出る。周波数の分解能は低い",
+            "Most accurate peak height (amplitude), but low frequency resolution"
+        ),
     }
 }
 

@@ -189,7 +189,9 @@ const USAGE_JA: &str = concat!(
     "【10. FFT（周波数解析）】\n",
     "・「FFT」ボタン: 任意のソース・列を1つ選び、周波数スペクトルを折れ線グラフで\n",
     "  確認できるモードレスの別窓を開きます。\n",
-    "・窓関数は「矩形(生データ)」「ハニング」「フラットトップ」の3種類から選べます。\n",
+    "・窓関数は「矩形(生データ)」「ハニング」「ハミング」「三角」「ブラックマン」\n",
+    "  「ブラックマン・ハリス」「フラットトップ」の7種類から選べます（選択肢にマウスを\n",
+    "  乗せると、それぞれの特徴が出ます）。\n",
     "・「表示中の区間のみ（メイン画面のズーム範囲に連動）」チェックで、ヒストグラム\n",
     "  と同じくメイン画面の表示区間への絞り込み・自動追従を切り替えられます。\n",
     "・マウスホイールで周波数軸をズーム、左ドラッグでパンできます。「ズーム解除」\n",
@@ -319,8 +321,8 @@ const FEATURES_JA: &str = concat!(
     "  マウス位置との経過時間(ΔT)・各グラフの値の差(ΔY)をツールチップで確認できます。\n",
     "・任意の1列の値の分布をヒストグラム（度数分布）として確認できます。区分は個数か幅で\n",
     "  指定でき、集計範囲は表示中区間／データ全域を切り替えられます。\n",
-    "・任意の1列の周波数スペクトルをFFTで確認できます。窓関数（矩形／ハニング／\n",
-    "  フラットトップ）を切り替えられ、周波数軸はズーム・パンにも対応します。\n",
+    "・任意の1列の周波数スペクトルをFFTで確認できます。窓関数（矩形／ハニング／ハミング／\n",
+    "  三角／ブラックマン／ブラックマン・ハリス／フラットトップ）を切り替えられ、周波数軸はズーム・パンにも対応します。\n",
     "・グラフ画像はBMPに加え、PNG、PDF形式（単一ページ・画像埋め込み）でも保存できます。\n",
     "・F5 での読み込み直し（追記の自動読み込みも可）と、Ctrl+V での表の貼り付け読み込み。\n",
     "・時間ずらし、列どうしの計算（演算列）、日時を指定した移動、目印とメモ。\n",
@@ -513,7 +515,7 @@ const USAGE_EN: &str = r#"
 
 [10. FFT (frequency analysis)]
 - "FFT" opens a modeless window showing the frequency spectrum of one column.
-- Window functions: Rectangular (raw), Hanning, Flat top.
+- Window functions: Rectangular (raw), Hanning, Hamming, Triangular, Blackman, Blackman-Harris, Flat top. Hover over each choice for its characteristics.
 - "Visible range only" works as in the histogram.
 - Wheel zooms the frequency axis, left drag pans, "Reset zoom" restores it.
   Hover to read frequency and amplitude.
