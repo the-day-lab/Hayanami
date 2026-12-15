@@ -798,9 +798,14 @@ impl App {
     /// その列がないデータのグラフは変えない
     fn set_all_x_axis(&mut self, name: Option<&str>) {
         let mut missing = 0;
+        let mut overlaid: Vec<usize> = Vec::new();
         for gi in 0..self.graph_count {
             let st = self.draw_state();
             if !st.xy_allowed(gi) {
+                // 重ね表示中。黙って飛ばすと変わらない理由が分からないので、番号を知らせる
+                if st.data_of(gi).is_some() {
+                    overlaid.push(gi + 1);
+                }
                 continue;
             }
             let found = st
@@ -812,11 +817,26 @@ impl App {
             }
             self.graphs[gi].x_col = found;
         }
+        let mut notes: Vec<String> = Vec::new();
+        if !overlaid.is_empty() {
+            let list = overlaid
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            notes.push(tr!(
+                format!("グラフ {list} は重ね表示中のため変えていません"),
+                format!("Graph {list}: overlaid, not changed")
+            ));
+        }
         if missing > 0 {
-            self.status = tr!(
+            notes.push(tr!(
                 format!("{missing} 個のグラフには同じ名前の列がないため、横軸を変えていません"),
                 format!("{missing} graphs have no column with that name and were not changed")
-            );
+            ));
+        }
+        if !notes.is_empty() {
+            self.status = notes.join(" / ");
         }
     }
 
