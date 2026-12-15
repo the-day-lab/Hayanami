@@ -1441,20 +1441,13 @@ struct AxisText<'a> {
     hi: &'a str,
     /// 中間の目盛りの値の書き方
     mid: &'a dyn Fn(f64) -> String,
+    /// きりのいい値の軸で、端（X は右端、Y は一番上）の目盛りに添える単位
+    unit: &'a str,
 }
 
 /// 軸ラベルと X 軸タイトル。きりのいい値の軸は目盛りの値だけ、
 /// それ以外は両端の値（＋目盛り線ありなら中間の値）を出す
-fn axis_labels(
-    p: &Painter,
-    area: Rect,
-    ticks: &Ticks,
-    x: AxisText,
-    y: AxisText,
-    // きりのいい値の X 軸で、右端の目盛りに添える単位
-    x_unit: &str,
-    title: &str,
-) {
+fn axis_labels(p: &Painter, area: Rect, ticks: &Ticks, x: AxisText, y: AxisText, title: &str) {
     let f = ui_font();
     let c = theme::axis_label();
     let lx = area.left() - ML + 4.0;
@@ -1486,8 +1479,8 @@ fn axis_labels(
         } else {
             (x.mid)(v)
         };
-        if ticks.x.nice && i + 1 == ticks.x.at.len() && !x_unit.is_empty() {
-            s = format!("{s} {x_unit}");
+        if ticks.x.nice && i + 1 == ticks.x.at.len() && !x.unit.is_empty() {
+            s = format!("{s} {}", x.unit);
         }
         // 右端に寄った目盛りは、窓の外へはみ出さないように右そろえにする
         let align = if ticks.x.nice && area.right() - px < 24.0 {
@@ -1507,16 +1500,20 @@ fn axis_labels(
             c,
         );
     }
+    let y_top = ticks.y.at.iter().map(|&(t, _)| t).fold(f64::MIN, f64::max);
     for &(t, v) in &ticks.y.at {
         if !ticks.y.nice && (t <= 0.0 || t >= 1.0) {
             continue;
         }
         let py = area.bottom() - frac_px(ah, t) as f32;
-        let s = if ticks.y.nice {
+        let mut s = if ticks.y.nice {
             fmt_g(v, 6)
         } else {
             (y.mid)(v)
         };
+        if ticks.y.nice && t == y_top && !y.unit.is_empty() {
+            s = format!("{s} {}", y.unit);
+        }
         p.text(pos2(lx, py), Align2::LEFT_CENTER, s, f.clone(), c);
     }
     // 長い列名は、左右にはみ出さないようにプロットの幅に縮める
@@ -1712,13 +1709,14 @@ fn paint_scatter(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin) {
             lo: &g(ex.0),
             hi: &g(ex.1),
             mid: &g,
+            unit: "",
         },
         AxisText {
             lo: &g(ey.0),
             hi: &g(ey.1),
             mid: &g,
+            unit: "",
         },
-        "",
         &r.x_label,
     );
 }
@@ -1788,13 +1786,14 @@ fn paint_histogram(p: &Painter, plot: Rect, w: &SubWin) {
             lo: &g(r.v_min),
             hi: &g(r.v_max),
             mid: &g,
+            unit: "",
         },
         AxisText {
             lo: "0",
             hi: &max_count.to_string(),
             mid: &|v| (v as i64).to_string(),
+            unit: "",
         },
-        "",
         &r.label,
     );
 }
@@ -1914,8 +1913,12 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
     let bottom = if w.db { top - DB_RANGE } else { 0.0 };
     let ticks = sub_ticks(w, area, (dmin, dmin + span), (bottom, top), 0.0);
     frame_and_grid(p, area, w, &ticks);
+    // 画面の拡大率が 1 でないとき（125% など）に、線が 2 画素にまたがって濃淡の縞に
+    // ならないよう、物理画素の列ごとに、画素の中心へ 1 画素幅で引く
+    let ppp = p.ctx().pixels_per_point();
+    let left = (area.left() * ppp).ceil();
     let (aw, ah) = (
-        area.width().trunc() as i64,
+        ((area.right() * ppp).floor() - left).max(1.0) as i64,
         f64::from(area.height().trunc()),
     );
     // 1 ピクセル列ごとに最大の振幅で縦線を引く
@@ -1934,13 +1937,13 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
             idx += 1;
         }
         if has {
-            let px = area.left() + x as f32 + 0.5;
+            let px = (left + x as f32 + 0.5) / ppp;
             let h = ((level(mx) - bottom) / (top - bottom)).max(0.0);
             let py =
                 (f64::from(area.bottom()) - (h * ah).trunc()).max(f64::from(area.top())) as f32;
             p.line_segment(
                 [pos2(px, area.bottom()), pos2(px, py)],
-                Stroke::new(1.0, theme::data1()),
+                Stroke::new(1.0 / ppp, theme::data1()),
             );
         }
     }
@@ -1952,6 +1955,7 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
             lo: &format!("{} {}", fmt_g(dmin, 3), freq_unit(r)),
             hi: &format!("{} {}", fmt_g(dmax, 3), freq_unit(r)),
             mid: &|v| fmt_g(v, 3),
+            unit: freq_unit(r),
         },
         AxisText {
             lo: &fmt_g(bottom, 3),
@@ -1961,8 +1965,8 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
                 fmt_g(top, 4)
             },
             mid: &|v| fmt_g(v, 3),
+            unit: if w.db { "dB" } else { "" },
         },
-        freq_unit(r),
         &r.label,
     );
     // クロスヘア＋ツールチップ
@@ -2038,9 +2042,10 @@ mod tests {
             lo: "",
             hi: "",
             mid: &mid,
+            unit: "",
         };
         let mut out = ctx.run_ui(Default::default(), |ui| {
-            axis_labels(ui.painter(), area, &ticks, axis(), axis(), "", &title);
+            axis_labels(ui.painter(), area, &ticks, axis(), axis(), &title);
         });
         out.textures_delta.clear();
         let texts: Vec<_> = out

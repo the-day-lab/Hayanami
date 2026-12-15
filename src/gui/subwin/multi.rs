@@ -450,13 +450,14 @@ fn plane(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, r: &MultiResult) {
             lo: &g(ex.0),
             hi: &g(ex.1),
             mid: &g,
+            unit: "",
         },
         AxisText {
             lo: &g(ey.0),
             hi: &g(ey.1),
             mid: &g,
+            unit: "",
         },
-        "",
         &r.labels[0],
     );
     if color_mode {
