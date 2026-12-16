@@ -2,6 +2,8 @@
 
 [English](README.md) | 日本語
 
+**[ダウンロード（最新版）](https://github.com/the-day-lab/Hayanami/releases/latest)**：zip を解凍して `Hayanami.exe` を実行します（Windows x64）。
+
 CSV / TSV の時系列データをすばやく読み込み、最大 10 個のグラフを並べて比較する Windows 用アプリです。
 
 ## できること

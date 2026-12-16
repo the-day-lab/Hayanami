@@ -2,6 +2,8 @@
 
 English | [日本語](README.ja.md)
 
+**[Download the latest release](https://github.com/the-day-lab/Hayanami/releases/latest)**: unzip and run `Hayanami.exe` (Windows x64).
+
 A Windows app that loads CSV / TSV time series quickly and compares them in up to 10 graphs.
 
 ## Features
