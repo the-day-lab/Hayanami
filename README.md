@@ -107,5 +107,14 @@ cargo build --release
 
 The executable is `target\release\hayanami.exe`.
 
+## Development
+This app is developed with AI (Claude).
+
+- Editor: Antigravity IDE
+- AI: Claude Code for VS Code (extension), mainly with Claude Sonnet models
+- Language: Rust (GNU toolchain)
+
+If you rely on the analysis results for important decisions, check them against the source data.
+
 ## License
 MIT License
