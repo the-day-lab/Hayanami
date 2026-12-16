@@ -119,6 +119,7 @@ cargo build --release
 
 - エディタ：Antigravity IDE
 - AI：Claude Code for VS Code（拡張機能）。モデルは主に Claude Sonnet
+- 機能追加・改善の案出し：Claude と Gemini（統合と実装は Claude）
 - 言語：Rust（GNU ツールチェイン）
 
 解析結果を重要な判断に使う場合は、元データと照らして確かめてください。

@@ -112,6 +112,7 @@ This app is developed with AI (Claude).
 
 - Editor: Antigravity IDE
 - AI: Claude Code for VS Code (extension), mainly with Claude Sonnet models
+- Feature and improvement ideas: Claude and Gemini (merged and implemented with Claude)
 - Language: Rust (GNU toolchain)
 
 If you rely on the analysis results for important decisions, check them against the source data.
