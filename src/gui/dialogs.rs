@@ -630,13 +630,14 @@ impl App {
     fn display_settings_ui(&mut self, ctx: &egui::Context, s: &mut DisplaySettingsDlg) -> bool {
         let mut open = true;
         let mut cancel = false;
-        // 高さ＝中身 398px（Yu Gothic UI で実測。ボタンの下端まで。明るさの選択 52px を含む）＋下の余白 10px（左右の余白と同じ）
+        // 高さ＝中身 398px（Yu Gothic UI で実測。ボタンの下端まで。明るさの選択 52px を含む）
+        // ＋グラフの数の上限の欄 60px（見出し・入力欄・間の空き）＋下の余白 10px（左右の余白と同じ）
         let builder = dialog_builder(
             ctx,
             ViewportId::from_hash_of("display_settings"),
             t_display(),
             360.0,
-            408.0,
+            468.0,
             false,
         );
         ctx.show_viewport_immediate(

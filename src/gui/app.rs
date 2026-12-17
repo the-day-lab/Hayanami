@@ -1854,6 +1854,9 @@ impl eframe::App for App {
                     ui.add_enabled_ui(!modal_open, |ui| self.compact_panel(ui));
                 });
         }
+        // 操作パネルで間引きを変えた直後のフレームでも、新しい指定で描く
+        // （描画の保存分は欄の値で作り直すので、古い写しで描くとそのまま残ってしまう）
+        self.refresh_thinned();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(super::theme::btnface()))
             .show(ui, |ui| self.graph_area_ui(ui, modal_open));
