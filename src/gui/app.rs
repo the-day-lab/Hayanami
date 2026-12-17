@@ -356,7 +356,7 @@ impl App {
     }
 
     /// 間引きを指定したグラフの、間引いたデータを用意する（重ねた線は重ね先の指定に従う）
-    fn refresh_thinned(&mut self) {
+    pub(super) fn refresh_thinned(&mut self) {
         type Want = Option<(Arc<hayanami::core::data::LogData>, Vec<usize>, usize)>;
         let count = self.graph_count;
         let want: Vec<Want> = (0..count)
@@ -718,6 +718,7 @@ impl App {
                 }
             }
         }
+        self.drop_lines_without_data();
         self.subs.sources_changed();
     }
 
@@ -852,6 +853,8 @@ impl App {
             (g.col, g.x_col) = (None, None);
             g.set_view(0.0, 0.0);
         }
+        // 線がなくなったグラフを外す（中身のない枠 1 つに戻る）
+        self.drop_lines_without_data();
         self.draw_caches = DrawCaches::default();
         self.subs.sources_changed();
     }
@@ -1101,6 +1104,10 @@ impl App {
                 x_col,
                 ..saved.state
             };
+        }
+        // 今の画面に「表示」チェックはない。重ねていないグラフは表示に戻す（古いレイアウトの非表示は直す）
+        for g in &mut self.graphs[..self.graph_count] {
+            g.visible = !g.overlay;
         }
         // 先頭のグラフは常に表示で、左の列、ほかへ重ねない
         self.graphs[0].visible = true;

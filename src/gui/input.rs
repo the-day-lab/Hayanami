@@ -184,6 +184,9 @@ impl App {
             if self.merge_target(from, p) == Some(self.graphs[from].overlay_to) {
                 return;
             }
+            if self.merge_target(from, p).is_none() && self.frames_full() {
+                return;
+            }
             self.graphs[from].overlay = false;
         }
         if let Some(to) = self.merge_target(from, p) {
@@ -229,6 +232,9 @@ impl App {
         let count = self.graph_count;
         if let Some(to) = self.merge_target(from, p) {
             self.graphs[from].overlay_to = to;
+            return;
+        }
+        if self.frames_full() {
             return;
         }
         // 重ね先で見えていた範囲のまま独立させる
@@ -1016,6 +1022,8 @@ impl App {
             }
         }
 
+        // 上の操作（線を外す・並べ替え・横軸の変更）で番号や列が変わっていても、今のグラフに合う間引きで描く
+        self.refresh_thinned();
         // --- 本体（変化がなければキャッシュを使う） ---
         let key = format!(
             "{area:?}{ppp}{:?}{:?}{:?}{}{}{}{}{}{}{}{}{}{:?}",

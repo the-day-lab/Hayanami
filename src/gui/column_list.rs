@@ -254,6 +254,29 @@ impl App {
         }
     }
 
+    /// データのない線（消したソースの線）を外す。グラフの数は置いた線の数なので、残すと消す手段がない。
+    /// 全部なくなったら中身のない枠 1 つになる
+    pub fn drop_lines_without_data(&mut self) {
+        for gi in (0..self.graph_count).rev() {
+            if gi < self.graph_count && self.graphs[gi].src.is_none() {
+                self.remove_line(gi);
+            }
+        }
+    }
+
+    /// 枠の数が上限に達していれば、知らせて真を返す（重ねた線を独立させる前に使う）
+    pub fn frames_full(&mut self) -> bool {
+        let max = self.settings.max_frames;
+        let full = super::state::frame_count(&self.graphs[..self.graph_count]) >= max;
+        if full {
+            self.status = tr!(
+                format!("グラフは {max} 個までです（表示設定で変えられます）"),
+                format!("Up to {max} graphs (see Display Settings)")
+            );
+        }
+        full
+    }
+
     /// グラフ gi の線を外す。後ろのグラフは詰まり、選択・差分の指定も番号を追う。
     /// 線が 1 本もなくなったら、起動時と同じく中身のない枠を 1 つ残す
     pub fn remove_line(&mut self, gi: usize) {

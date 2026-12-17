@@ -483,6 +483,11 @@ impl DrawState<'_> {
     pub fn data_col(&self, gi: usize) -> Option<(&Arc<LogData>, usize)> {
         let d = self.data_of(gi)?;
         let c = self.graphs[gi].col?;
+        // 間引いた写しがまだ今の列に合っていない（値のない列）ときは、元のデータを使う
+        if c < d.column_count() && d.cols[c].len() == d.count() {
+            return Some((d, c));
+        }
+        let d = self.sources.get(self.graphs[gi].src?)?.data.as_ref()?;
         (c < d.column_count()).then_some((d, c))
     }
 
@@ -503,7 +508,9 @@ impl DrawState<'_> {
     /// XY 表示のグラフのデータ・横軸の列・縦軸の列
     pub fn xy(&self, gi: usize) -> Option<(&Arc<LogData>, usize, usize)> {
         let (d, y) = self.data_col(gi)?;
-        let x = self.graphs[gi].x_col.filter(|&x| x < d.column_count())?;
+        let x = self.graphs[gi]
+            .x_col
+            .filter(|&x| x < d.column_count() && d.cols[x].len() == d.count())?;
         self.xy_allowed(gi).then_some((d, x, y))
     }
 
