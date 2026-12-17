@@ -1,6 +1,7 @@
 //! グラフ領域の描画とマウス・キー操作
 
 use super::app::{App, CaptureAction, PanDrag, ResizeDrag};
+use super::column_list::Place;
 use super::dialogs::Modal;
 use super::graph::{
     self, Canvas, GRAPH_BOUNDARY_HIT_PX, GRAPH_ROW_MIN_PX, column_at, column_count, column_of,
@@ -213,7 +214,7 @@ impl App {
     }
 
     /// 並べ替えのあとの後始末
-    fn after_move(&mut self, moved: &[usize]) {
+    pub(super) fn after_move(&mut self, moved: &[usize]) {
         compact_columns(&mut self.graphs[..self.graph_count]);
         // 差分の指定と選んでいるグラフは移動先のグラフを追う
         for d in [&mut self.diff_a, &mut self.diff_b] {
@@ -601,11 +602,107 @@ impl App {
         self.modal = Some(Modal::stats(gi, column, text, stats));
     }
 
+    /// 列一覧からドラッグしている線を p に落としたときの置き場所と、その印
+    /// （重ね・空の枠は枠を囲み、挿入は線を引く）
+    fn list_drop_place(&self, p: Pos2) -> Option<(Place, Rect, Option<f32>)> {
+        if !self.graph_area.contains(p) {
+            return None;
+        }
+        let gi = self.graph_at(p);
+        let row = self.row_of(gi);
+        if self.empty_frame() == Some(gi) {
+            return Some((Place::Fill(gi), row, None));
+        }
+        // 上下の 4 分の 1 は間に挿入、真ん中は重ね
+        let rel = (p.y - row.top()) / row.height().max(1.0);
+        if (0.25..=0.75).contains(&rel) {
+            return Some((Place::Overlay(gi), row, None));
+        }
+        let k = self.visible_graphs().iter().position(|&i| i == gi)?;
+        let (to, y) = if rel < 0.25 {
+            (k, row.top())
+        } else {
+            (k + 1, row.bottom())
+        };
+        let col = column_of(&self.graphs, self.graph_count, gi);
+        let cr = column_rect(self.graph_area, col, &self.graphs, self.graph_count);
+        let column = self.graphs[gi].column;
+        Some((Place::Insert { to, column }, cr, Some(y)))
+    }
+
+    /// 列一覧からのドラッグ：落とす所の印、離したら置く、Esc で取りやめ
+    fn handle_list_drop(&mut self, ui: &Ui, painter: &egui::Painter) {
+        let Some((src, col)) = self.list_drag else {
+            return;
+        };
+        let (pos, released) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_released()));
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.list_drag = None;
+            return;
+        }
+        let place = pos.and_then(|p| self.list_drop_place(p));
+        if released {
+            self.list_drag = None;
+            if let Some((place, _, _)) = place {
+                self.put_line(src, col, place);
+            }
+            return;
+        }
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        match place {
+            Some((_, r, Some(y))) => graph::draw_insert_line(painter, r, y),
+            Some((_, r, None)) => graph::draw_merge_frame(painter, r),
+            None => {}
+        }
+        // マウスに付ける列名
+        if let Some(p) = pos
+            && let Some(name) = self
+                .sources
+                .get(src)
+                .and_then(|s| s.data.as_ref()?.names.get(col).cloned())
+        {
+            let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("list_drag"));
+            let lp = ui.ctx().layer_painter(layer);
+            let text = tr!(
+                format!("ソース{} {name}", src + 1),
+                format!("Src{} {name}", src + 1)
+            );
+            let galley = lp.layout_no_wrap(text, graph::ui_font(), super::theme::text());
+            let r = Rect::from_min_size(
+                p + egui::vec2(14.0, 10.0),
+                galley.size() + egui::vec2(10.0, 6.0),
+            );
+            lp.rect_filled(r, 3.0, super::theme::tip_bg());
+            lp.galley(r.min + egui::vec2(5.0, 3.0), galley, super::theme::text());
+        }
+    }
+
     /// グラフの右クリックメニュー（ドラッグせずに右クリックしたとき。右ドラッグは範囲の統計）
     fn graph_menu(&mut self, ui: &mut Ui) {
         let Some(p) = self.menu_pos else {
             return;
         };
+        // 見出しの線の項目の上なら、その線を外せる
+        if let Some(li) = self.draw_state().legend_line_at(self.graph_area, p) {
+            let g = &self.graphs[li];
+            let name = g
+                .src
+                .zip(g.col)
+                .and_then(|(s, c)| {
+                    let d = self.sources.get(s)?.data.as_ref()?;
+                    Some(graph::line_label(li, s, d.names.get(c)?))
+                })
+                .unwrap_or_else(|| format!("G{}", li + 1));
+            if ui
+                .button(tr!(format!("{name} を外す"), format!("Remove {name}")))
+                .clicked()
+            {
+                ui.close();
+                self.remove_line(li);
+                return;
+            }
+            ui.separator();
+        }
         let gi = self.graph_at(p);
         let on_time = self.time_at(p).is_some();
         if ui
@@ -961,6 +1058,10 @@ impl App {
         if let Some(s) = self.selected_graph() {
             graph::draw_selected_frame(&painter, self.row_of(s));
         }
+        if self.list_drag.is_some() {
+            self.handle_list_drop(ui, &painter);
+            return;
+        }
         let st = self.draw_state();
         // 並べ替えのつまみと挿入位置
         for gi in self.handle_graphs() {
@@ -970,7 +1071,14 @@ impl App {
                     && self
                         .mouse
                         .is_some_and(|m| graph::handle_rect(row).contains(m)));
-            graph::draw_handle(&painter, row, active, !st.xy_allowed(gi));
+            graph::draw_handle(&painter, row, active);
+        }
+        // 重ねているグループの札。つまみが出ない（グラフが 1 つの）ときも出す
+        let groups = super::column_list::overlay_groups(&self.graphs[..self.graph_count]);
+        for gi in self.visible_graphs() {
+            if groups[gi] > 0 {
+                graph::draw_group_tag(&painter, self.row_of(gi), groups[gi]);
+            }
         }
         if let Some(from) = self.reorder
             && let Some(m) = self.mouse

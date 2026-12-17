@@ -93,6 +93,8 @@ pub struct App {
     pub list_source: Option<usize>,
     pub list_filter: String,
     pub list_pick: Option<(usize, usize)>,
+    /// 列一覧からグラフ領域へドラッグ中の行（ソース, 列）
+    pub list_drag: Option<(usize, usize)>,
     /// 目印（時刻の順）
     pub marks: Vec<Mark>,
     pub sync_scale: bool,
@@ -188,6 +190,7 @@ impl App {
             list_source: None,
             list_filter: String::new(),
             list_pick: None,
+            list_drag: None,
             marks: Vec::new(),
             sync_scale: false,
             sync_timescale: false,

@@ -114,58 +114,99 @@ fn numbers(list: &[usize], one_based: bool) -> String {
         .join(",")
 }
 
+/// 列一覧から置く線の置き場所
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Place {
+    /// 中身のない枠を使う
+    Fill(usize),
+    /// このグラフへ重ねる
+    Overlay(usize),
+    /// 表示中のグラフの to 番目の前へ、列 column に入れる
+    Insert { to: usize, column: usize },
+    /// 一番下に足す
+    Append,
+}
+
 impl App {
-    /// 線（ソース src の列 col）をグラフに置く。選んでいるグラフがあればそこへ重ね、
-    /// なければ一番下に新しいグラフを作る（中身のない枠があれば、そこを使う）
-    pub fn add_line(&mut self, src: usize, col: usize) {
-        let full = || {
-            tr!(
-                "グラフは 10 本までです。線を外してから置いてください",
-                "Up to 10 graphs. Remove a line first"
-            )
-            .to_string()
-        };
+    /// 中身のない枠（列がなく、重ねた線もない）。起動直後と、線を全部外したあとに残る
+    pub fn empty_frame(&self) -> Option<usize> {
         let count = self.graph_count;
-        if let Some(to) = self.selected_graph() {
-            let mut n = count;
-            let Some(gi) = super::state::append_graph(&mut self.graphs, &mut n, src, col) else {
-                self.status = full();
-                return;
-            };
-            self.graph_count = n;
-            super::state::merge_graph(&mut self.graphs[..n], gi, to);
-            return;
-        }
-        // 今の画面ではグラフ数を先に選ぶので、列のない枠が残っていることがある
-        let empty = (0..count).find(|&gi| {
+        (0..count).find(|&gi| {
             let g = &self.graphs[gi];
             g.is_frame(gi)
                 && g.col.is_none()
                 && !(0..count)
                     .any(|i| !self.graphs[i].is_frame(i) && self.graphs[i].overlay_to == gi)
-        });
-        let gi = match empty {
-            Some(gi) => {
-                let g = &mut self.graphs[gi];
-                (g.src, g.col, g.x_col) = (Some(src), Some(col), None);
-                gi
-            }
-            None => {
-                let mut n = count;
-                let Some(gi) = super::state::append_graph(&mut self.graphs, &mut n, src, col)
-                else {
-                    self.status = full();
-                    return;
-                };
-                self.graph_count = n;
-                gi
-            }
+        })
+    }
+
+    /// 線（ソース src の列 col）をグラフに置く（ダブルクリック）。選んでいるグラフがあればそこへ重ね、
+    /// なければ一番下に新しいグラフを作る（中身のない枠があれば、そこを使う）
+    pub fn add_line(&mut self, src: usize, col: usize) {
+        let place = match (self.selected_graph(), self.empty_frame()) {
+            (Some(to), _) if self.graphs[to].col.is_some() => Place::Overlay(to),
+            (_, Some(gi)) => Place::Fill(gi),
+            _ => Place::Append,
         };
-        if let Some(d) = self.sources.get(src).and_then(|s| s.data.as_ref()) {
+        self.put_line(src, col, place);
+    }
+
+    /// 線を place に置く
+    pub fn put_line(&mut self, src: usize, col: usize, place: Place) {
+        let gi = if let Place::Fill(gi) = place {
+            let g = &mut self.graphs[gi];
+            (g.src, g.col, g.x_col) = (Some(src), Some(col), None);
+            gi
+        } else {
+            let mut n = self.graph_count;
+            let Some(gi) = super::state::append_graph(&mut self.graphs, &mut n, src, col) else {
+                self.status = tr!(
+                    "グラフは 10 本までです。線を外してから置いてください",
+                    "Up to 10 graphs. Remove a line first"
+                )
+                .to_string();
+                return;
+            };
+            self.graph_count = n;
+            match place {
+                Place::Overlay(to) => {
+                    super::state::merge_graph(&mut self.graphs[..n], gi, to);
+                }
+                Place::Insert { to, column } => {
+                    if let Some(moved) =
+                        super::state::place_graph(&mut self.graphs[..n], gi, to, column)
+                    {
+                        self.after_move(&moved);
+                    }
+                }
+                Place::Fill(_) | Place::Append => {}
+            }
+            gi
+        };
+        if let Some(d) = self.sources.get(src).and_then(|s| s.data.as_ref())
+            && gi < self.graph_count
+        {
             self.graphs[gi].drop_view_outside(d);
         }
     }
 
+    /// グラフ gi の線を外す。後ろのグラフは詰まり、選択・差分の指定も番号を追う。
+    /// 線が 1 本もなくなったら、起動時と同じく中身のない枠を 1 つ残す
+    pub fn remove_line(&mut self, gi: usize) {
+        let mut n = self.graph_count;
+        let Some(map) = super::state::remove_graph(&mut self.graphs, &mut n, gi) else {
+            return;
+        };
+        let follow = |v: usize| map.get(v).copied().flatten();
+        self.selected = self.selected.and_then(follow);
+        self.diff_a = follow(self.diff_a).unwrap_or(0);
+        self.diff_b = follow(self.diff_b).unwrap_or(1);
+        self.reorder = None;
+        self.graph_count = n.max(1);
+    }
+}
+
+impl App {
     /// 列一覧のパネル
     pub fn column_list_panel(&mut self, ui: &mut Ui) {
         let full = ui.max_rect();
@@ -345,13 +386,16 @@ impl App {
             .collect();
         let pick = self.list_pick;
         let mut new_pick = pick;
+        let (mut drag, mut remove) = (None, None);
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show_rows(ui, ROW_H, rows.len(), |ui, range| {
                     for r in &rows[range] {
-                        let (rect, resp) =
-                            ui.allocate_exact_size(vec2(body.width(), ROW_H), Sense::click());
+                        let (rect, resp) = ui.allocate_exact_size(
+                            vec2(body.width(), ROW_H),
+                            Sense::click_and_drag(),
+                        );
                         let key = (r.src, r.col);
                         if pick == Some(key) {
                             ui.painter()
@@ -403,10 +447,37 @@ impl App {
                         if resp.double_clicked() {
                             add = Some(key);
                         }
+                        // グラフ領域へドラッグして置く（落とす所はグラフ側で決める）
+                        if resp.drag_started() {
+                            (drag, new_pick) = (Some(key), Some(key));
+                        }
+                        // 右クリック：置く・グラフから外す（表示列の番号を消す代わり）
+                        resp.context_menu(|ui| {
+                            if ui.button(tr!("グラフに置く", "Put on a graph")).clicked() {
+                                add = Some(key);
+                                ui.close();
+                            }
+                            for &gi in &r.shown {
+                                let text = tr!(
+                                    format!("グラフ{} から外す", gi + 1),
+                                    format!("Remove from Graph {}", gi + 1)
+                                );
+                                if ui.button(text).clicked() {
+                                    remove = Some(gi);
+                                    ui.close();
+                                }
+                            }
+                        });
                     }
                 });
         });
         self.list_pick = new_pick;
+        if drag.is_some() {
+            self.list_drag = drag;
+        }
+        if let Some(gi) = remove {
+            self.remove_line(gi);
+        }
         if let Some((src, col)) = add {
             self.add_line(src, col);
         }

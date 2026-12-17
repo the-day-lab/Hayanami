@@ -635,7 +635,7 @@ impl DrawState<'_> {
                 .iter()
                 .map(|e| TipRow {
                     color: Some(e.color),
-                    label: e.text(),
+                    label: e.tip_text(),
                     value: String::new(),
                 })
                 .collect(),
@@ -644,6 +644,21 @@ impl DrawState<'_> {
 
     /// 見出しの、重ねたグラフの項目の上にあれば、そのグラフの番号（つまんで分けられる）
     pub fn legend_hit(&self, area: Rect, mouse: Pos2) -> Option<usize> {
+        self.legend_entry_at(area, mouse, |e| e.graph)
+    }
+
+    /// 見出しの線の項目の上にあれば、その線のグラフ番号（右クリックで外す）
+    pub fn legend_line_at(&self, area: Rect, mouse: Pos2) -> Option<usize> {
+        self.legend_entry_at(area, mouse, |e| e.line)
+    }
+
+    /// 見出しの mouse の位置の項目から pick で取り出した値
+    fn legend_entry_at(
+        &self,
+        area: Rect,
+        mouse: Pos2,
+        pick: impl Fn(&LegendEntry) -> Option<usize>,
+    ) -> Option<usize> {
         let gi = graph_index_at(area, mouse, self.graphs, self.graph_count);
         let row = row_rect(area, gi, self.graphs, self.graph_count);
         let plot = self.plot_of(gi, row);
@@ -658,9 +673,8 @@ impl DrawState<'_> {
         legend_slots(lr.width(), &widths[range.clone()])
             .into_iter()
             .zip(&entries[range])
-            .find(|&((left, w), _)| (left..left + w).contains(&x))?
-            .1
-            .graph
+            .find(|&((left, w), _)| (left..left + w).contains(&x))
+            .and_then(|(_, e)| pick(e))
     }
 
     /// 見出しの項目ごとの幅（色の印を含む）
@@ -1376,8 +1390,8 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
                 tr!("未選択", "Not selected")
             } else {
                 tr!(
-                    "左の列一覧で列をダブルクリックしてください",
-                    "Double-click a column in the list on the left"
+                    "左の列一覧から、ダブルクリックかドラッグで列を置いてください",
+                    "Double-click or drag a column from the list on the left"
                 )
             },
             FontId::proportional(21.0),
@@ -1850,39 +1864,34 @@ struct LegendEntry {
     color: Color32,
     label: String,
     file: Option<String>,
-    /// 重ねたグラフの番号（自分の線と差分は None）
+    /// 重ねたグラフの番号（自分の線と差分は None）。つまんで重ねから持ち出すのに使う
     graph: Option<usize>,
+    /// この項目の線のグラフ番号（差分は None）。右クリックの「外す」に使う
+    line: Option<usize>,
 }
 
-/// グラフ gi に 2 本以上の意味の違う線があるときの説明（自分、重ねた線、差分）。1 本だけなら空
+/// 「G1 ソース1 列名」の形の線の名前
+pub fn line_label(gi: usize, src: usize, name: &str) -> String {
+    tr!(
+        format!("G{} ソース{} {name}", gi + 1, src + 1),
+        format!("G{} Src{} {name}", gi + 1, src + 1)
+    )
+}
+
+/// グラフ gi の線の説明（自分、重ねた線、差分）。「色の印 G1 ソース1 列名」を横に並べる
 fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
     // XY 表示は見出しを自分で描き、差分も重ねない
     if st.xy(gi).is_some() {
         return Vec::new();
     }
-    // 線が自分の 1 本だけなら見出しは作らない（毎フレーム呼ぶので、名前を組み立てる前に返す）
-    if st.data_col(gi).is_some()
-        && st.overlays_on(gi).next().is_none()
-        && !(gi == 0 && st.diff_pair().is_some())
-    {
-        return Vec::new();
-    }
     let series = |i: usize, color: Color32| {
         let (d, col) = st.data_col(i)?;
-        // 重ねた線には「重ね」を付け、別のグラフとして並んでいるのではないと分かるようにする
-        let label = if i == gi {
-            format!("G{} {}", i + 1, d.names[col])
-        } else {
-            tr!(
-                format!("重ね G{} {}", i + 1, d.names[col]),
-                format!("Overlay G{} {}", i + 1, d.names[col])
-            )
-        };
         Some(LegendEntry {
             color,
-            label,
+            label: line_label(i, st.graphs[i].src?, &d.names[col]),
             file: Some(file_label(st.sources, d)),
             graph: (i != gi).then_some(i),
+            line: Some(i),
         })
     };
     let own = graph_line_color(st.settings, st.graphs[gi].color);
@@ -1893,11 +1902,12 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
             series(oi, st.overlay_color(oi)).unwrap_or_else(|| LegendEntry {
                 color: theme::label(),
                 label: tr!(
-                    format!("重ね G{} 未選択", oi + 1),
-                    format!("Overlay G{} not selected", oi + 1)
+                    format!("G{} 未選択", oi + 1),
+                    format!("G{} not selected", oi + 1)
                 ),
                 file: None,
                 graph: Some(oi),
+                line: Some(oi),
             })
         }))
         .collect();
@@ -1910,11 +1920,8 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
             ),
             file: None,
             graph: None,
+            line: None,
         });
-    }
-    // 自分の列がないグラフは、重ねた線が 1 本でも名前を出す
-    if entries.len() < 2 && st.data_col(gi).is_some() {
-        entries.clear();
     }
     entries
 }
@@ -1930,7 +1937,13 @@ const LEGEND_MAX_ROWS: usize = 3;
 const LEGEND_MIN_PLOT_H: f32 = 60.0;
 
 impl LegendEntry {
+    /// 見出しに出す文字（「G1 ソース1 列名」。ファイル名は出さない）
     fn text(&self) -> String {
+        self.label.clone()
+    }
+
+    /// マウスを乗せたときの全文（ファイル名も添える）
+    fn tip_text(&self) -> String {
         match &self.file {
             Some(f) => format!("{} - {f}", self.label),
             None => self.label.clone(),
@@ -2007,24 +2020,16 @@ fn draw_legend(c: &mut Canvas, area: Rect, entries: &[LegendEntry], widths: &[f3
     }
 }
 
-/// 説明を幅 avail に縮める。名前を優先し、残りにファイル名を入れる
+/// 説明を幅 avail に縮める（末尾を「…」にする）。1 文字も入らなければ None
 fn legend_text(e: &LegendEntry, avail: f32, width: impl Fn(&str) -> f32) -> Option<String> {
-    if width(&e.label) > avail {
-        let chars: Vec<char> = e.label.chars().collect();
-        return (1..chars.len())
-            .rev()
-            .map(|n| chars[..n].iter().chain(['…'].iter()).collect::<String>())
-            .find(|s| width(s) <= avail);
+    if width(&e.label) <= avail {
+        return Some(e.label.clone());
     }
-    let rest = avail - width(&e.label) - width(" ");
-    let file = e
-        .file
-        .as_deref()
-        .and_then(|f| fit_file_name(f, rest, &width));
-    Some(match file {
-        Some(f) => format!("{} {f}", e.label),
-        None => e.label.clone(),
-    })
+    let chars: Vec<char> = e.label.chars().collect();
+    (1..chars.len())
+        .rev()
+        .map(|n| chars[..n].iter().chain(['…'].iter()).collect::<String>())
+        .find(|s| width(s) <= avail)
 }
 
 /// ファイル名を幅 avail に合わせる。入らなければ真ん中を「…」にして、
@@ -2168,7 +2173,7 @@ pub fn handle_rect(row: Rect) -> Rect {
 }
 
 /// つまみ（点を 2 列 × 3 段）
-pub fn draw_handle(p: &egui::Painter, row: Rect, active: bool, merged: bool) {
+pub fn draw_handle(p: &egui::Painter, row: Rect, active: bool) {
     let r = handle_rect(row);
     let (back, dot) = if active {
         (COLOR_DROP, Color32::WHITE)
@@ -2187,14 +2192,14 @@ pub fn draw_handle(p: &egui::Painter, row: Rect, active: bool, merged: bool) {
             p.circle_filled(r.center() + d, 1.5, dot);
         }
     }
-    // 重ね表示の関係にあるグラフは、つまみの下に印を出す（見出しの文字だけだと気づきにくい）
-    if merged {
-        let text = if wide {
-            tr!("重", "Ov")
-        } else {
-            tr!("重ね", "Ovl")
-        };
-        let galley = p.layout_no_wrap(text.to_string(), FontId::proportional(11.0), Color32::WHITE);
+}
+
+/// 重ねているグループの札（「重1」など）。つまみの下に出す（見出しの文字だけだと気づきにくい）
+pub fn draw_group_tag(p: &egui::Painter, row: Rect, group: usize) {
+    let r = handle_rect(row);
+    {
+        let text = tr!(format!("重{group}"), format!("Ov{group}"));
+        let galley = p.layout_no_wrap(text, FontId::proportional(11.0), Color32::WHITE);
         let size = galley.size() + egui::vec2(6.0, 2.0);
         let tag = Rect::from_min_size(pos2(r.left(), r.bottom() + 3.0), size);
         p.rect_filled(tag, 3.0, COLOR_DROP);
@@ -2884,16 +2889,19 @@ mod tests {
     }
 
     #[test]
-    fn legend_keeps_the_name_and_shortens_the_file() {
+    fn legend_shows_only_the_name_and_shortens_it() {
         let w = |s: &str| s.chars().count() as f32;
         let e = LegendEntry {
             graph: None,
+            line: Some(1),
             color: Color32::BLACK,
             label: "G2 volt".into(),
             file: Some("sample_10k.csv".into()),
         };
         let fit = |avail| legend_text(&e, avail, w);
-        assert_eq!(fit(40.0).as_deref(), Some("G2 volt - sample_10k.csv"));
+        // ファイル名は見出しに出さず、マウスを乗せたときの全文にだけ入れる
+        assert_eq!(fit(40.0).as_deref(), Some("G2 volt"));
+        assert_eq!(e.tip_text(), "G2 volt - sample_10k.csv");
         assert_eq!(fit(8.0).as_deref(), Some("G2 volt"));
         assert_eq!(fit(4.0).as_deref(), Some("G2 …"));
         assert_eq!(fit(1.0), None);
@@ -3096,6 +3104,35 @@ mod tests {
     }
 
     #[test]
+    fn every_line_gets_a_legend_entry_with_graph_and_source_numbers() {
+        let (sources, mut graphs) = merged(0.0);
+        let settings = DisplaySettings::default();
+        let name = |st: &DrawState| {
+            let (d, c) = st.data_col(0).unwrap();
+            d.names[c].clone()
+        };
+        let st = state(&sources, &graphs, &settings);
+        let n = name(&st);
+        let entries = legend_entries(&st, 0);
+        let labels: Vec<&str> = entries.iter().map(|e| e.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                tr!(format!("G1 ソース1 {n}"), format!("G1 Src1 {n}")),
+                tr!(format!("G2 ソース2 {n}"), format!("G2 Src2 {n}")),
+            ]
+        );
+        // 外すのに使う番号は、自分の線にも重ねた線にも付く
+        let lines: Vec<_> = entries.iter().map(|e| e.line).collect();
+        assert_eq!(lines, [Some(0), Some(1)]);
+        // 線が 1 本だけのグラフにも出す
+        graphs[1].overlay = false;
+        graphs[1].visible = true;
+        let st = state(&sources, &graphs, &settings);
+        assert_eq!(legend_entries(&st, 0).len(), 1);
+    }
+
+    #[test]
     fn unselected_graph_moves_the_visible_line_it_mirrors() {
         let (sources, mut graphs) = merged(1_000_000.0);
         let settings = DisplaySettings::default();
@@ -3207,7 +3244,7 @@ mod tests {
         let gr = st.plot_of(0, row);
         let want: Vec<String> = legend_entries(&st, 0)
             .iter()
-            .map(LegendEntry::text)
+            .map(LegendEntry::tip_text)
             .collect();
         assert_eq!(want.len(), 2);
         let tip = st.legend_tip(area, pos2(gr.center().x, gr.top() - 3.0));
@@ -3239,7 +3276,7 @@ mod tests {
             .map(|e| e.label)
             .collect();
         assert_eq!(labels.len(), 2);
-        assert_eq!(labels[1], tr!("重ね G2 未選択", "Overlay G2 not selected"));
+        assert_eq!(labels[1], tr!("G2 未選択", "G2 not selected"));
     }
 
     #[test]

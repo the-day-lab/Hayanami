@@ -391,10 +391,6 @@ pub fn append_graph(
 /// - 外した線の枠へ重ねていた線があれば、最初の 1 本がその枠（位置・設定）を引き継ぎ、残りはそこへ重ね直す
 /// - 先頭のグラフは常に自分の枠を持つ。先頭が空いたら、左の列で次に来る枠を先頭へ出す
 /// - 外した線の色は空きへ回し、色が重ならないようにする
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "新GUI の段階 2〜4 で画面からつなぐ")
-)]
 pub fn remove_graph(
     graphs: &mut [GraphState],
     count: &mut usize,
