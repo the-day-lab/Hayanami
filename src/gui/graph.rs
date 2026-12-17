@@ -1375,7 +1375,10 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             if rect.width() < 280.0 {
                 tr!("未選択", "Not selected")
             } else {
-                tr!("データを選択してください", "Select data")
+                tr!(
+                    "左の列一覧で列をダブルクリックしてください",
+                    "Double-click a column in the list on the left"
+                )
             },
             FontId::proportional(21.0),
             theme::text(),
@@ -2209,6 +2212,19 @@ pub fn draw_insert_line(p: &egui::Painter, area: Rect, y: f32) {
 }
 
 /// 合体先の行を囲む（ドロップすると重ねて 1 つにまとめる）
+/// 選んでいるグラフの枠の色（橙）
+const COLOR_SELECTED: Color32 = Color32::from_rgb(235, 130, 20);
+
+/// 選んでいるグラフの枠
+pub fn draw_selected_frame(p: &egui::Painter, row: Rect) {
+    p.rect_stroke(
+        row.shrink(1.0),
+        0.0,
+        egui::Stroke::new(2.0, COLOR_SELECTED),
+        egui::StrokeKind::Inside,
+    );
+}
+
 pub fn draw_merge_frame(p: &egui::Painter, row: Rect) {
     let r = row.shrink(2.0);
     p.rect_filled(r, 0.0, COLOR_DROP.gamma_multiply(0.18));

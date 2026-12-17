@@ -5,8 +5,8 @@
 
 use super::platform;
 use super::state::{
-    ColorPreset, DisplaySettings, GRID_AUTO, GRID_LINES_MAX, MAX_GRAPHS, PALETTE,
-    WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN,
+    ColorPreset, DisplaySettings, GRID_AUTO, GRID_LINES_MAX, PALETTE, WHEEL_ZOOM_STEP_MAX,
+    WHEEL_ZOOM_STEP_MIN,
 };
 use super::theme::ThemeMode;
 use super::win32::WindowPlace;
@@ -42,7 +42,6 @@ pub struct Config {
     pub settings: DisplaySettings,
     pub language: LanguageMode,
     pub panel_open: bool,
-    pub graph_count: usize,
     pub grid_x: usize,
     pub grid_y: usize,
     /// None は初回（画面の中央に出す）
@@ -55,7 +54,6 @@ impl Default for Config {
             settings: DisplaySettings::default(),
             language: LanguageMode::System,
             panel_open: true,
-            graph_count: 1,
             grid_x: GRID_AUTO,
             grid_y: GRID_AUTO,
             window: None,
@@ -148,9 +146,6 @@ impl Config {
                 }
                 "break_gaps" => s.break_gaps = flag(v).unwrap_or(s.break_gaps),
                 "panel_open" => c.panel_open = flag(v).unwrap_or(c.panel_open),
-                "graph_count" => {
-                    c.graph_count = number(v, 1..=MAX_GRAPHS).unwrap_or(c.graph_count);
-                }
                 "grid_x" => c.grid_x = number(v, GRID_AUTO..=GRID_LINES_MAX).unwrap_or(c.grid_x),
                 "grid_y" => c.grid_y = number(v, GRID_AUTO..=GRID_LINES_MAX).unwrap_or(c.grid_y),
                 "window" => window = rect(v),
@@ -188,7 +183,6 @@ impl Config {
             format!("wheel_fine={}", s.wheel_fine),
             format!("break_gaps={}", u8::from(s.break_gaps)),
             format!("panel_open={}", u8::from(self.panel_open)),
-            format!("graph_count={}", self.graph_count),
             format!("grid_x={}", self.grid_x),
             format!("grid_y={}", self.grid_y),
         ];
@@ -218,7 +212,6 @@ mod tests {
             },
             language: LanguageMode::English,
             panel_open: false,
-            graph_count: 10,
             grid_x: 3,
             grid_y: GRID_AUTO,
             window: Some(WindowPlace {
@@ -239,7 +232,8 @@ mod tests {
                     wheel_normal=abc\nwindow=0,0,10,10\nx_time_format=\nnonsense\n";
         assert_eq!(Config::parse(text), Config::default());
         // 壊れた行があっても、ほかの行は読む
-        let c = Config::parse("\u{feff}graph_count=4\n???\nwindow=1,2,3\n");
-        assert_eq!((c.graph_count, c.window), (4, None));
+        // グラフ数（線の数で決まるようになった）の古い行は読み飛ばす
+        let c = Config::parse("\u{feff}graph_count=4\n???\nwindow=1,2,3\npanel_open=0\n");
+        assert_eq!((c.panel_open, c.window), (false, None));
     }
 }

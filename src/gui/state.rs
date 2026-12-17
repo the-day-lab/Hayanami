@@ -157,7 +157,7 @@ pub fn add_mark(marks: &mut Vec<Mark>, ts: f64, memo: String) -> usize {
 /// 重ね表示のスケール
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OverlayMode {
-    /// 絶対値統一（グラフ 1 含む単一軸）
+    /// 絶対値統一（重ね先の線と同じ軸）
     #[default]
     Absolute,
     /// 実数値共有（投影のみ右軸）
@@ -174,10 +174,9 @@ impl OverlayMode {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            OverlayMode::Absolute => tr!(
-                "絶対値統一（グラフ1含む単一軸）",
-                "Single axis (with Graph 1)"
-            ),
+            OverlayMode::Absolute => {
+                tr!("絶対値統一（元の線と同じ軸）", "Single axis (same as base)")
+            }
             OverlayMode::Shared => tr!("実数値共有（投影のみ右軸）", "Right axis (overlay only)"),
             OverlayMode::Normalize => tr!("正規化（0〜100%）", "Normalized (0-100%)"),
         }

@@ -182,7 +182,8 @@ impl App {
                     ..GraphState::default()
                 })
                 .collect(),
-            graph_count: config.graph_count,
+            // グラフ数は置いた線の数で決まる。始めは中身のない枠 1 つ
+            graph_count: 1,
             selected: None,
             list_source: None,
             list_filter: String::new(),
@@ -1296,7 +1297,6 @@ impl App {
             settings: self.settings.clone(),
             language: self.language,
             panel_open: self.panel_open,
-            graph_count: self.graph_count,
             // 目盛りはグラフごと。次の起動の既定には先頭のグラフの値を使う
             grid_x: self.graphs[0].grid_x,
             grid_y: self.graphs[0].grid_y,

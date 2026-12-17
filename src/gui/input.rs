@@ -459,7 +459,12 @@ impl App {
 
     /// 超過区間ジャンプ
     pub fn jump_threshold(&mut self, forward: bool) {
-        let gi = self.mouse.map_or(0, |m| self.graph_at(m));
+        // キーはマウスの下のグラフ、パネルのボタンは選んでいるグラフ（どちらもなければグラフ 1）
+        let gi = self
+            .mouse
+            .map(|m| self.graph_at(m))
+            .or(self.selected_graph())
+            .unwrap_or(0);
         if gi >= self.graph_count {
             win32::beep();
             return;
@@ -491,6 +496,8 @@ impl App {
             };
             match key {
                 Key::Home => self.reset_view(),
+                // Esc：グラフの選択を外す（並べ替え中は取りやめのほうに使う）
+                Key::Escape if self.reorder.is_none() => self.selected = None,
                 Key::ArrowLeft | Key::ArrowRight if modifiers.ctrl => {
                     self.jump_threshold(key == Key::ArrowRight);
                 }
@@ -883,6 +890,13 @@ impl App {
             if resp.clicked() || resp.drag_started() || resp.secondary_clicked() {
                 self.graph_focused = true;
             }
+            // クリックしたグラフを選ぶ（操作パネルの欄がそのグラフに効く）
+            if resp.clicked()
+                && let Some(p) = resp.interact_pointer_pos()
+                && self.graph_count > 0
+            {
+                self.selected = Some(self.graph_at(p));
+            }
             if ui.ctx().memory(|m| m.focused().is_some()) {
                 self.graph_focused = false;
             }
@@ -943,6 +957,10 @@ impl App {
             return;
         }
         self.draw_ghost(ui.ctx());
+        // 選んでいるグラフの枠（橙。青はドラッグ先の枠と基準点に使っている）
+        if let Some(s) = self.selected_graph() {
+            graph::draw_selected_frame(&painter, self.row_of(s));
+        }
         let st = self.draw_state();
         // 並べ替えのつまみと挿入位置
         for gi in self.handle_graphs() {
