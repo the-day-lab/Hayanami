@@ -367,10 +367,6 @@ impl GraphState {
 ///
 /// 線（ソース src の列 col）を末尾の空きに置き、その番号を返す。空きがなければ None。
 /// 重ねる・間に入れるときは、続けて merge_graph や place_graph で動かす
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "新GUI の段階 2〜4 で画面からつなぐ")
-)]
 pub fn append_graph(
     graphs: &mut [GraphState],
     count: &mut usize,

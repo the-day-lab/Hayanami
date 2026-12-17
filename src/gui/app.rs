@@ -89,6 +89,10 @@ pub struct App {
     pub graph_count: usize,
     /// 選んでいるグラフ（枠を持つグラフの番号）。真ん中のパネルの欄はこのグラフに効く
     pub selected: Option<usize>,
+    /// 列一覧で絞り込むソース（None はすべて）と列名の絞り込み、クリックで選んだ行（ソース, 列）
+    pub list_source: Option<usize>,
+    pub list_filter: String,
+    pub list_pick: Option<(usize, usize)>,
     /// 目印（時刻の順）
     pub marks: Vec<Mark>,
     pub sync_scale: bool,
@@ -180,6 +184,9 @@ impl App {
                 .collect(),
             graph_count: config.graph_count,
             selected: None,
+            list_source: None,
+            list_filter: String::new(),
+            list_pick: None,
             marks: Vec::new(),
             sync_scale: false,
             sync_timescale: false,
@@ -273,10 +280,6 @@ impl App {
     }
 
     /// 選んでいるグラフ。グラフ数が減った・重ねて枠がなくなったなどで使えないときは None
-    #[expect(
-        dead_code,
-        reason = "新GUI の段階 3〜4 で真ん中のパネルと枠の色から使う"
-    )]
     pub fn selected_graph(&self) -> Option<usize> {
         self.selected
             .filter(|&gi| gi < self.graph_count && self.graphs[gi].is_frame(gi))
@@ -1677,6 +1680,14 @@ impl eframe::App for App {
         if !modal_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) {
             self.panel_open = !self.panel_open;
         }
+        // 列一覧（一番左）。畳んだときの帯は新GUI の段階 5 で作る
+        egui::Panel::left("column_list")
+            .exact_size(super::column_list::LIST_PANEL_W)
+            .resizable(false)
+            .frame(egui::Frame::NONE.fill(super::theme::btnface()))
+            .show(ui, |ui| {
+                ui.add_enabled_ui(!modal_open, |ui| self.column_list_panel(ui));
+            });
         if self.panel_open {
             egui::Panel::left("left")
                 .exact_size(super::panel::LEFT_PANEL_W)

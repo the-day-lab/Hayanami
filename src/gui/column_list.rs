@@ -1,0 +1,516 @@
+//! 列一覧（新しい画面の左パネル）
+//!
+//! 読み込んだデータの列を表で並べ、ダブルクリックでグラフへ置く。
+//! 表の中身は GUI と分けて組み立てる（テストできるように）
+
+use super::app::App;
+use super::graph::ui_font;
+use super::state::{GraphState, Source, source_label};
+use super::theme;
+use egui::{Align2, ComboBox, Rect, ScrollArea, Sense, TextEdit, Ui, pos2, vec2};
+use hayanami::tr;
+
+/// 列一覧のパネルの幅
+pub const LIST_PANEL_W: f32 = 260.0;
+
+const ROW_H: f32 = 20.0;
+const PAD: f32 = 8.0;
+/// 表の列の幅（重複・表示・ソース。残りが列名）
+const OV_W: f32 = 40.0;
+const SHOWN_W: f32 = 40.0;
+const SRC_W: f32 = 58.0;
+
+/// 表の 1 行（ソース src の列 col）
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListRow {
+    pub src: usize,
+    pub col: usize,
+    /// この列の線が入っている重ねのグループ番号（1 から）
+    pub groups: Vec<usize>,
+    /// この列を描いているグラフの番号（0 から）
+    pub shown: Vec<usize>,
+}
+
+/// グラフごとの重ねのグループ番号（1 から。重ねていないグラフは 0）。
+/// 重ねた線のある枠を、番号の小さい順に「重1」「重2」…とし、そこへ重ねた線にも同じ番号を付ける
+pub fn overlay_groups(graphs: &[GraphState]) -> Vec<usize> {
+    let n = graphs.len();
+    let target = |i: usize| {
+        let g = &graphs[i];
+        (!g.is_frame(i) && g.overlay_to < n && g.overlay_to != i).then_some(g.overlay_to)
+    };
+    let mut group = vec![0; n];
+    let mut next = 0;
+    for f in 0..n {
+        if graphs[f].is_frame(f) && (0..n).any(|i| target(i) == Some(f)) {
+            next += 1;
+            group[f] = next;
+        }
+    }
+    for i in 0..n {
+        if let Some(t) = target(i) {
+            group[i] = group[t];
+        }
+    }
+    group
+}
+
+/// 列名が絞り込みの文字に合うか（英字の大小を区別しない部分一致。列の選択欄と同じ）
+pub fn name_matches(name: &str, filter: &str) -> bool {
+    let filter = filter.trim();
+    filter.is_empty()
+        || name
+            .to_ascii_lowercase()
+            .contains(&filter.to_ascii_lowercase())
+}
+
+/// 表の行と、絞り込み（ソース・列名）で見えなくなった表示中の列の数。
+/// graphs は使っているグラフ（graph_count 本）だけを渡す。source は None で全ソース
+pub fn list_rows(
+    sources: &[Source],
+    graphs: &[GraphState],
+    source: Option<usize>,
+    filter: &str,
+) -> (Vec<ListRow>, usize) {
+    let groups = overlay_groups(graphs);
+    let mut rows = Vec::new();
+    let mut hidden = 0;
+    for (si, s) in sources.iter().enumerate() {
+        let Some(d) = s.data.as_ref() else {
+            continue;
+        };
+        for (ci, name) in d.names.iter().enumerate() {
+            let shown: Vec<usize> = (0..graphs.len())
+                .filter(|&gi| graphs[gi].src == Some(si) && graphs[gi].col == Some(ci))
+                .collect();
+            let listed = source.is_none_or(|s| s == si) && name_matches(name, filter);
+            if !listed {
+                hidden += usize::from(!shown.is_empty());
+                continue;
+            }
+            let mut g: Vec<usize> = shown
+                .iter()
+                .map(|&gi| groups[gi])
+                .filter(|&k| k > 0)
+                .collect();
+            g.sort_unstable();
+            g.dedup();
+            rows.push(ListRow {
+                src: si,
+                col: ci,
+                groups: g,
+                shown,
+            });
+        }
+    }
+    (rows, hidden)
+}
+
+/// 番号の並び（"1,8"）。表示は 1 から
+fn numbers(list: &[usize], one_based: bool) -> String {
+    list.iter()
+        .map(|&v| (v + usize::from(one_based)).to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+impl App {
+    /// 線（ソース src の列 col）をグラフに置く。選んでいるグラフがあればそこへ重ね、
+    /// なければ一番下に新しいグラフを作る（中身のない枠があれば、そこを使う）
+    pub fn add_line(&mut self, src: usize, col: usize) {
+        let full = || {
+            tr!(
+                "グラフは 10 本までです。線を外してから置いてください",
+                "Up to 10 graphs. Remove a line first"
+            )
+            .to_string()
+        };
+        let count = self.graph_count;
+        if let Some(to) = self.selected_graph() {
+            let mut n = count;
+            let Some(gi) = super::state::append_graph(&mut self.graphs, &mut n, src, col) else {
+                self.status = full();
+                return;
+            };
+            self.graph_count = n;
+            super::state::merge_graph(&mut self.graphs[..n], gi, to);
+            return;
+        }
+        // 今の画面ではグラフ数を先に選ぶので、列のない枠が残っていることがある
+        let empty = (0..count).find(|&gi| {
+            let g = &self.graphs[gi];
+            g.is_frame(gi)
+                && g.col.is_none()
+                && !(0..count)
+                    .any(|i| !self.graphs[i].is_frame(i) && self.graphs[i].overlay_to == gi)
+        });
+        let gi = match empty {
+            Some(gi) => {
+                let g = &mut self.graphs[gi];
+                (g.src, g.col, g.x_col) = (Some(src), Some(col), None);
+                gi
+            }
+            None => {
+                let mut n = count;
+                let Some(gi) = super::state::append_graph(&mut self.graphs, &mut n, src, col)
+                else {
+                    self.status = full();
+                    return;
+                };
+                self.graph_count = n;
+                gi
+            }
+        };
+        if let Some(d) = self.sources.get(src).and_then(|s| s.data.as_ref()) {
+            self.graphs[gi].drop_view_outside(d);
+        }
+    }
+
+    /// 列一覧のパネル
+    pub fn column_list_panel(&mut self, ui: &mut Ui) {
+        let full = ui.max_rect();
+        ui.painter().rect_filled(full, 0.0, theme::btnface());
+        let w = full.width() - PAD * 2.0;
+        let x = full.left() + PAD;
+        let mut y = full.top() + PAD;
+        let btn_h = 24.0;
+        let label_w = 52.0;
+
+        // ソースの絞り込み。1 つならその名前、2 つ以上なら「すべて」から選べる
+        let loaded: Vec<usize> = (0..self.sources.len())
+            .filter(|&i| self.sources[i].data.is_some())
+            .collect();
+        if self.list_source.is_some_and(|s| !loaded.contains(&s)) {
+            self.list_source = None;
+        }
+        let text_at = |ui: &mut Ui, r: Rect, s: &str| {
+            ui.painter().text(
+                pos2(r.left(), r.center().y),
+                Align2::LEFT_CENTER,
+                s,
+                ui_font(),
+                theme::text(),
+            );
+        };
+        let row = |y: f32, w: f32| Rect::from_min_size(pos2(x + label_w, y), vec2(w, btn_h));
+        text_at(
+            ui,
+            Rect::from_min_size(pos2(x, y), vec2(label_w, btn_h)),
+            tr!("ソース", "Source"),
+        );
+        let combo_w = w - label_w;
+        let all = tr!("すべて", "All");
+        match loaded.as_slice() {
+            [] => text_at(ui, row(y, combo_w), tr!("（なし）", "(none)")),
+            [only] => {
+                let name = source_label(&self.sources, *only);
+                let r = row(y, combo_w);
+                ui.painter().with_clip_rect(r).text(
+                    pos2(r.left(), r.center().y),
+                    Align2::LEFT_CENTER,
+                    &name,
+                    ui_font(),
+                    theme::text(),
+                );
+                ui.interact(r, ui.scope_id().with("list_src_one"), Sense::hover())
+                    .on_hover_text(name);
+            }
+            _ => {
+                let mut sel = self.list_source;
+                let shown = match sel {
+                    Some(i) => source_label(&self.sources, i),
+                    None => all.to_string(),
+                };
+                ui.scope_builder(egui::UiBuilder::new().max_rect(row(y, combo_w)), |ui| {
+                    ComboBox::from_id_salt("list_source")
+                        .width(combo_w - 8.0)
+                        .selected_text(shown)
+                        .truncate()
+                        .show_ui(ui, |ui| {
+                            ui.set_min_width(combo_w.max(200.0));
+                            ui.selectable_value(&mut sel, None, all);
+                            for &i in &loaded {
+                                ui.selectable_value(
+                                    &mut sel,
+                                    Some(i),
+                                    source_label(&self.sources, i),
+                                );
+                            }
+                        })
+                        .response
+                        .on_hover_text(tr!(
+                            "一覧に出すソース（すべて・1 つだけ）",
+                            "Source listed below (all or one)"
+                        ));
+                });
+                self.list_source = sel;
+            }
+        }
+        y += btn_h + 4.0;
+
+        // 列名の絞り込み
+        text_at(
+            ui,
+            Rect::from_min_size(pos2(x, y), vec2(label_w, btn_h)),
+            tr!("絞り込み", "Filter"),
+        );
+        ui.put(
+            row(y, combo_w - 8.0),
+            TextEdit::singleline(&mut self.list_filter)
+                .hint_text(tr!("列名の一部", "Part of a name"))
+                .desired_width(combo_w - 8.0),
+        )
+        .on_hover_text(tr!(
+            "列名で一覧を絞り込む（英字の大小は区別しない）",
+            "Filters the list by column name (case-insensitive)"
+        ));
+        y += btn_h + 6.0;
+
+        // 表
+        let (rows, hidden) = list_rows(
+            &self.sources,
+            &self.graphs[..self.graph_count],
+            self.list_source,
+            &self.list_filter,
+        );
+        let foot_h = if hidden > 0 { 20.0 } else { 0.0 };
+        let table = Rect::from_min_max(pos2(x, y), pos2(x + w, full.bottom() - PAD - foot_h));
+        let col_x = [
+            table.left() + 4.0,
+            table.left() + 4.0 + OV_W,
+            table.left() + 4.0 + OV_W + SHOWN_W,
+            table.left() + 4.0 + OV_W + SHOWN_W + SRC_W,
+        ];
+        let head = Rect::from_min_size(table.min, vec2(table.width(), ROW_H));
+        let p = ui.painter();
+        p.rect_filled(table, 0.0, theme::plot_bg());
+        p.rect_stroke(
+            table,
+            0.0,
+            egui::Stroke::new(1.0, theme::graph_border()),
+            egui::StrokeKind::Inside,
+        );
+        let heads = [
+            (
+                tr!("重複", "Ov"),
+                tr!(
+                    "重ねているグループ（重1・重2…）",
+                    "Overlay group (Ov1, Ov2, ...)"
+                ),
+            ),
+            (
+                tr!("表示", "G#"),
+                tr!(
+                    "この列を出しているグラフの番号",
+                    "Graphs showing this column"
+                ),
+            ),
+            (
+                tr!("ソース", "Src"),
+                tr!("列のあるソース", "Source of the column"),
+            ),
+            (
+                tr!("列名", "Column"),
+                tr!(
+                    "ダブルクリックでグラフに置く",
+                    "Double-click to put it on a graph"
+                ),
+            ),
+        ];
+        for (i, (text, tip)) in heads.iter().enumerate() {
+            let right = col_x.get(i + 1).copied().unwrap_or(table.right());
+            let r = Rect::from_x_y_ranges(col_x[i]..=right, head.y_range());
+            ui.painter().text(
+                pos2(r.left(), r.center().y),
+                Align2::LEFT_CENTER,
+                *text,
+                ui_font(),
+                theme::label(),
+            );
+            ui.interact(r, ui.scope_id().with(("list_head", i)), Sense::hover())
+                .on_hover_text(*tip);
+        }
+        ui.painter().hline(
+            table.x_range(),
+            head.bottom(),
+            egui::Stroke::new(1.0, theme::separator()),
+        );
+        let body = Rect::from_min_max(
+            pos2(table.left() + 1.0, head.bottom() + 1.0),
+            table.max - vec2(1.0, 1.0),
+        );
+        let mut add = None;
+        let src_names: Vec<String> = (0..self.sources.len())
+            .map(|i| source_label(&self.sources, i))
+            .collect();
+        let pick = self.list_pick;
+        let mut new_pick = pick;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+            ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show_rows(ui, ROW_H, rows.len(), |ui, range| {
+                    for r in &rows[range] {
+                        let (rect, resp) =
+                            ui.allocate_exact_size(vec2(body.width(), ROW_H), Sense::click());
+                        let key = (r.src, r.col);
+                        if pick == Some(key) {
+                            ui.painter()
+                                .rect_filled(rect, 0.0, ui.visuals().selection.bg_fill);
+                        } else if resp.hovered() {
+                            ui.painter().rect_filled(
+                                rect,
+                                0.0,
+                                ui.visuals().widgets.hovered.weak_bg_fill,
+                            );
+                        }
+                        let name = self.sources[r.src]
+                            .data
+                            .as_ref()
+                            .and_then(|d| d.names.get(r.col))
+                            .cloned()
+                            .unwrap_or_default();
+                        let ov = if r.groups.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{}{}", tr!("重", "Ov"), numbers(&r.groups, false))
+                        };
+                        let cells = [
+                            ov,
+                            numbers(&r.shown, true),
+                            tr!(format!("ソース{}", r.src + 1), format!("Src{}", r.src + 1)),
+                            name.clone(),
+                        ];
+                        let dx = rect.left() - (table.left() + 1.0);
+                        for (i, text) in cells.iter().enumerate() {
+                            let left = col_x[i] + dx;
+                            let right = col_x.get(i + 1).map_or(rect.right(), |v| v + dx) - 2.0;
+                            let cell = Rect::from_x_y_ranges(left..=right, rect.y_range());
+                            ui.painter()
+                                .with_clip_rect(cell.intersect(ui.clip_rect()))
+                                .text(
+                                    pos2(cell.left(), cell.center().y),
+                                    Align2::LEFT_CENTER,
+                                    text,
+                                    ui_font(),
+                                    theme::text(),
+                                );
+                        }
+                        let src_name = &src_names[r.src];
+                        let resp = resp.on_hover_text(format!("{name}\n{src_name}"));
+                        if resp.clicked() {
+                            new_pick = Some(key);
+                        }
+                        if resp.double_clicked() {
+                            add = Some(key);
+                        }
+                    }
+                });
+        });
+        self.list_pick = new_pick;
+        if let Some((src, col)) = add {
+            self.add_line(src, col);
+        }
+        if rows.is_empty() {
+            let msg = if self.sources.is_empty() {
+                tr!(
+                    "データを読み込むと\nここに列が並ぶ",
+                    "Columns appear here\nafter loading data"
+                )
+            } else {
+                tr!("合う列がない", "No matching column")
+            };
+            ui.painter().text(
+                body.center(),
+                Align2::CENTER_CENTER,
+                msg,
+                ui_font(),
+                theme::label(),
+            );
+        }
+        if hidden > 0 {
+            let r = Rect::from_min_size(pos2(x, table.bottom() + 2.0), vec2(w, foot_h));
+            let text = tr!(
+                format!("一覧の外で表示中：{hidden} 列"),
+                format!("Shown but not listed: {hidden}")
+            );
+            ui.painter().text(
+                pos2(r.left(), r.center().y),
+                Align2::LEFT_CENTER,
+                text,
+                ui_font(),
+                theme::label(),
+            );
+            ui.interact(r, ui.scope_id().with("list_hidden"), Sense::hover())
+                .on_hover_text(tr!(
+                    "ソースや列名の絞り込みで一覧に出ていない、グラフに表示中の列の数",
+                    "Columns shown in graphs but hidden by the source or name filter"
+                ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hayanami::core::data::LogData;
+    use std::sync::Arc;
+
+    fn source(names: &[&str]) -> Source {
+        let cols = names.iter().map(|_| vec![]).collect();
+        let names = names.iter().map(|s| s.to_string()).collect();
+        Source {
+            data: Some(Arc::new(LogData::new("a.csv".into(), vec![], cols, names))),
+            ..Source::default()
+        }
+    }
+
+    fn line(src: usize, col: usize) -> GraphState {
+        GraphState {
+            src: Some(src),
+            col: Some(col),
+            ..GraphState::default()
+        }
+    }
+
+    #[test]
+    fn groups_are_numbered_by_frame_order() {
+        // 0 ／ 1 ← 3 ／ 2 ← 4。重ねた線のある枠 1・2 が重1・重2
+        let mut g = vec![line(0, 0), line(0, 1), line(0, 2), line(0, 3), line(0, 4)];
+        for (i, to) in [(3, 1), (4, 2)] {
+            (g[i].overlay, g[i].overlay_to, g[i].visible) = (true, to, false);
+        }
+        assert_eq!(overlay_groups(&g), vec![0, 1, 2, 1, 2]);
+    }
+
+    #[test]
+    fn rows_show_graph_numbers_and_groups() {
+        let sources = [source(&["Aaa", "Eee", "Ggg"]), source(&["Aaa", "bbb"])];
+        // G1 Src1 Aaa ／ G2 Src1 Eee ← G3 Src1 Ggg ／ G4 Src2 Aaa ／ G5 Src1 Aaa（同じ列 2 本目）
+        let mut g = vec![line(0, 0), line(0, 1), line(0, 2), line(1, 0), line(0, 0)];
+        (g[2].overlay, g[2].overlay_to) = (true, 1);
+        let (rows, hidden) = list_rows(&sources, &g, None, "");
+        assert_eq!(rows.len(), 5);
+        assert_eq!(hidden, 0);
+        assert_eq!(rows[0].shown, vec![0, 4]);
+        assert_eq!(numbers(&rows[0].shown, true), "1,5");
+        assert_eq!(rows[1].groups, vec![1]);
+        assert_eq!(rows[2].groups, vec![1]);
+        assert!(rows[0].groups.is_empty());
+        assert!(rows[4].shown.is_empty());
+        // ソース 2 だけにすると、ソース 1 の表示中の列（Aaa・Eee・Ggg）が一覧の外になる
+        let (rows, hidden) = list_rows(&sources, &g, Some(1), "");
+        assert_eq!(rows.iter().map(|r| r.col).collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(hidden, 3);
+        // 列名の絞り込みは大小を区別しない
+        let (rows, hidden) = list_rows(&sources, &g, None, "B");
+        assert_eq!((rows.len(), rows[0].src, hidden), (1, 1, 4));
+    }
+
+    #[test]
+    fn loading_sources_are_not_listed() {
+        let sources = [Source::default(), source(&["v"])];
+        let (rows, _) = list_rows(&sources, &[], None, "");
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].src, rows[0].col), (1, 0));
+    }
+}
