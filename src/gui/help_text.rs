@@ -31,27 +31,35 @@ const USAGE_JA: &str = concat!(
     "【2. グラフの操作】\n",
     "・画面は左から「列一覧」「操作パネル」「グラフ」の順に並びます。\n",
     "  パネルの項目やボタンにマウスを乗せると、短い説明が出ます。\n",
-    "・グラフ 1 つに線 1 本を描きます。グラフは最大 10 個で、置いた線の数だけ縦に並びます。\n",
+    "・置いた列の数だけグラフが並び、ほかのグラフへ重ねることもできます。グラフの数と、\n",
+    "  1 つのグラフに入れる列の数は、どちらも「表示設定」で上限を決めます（既定 50、最大 50）。\n",
     "\n",
     "◆ 列一覧（いちばん左）\n",
     "・読み込んだデータの列が表で並びます。「ソース」で 1 つのデータだけに絞れます\n",
     "  （「すべて」で全部）。「絞り込み」に文字を入れると、その文字を含む列だけを出します。\n",
     "・表の「重複」は重ねたグループの番号（重1 など）、「表示」は描いているグラフの番号です。\n",
     "  絞り込みで隠れた列を描いているときは、表の下に「一覧の外で表示中：N 列」と出ます。\n",
-    "・行をダブルクリックすると、選んでいるグラフへ重ねて置きます。グラフを選んでいなければ\n",
-    "  空のグラフに、空のグラフがなければいちばん下に新しいグラフを作って置きます。\n",
+    "・行をダブルクリックすると、選んでいるグラフ（複数ならそれぞれ）へ重ねて置きます。\n",
+    "  グラフを選んでいなければ、新しいグラフ（空のグラフがあればそこ）に置きます。\n",
     "・行をグラフ領域へドラッグすると、離した場所に置けます。\n",
     "　－ グラフの中央（青い枠）：そのグラフへ重ねます（空のグラフならそこに置きます）。\n",
     "　－ グラフの上下の端（青い線）：その位置に新しいグラフを差し込みます。\n",
+    "　－ 列の左右の端（青い帯）：そのすぐ左・右に新しい列を作って置きます。\n",
     "  ドラッグ中に Esc を押すと取りやめます。\n",
-    "・行を右クリックすると「グラフに置く」と「グラフN から外す」が選べます。\n",
+    "・行を右クリックすると、次の操作が選べます。\n",
+    "　－ 新しいグラフに置く／選んでいるグラフに置く\n",
+    "　－ 表示中のグラフを選ぶ：その列を描いているグラフをまとめて選びます。\n",
+    "　－ グラフN から外す\n",
     "・右上の「◀」で列一覧を畳むと、「▶」と縦書きの「列一覧」だけの細い帯になります\n",
     "  （メニュー「表示 → 列一覧を閉じる／開く」でも同じ）。\n",
     "\n",
     "◆ グラフを選ぶ\n",
-    "・グラフをクリックすると橙色の枠が付き、そのグラフが選ばれます（Esc で解除）。\n",
-    "  操作パネルの見出しに「グラフN の設定」と列名が出て、パネルの入力欄は\n",
-    "  選んでいるグラフだけに効きます。\n",
+    "・グラフをクリックすると橙色の枠が付き、そのグラフだけが選ばれます。\n",
+    "  Ctrl を押しながらクリックすると、選ぶグラフを足したり外したりできます。\n",
+    "・Esc（どの状態でも）か、列一覧の空いた所のクリックで選択を外します。\n",
+    "・操作パネルの見出しに「グラフN の設定」と列名が出て、パネルの入力欄は\n",
+    "  選んでいるグラフだけに効きます。複数選んでいるときは最後に選んだグラフの値を出し、\n",
+    "  変えた欄は選んでいる全部のグラフに入ります。\n",
     "・各欄の右の「ALL」で、その値を全部のグラフに写します。「クリア」で全部のグラフの\n",
     "  入力を消します。\n",
     "\n",
@@ -73,6 +81,9 @@ const USAGE_JA: &str = concat!(
     "・「X軸目盛」「Y軸目盛」で、点線グリッドの本数を「自動」か 1〜10 で変更できます。\n",
     "  「自動」はグラフの大きさに合わせて本数を決め、きりのいい値（90、95、100 など）や\n",
     "  時刻（10分ごとなど）の位置に線を引きます。数字を選ぶと、軸を等分します。\n",
+    "・「間引き」をチェックして数 N（2 以上）を入れると、N 点ごとに 1 点だけを使います。\n",
+    "  表示・ツールチップ・範囲の統計と、CSV/TSV の「表示中グラフのみ」の出力が間引いた値に\n",
+    "  なります。重ねた線は、重ね先のグラフの指定に従います。\n",
     "・「重複スケール」で、重ねた線の縮尺を選べます（重ねたグループごとに持ちます）。\n",
     "　－ 絶対値統一（元の線と同じ軸）：元の線と同じ軸目盛りのまま重ねます。\n",
     "　－ 実数値共有：重ねた線だけ右側に専用の軸目盛りを表示します。\n",
@@ -163,6 +174,8 @@ const USAGE_JA: &str = concat!(
     "  書式と目盛りの本数を変えます（左パネルの「X軸目盛」で数字を選ぶと上限になります）。\n",
     "  拡大して区切りが 1 秒より細かくなると、ミリ秒まで表示します。\n",
     "・同じ画面、またはメニュー「表示 → テーマ」で、Windowsに合わせる（既定）／ライト／ダーク を選べます。\n",
+    "・「グラフの数の上限」で、グラフの枠の数と、1 つのグラフに入れる列の数の上限を\n",
+    "  それぞれ 1〜50 で決めます（既定は 50。多すぎるとメモリが足りなくなるのを防ぐため）。\n",
     "\n",
     "【8. 散布図（XY相関分析）】\n",
     "・「散布図」ボタン: 任意の2列（ファイル・系列をまたいでも可）をX軸・Y軸に選び、\n",
@@ -247,7 +260,7 @@ const USAGE_JA: &str = concat!(
     "　－ すべて保存：読み込み済みの全データ（全ソース・全列）を、期間を絞らずに出力します。\n",
     "　－ 表示中の時間軸区間ですべて：全ソース・全列を、先頭のグラフに表示中のX軸範囲で\n",
     "　　絞り込んで出力します。\n",
-    "　－ 表示中グラフのみ：今画面に表示している各グラフ（最大10個）だけを、\n",
+    "　－ 表示中グラフのみ：今画面に表示している各グラフだけを（間引きの指定があれば間引いて）、\n",
     "　　それぞれの表示中X軸範囲で絞り込んで出力します。\n",
     "・操作パネルの「CSV」「TSV」ボタンでも、上記の\n",
     "  「表示中グラフのみ」と同じ内容をワンクリックで保存できます。\n",
@@ -320,7 +333,7 @@ const FEATURES_JA: &str = concat!(
     "【特徴】\n",
     "・最大 32個 のデータファイル（グループ）をまとめて読み込めます\n",
     "  （メモリ使用量を抑えるため、内部では1件ずつ順番に処理されます）。\n",
-    "・最大 10個 のグラフを画面に縦に並べて、それぞれ別のソース・別の列を表示できます。\n",
+    "・たくさんのグラフ（既定で最大 50 個。表示設定で変更）を並べて、それぞれ別のソース・別の列を表示できます。\n",
     "・フォルダ／ZIPファイルをドロップすると、中のデータファイルを2階層下まで探索して読み込みます。\n",
     "・マウスホイールでズーム、ドラッグで左右スクロール（パン）ができ、複数グラフを連動させることも可能です。\n",
     "・グラフ上を右クリックドラッグで囲むと、範囲内の統計情報（最大・最小・平均・中央値・\n",
@@ -337,7 +350,7 @@ const FEATURES_JA: &str = concat!(
     "  （「グラフ高さリセット」ボタンで均等な配分に戻せます）。\n",
     "・グラフごとに上限／下限のしきい値を独立して設定し、超過区間の色分けとしきい値\n",
     "  ラインの表示、画面外の超過区間へのジャンプ（ボタン／Ctrl+←→キー）ができます。\n",
-    "・グラフごとに移動平均線（区間数を指定）を重ねて表示できます。\n",
+    "・グラフごとに移動平均線（区間数を指定）を重ねて表示できます。点の間引きもできます。\n",
     "・グラフごとにY軸の表示範囲（最小値・最大値、片方だけの入力も可）を手動で\n",
     "  固定できます。重ね合わせ表示中でも固定した範囲が優先されます。\n",
     "・読み込み済みデータの結合・削除（データ整理）や、全消去（データクリア）が行えます。\n",
@@ -409,26 +422,32 @@ const USAGE_EN: &str = r#"
 [2. Working with graphs]
 - From the left: the column list, the side panel and the graphs.
   Hover over items and buttons in the panels to see a short description.
-- Each graph draws one line. Up to 10 graphs are stacked, one per line you place.
+- One graph is added per column you place, and columns can be overlaid on other graphs.
+  The number of graphs and of columns per graph are limited in Display Settings (default 50, max 50).
 
 * Column list (far left)
 - Lists the columns of the loaded data. "Source" limits it to one data set ("All" for all).
   Type in "Filter" to show only columns whose names contain the text.
 - "Ov" shows the overlay group (Ov1 ...), "G#" the graph numbers drawing the column.
   Columns shown in graphs but hidden by the filters are counted below the list.
-- Double-click a row to overlay the column onto the selected graph. With no graph
-  selected it goes into an empty graph, or else into a new graph at the bottom.
+- Double-click a row to overlay the column onto the selected graph (each one, if several).
+  With no graph selected it goes into a new graph (or an empty one).
 - Drag a row onto the graph area and drop it:
   * At the center of a graph (blue frame): overlays it there (or fills an empty graph).
   * At the top or bottom edge of a graph (blue line): inserts a new graph there.
+  * At the left or right edge of a column (blue band): makes a new column there.
   Esc cancels the drag.
-- Right-click a row for "Put on a graph" and "Remove from Graph N".
+- Right-click a row for "Put on a new graph", "Put on the selected graph",
+  "Select the graphs showing it" and "Remove from Graph N".
 - The arrow at the top right folds the column list into a narrow strip with an arrow and
   the word "Columns" (also "View > Close / Open column list").
 
 * Selecting a graph
-- Click a graph to select it (orange frame; Esc clears it). The side panel heading shows
-  "Graph N" and the column name, and the fields of the panel apply to that graph only.
+- Click a graph to select only that graph (orange frame). Ctrl+click adds or removes graphs.
+- Esc (at any time) or a click on an empty part of the column list clears the selection.
+- The side panel heading shows "Graph N" and the column name, and the fields apply to the
+  selected graphs only. With several selected, the last one's values are shown and a
+  changed field is set in all of them.
 - "ALL" next to a field copies its value to every graph. "Clear" empties it in every graph.
 
 * Fields of the side panel (for the selected graph)
@@ -448,6 +467,9 @@ const USAGE_EN: &str = r#"
 - "X grid" and "Y grid" set the number of dotted grid lines, "Auto" or 1-10.
   Auto picks the count from the graph size and draws lines at round values
   (90, 95, 100 ...) or round times (every 10 minutes ...). A number divides the axis evenly.
+- Check "Thin" and enter N (2 or more) to use one point out of every N. The display,
+  tooltip, range statistics and the "Visible graphs only" CSV/TSV export use the thinned
+  data. Overlaid lines follow the graph they are overlaid on.
 - "Ov. scale" sets how overlaid lines are scaled (kept for each overlay group).
   * Single axis (same as base): drawn on the same axis as the first line.
   * Right axis: the overlaid lines get their own axis on the right.
@@ -530,6 +552,8 @@ const USAGE_EN: &str = r#"
   width and time span (a number in "X grid" becomes the upper limit).
   Below 1 second per division, milliseconds are shown.
 - There, or in the menu "View > Theme", choose Follow Windows (default) / Light / Dark.
+- "Graph limits" sets the maximum number of graphs and of columns per graph, 1-50 each
+  (default 50, to avoid running out of memory).
 - The language is in the menu "View > Language": Follow Windows (default) / Japanese / English.
 
 [8. Scatter plot (XY correlation)]
@@ -589,7 +613,8 @@ const USAGE_EN: &str = r#"
   * Everything: all sources and columns, whole period.
   * All data in the visible time range: all sources and columns, limited to the X range
     of the top graph.
-  * Visible graphs only: only the graphs on screen, each limited to its own X range.
+  * Visible graphs only: only the graphs on screen, each limited to its own X range
+    (thinned when "Thin" is set).
 - "CSV" / "TSV" in the side panel save
   "Visible graphs only" in one click.
 - Column 1 is the time, the rest are the values. Data with the same time share a row;
@@ -653,7 +678,7 @@ const USAGE_EN: &str = r#"
 const FEATURES_EN: &str = r#"
 [Features]
 - Load up to 32 data sets at once (processed one at a time to save memory).
-- Show up to 10 graphs, each with its own source and column.
+- Show many graphs (up to 50 by default, set in Display Settings), each with its own source and column.
 - Drop folders or ZIP files (searched up to 2 levels).
 - Zoom with the wheel, pan by dragging, and sync graphs.
 - Right-drag a range for statistics (max, min, mean, median, standard deviation, change, fit).
@@ -668,7 +693,7 @@ const FEATURES_EN: &str = r#"
 - Select a graph by clicking it; the side panel fields then apply to that graph ("ALL" copies).
 - Drag dividers to adjust graph heights.
 - Upper and lower thresholds per graph with highlighting and jump to violations.
-- Moving average and fixed Y range per graph.
+- Moving average, thinning and fixed Y range per graph.
 - Merge, delete and clear loaded data.
 - Copy statistics as text, raw data or image.
 - Compare two ranges (A and B).

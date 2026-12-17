@@ -129,6 +129,8 @@ pub enum Place {
     Insert { to: usize, column: usize },
     /// 一番下に足す
     Append,
+    /// 左から at 番目（0 から）の新しい列に置く
+    NewColumn(usize),
 }
 
 impl App {
@@ -144,19 +146,70 @@ impl App {
         })
     }
 
-    /// 線（ソース src の列 col）をグラフに置く（ダブルクリック）。選んでいるグラフがあればそこへ重ね、
-    /// なければ一番下に新しいグラフを作る（中身のない枠があれば、そこを使う）
+    /// 線（ソース src の列 col）をグラフに置く（ダブルクリック）。選んでいるグラフがあればそれぞれへ重ね、
+    /// なければ新しいグラフに置く
     pub fn add_line(&mut self, src: usize, col: usize) {
-        let place = match (self.selected_graph(), self.empty_frame()) {
-            (Some(to), _) if self.graphs[to].col.is_some() => Place::Overlay(to),
-            (_, Some(gi)) => Place::Fill(gi),
-            _ => Place::Append,
+        let targets: Vec<usize> = self
+            .selected_graphs()
+            .into_iter()
+            .filter(|&to| self.graphs[to].col.is_some())
+            .collect();
+        if targets.is_empty() {
+            self.add_new_graph(src, col);
+        }
+        for to in targets {
+            self.put_line(src, col, Place::Overlay(to));
+        }
+    }
+
+    /// 新しいグラフに置く（中身のない枠があれば、そこを使う）
+    pub fn add_new_graph(&mut self, src: usize, col: usize) {
+        let place = match self.empty_frame() {
+            Some(gi) => Place::Fill(gi),
+            None => Place::Append,
         };
         self.put_line(src, col, place);
     }
 
+    /// 上限（表示設定）を超えるなら、その知らせ
+    fn over_limit(&self, place: Place) -> Option<String> {
+        let g = &self.graphs[..self.graph_count];
+        match place {
+            Place::Fill(_) => None,
+            Place::Overlay(to) => {
+                let ti = if to < g.len() && !g[to].is_frame(to) {
+                    g[to].overlay_to
+                } else {
+                    to
+                };
+                let max = self.settings.max_lines;
+                (ti < g.len() && super::state::lines_in_frame(g, ti) >= max).then(|| {
+                    tr!(
+                        format!(
+                            "1 つのグラフに入れる列は {max} 本までです（表示設定で変えられます）"
+                        ),
+                        format!("Up to {max} columns per graph (see Display Settings)")
+                    )
+                })
+            }
+            _ => {
+                let max = self.settings.max_frames;
+                (super::state::frame_count(g) >= max).then(|| {
+                    tr!(
+                        format!("グラフは {max} 個までです（表示設定で変えられます）"),
+                        format!("Up to {max} graphs (see Display Settings)")
+                    )
+                })
+            }
+        }
+    }
+
     /// 線を place に置く
     pub fn put_line(&mut self, src: usize, col: usize, place: Place) {
+        if let Some(msg) = self.over_limit(place) {
+            self.status = msg;
+            return;
+        }
         let gi = if let Place::Fill(gi) = place {
             let g = &mut self.graphs[gi];
             (g.src, g.col, g.x_col) = (Some(src), Some(col), None);
@@ -165,8 +218,8 @@ impl App {
             let mut n = self.graph_count;
             let Some(gi) = super::state::append_graph(&mut self.graphs, &mut n, src, col) else {
                 self.status = tr!(
-                    "グラフは 10 本までです。線を外してから置いてください",
-                    "Up to 10 graphs. Remove a line first"
+                    "これ以上は置けません。線を外してから置いてください",
+                    "No more lines can be placed. Remove a line first"
                 )
                 .to_string();
                 return;
@@ -179,6 +232,13 @@ impl App {
                 Place::Insert { to, column } => {
                     if let Some(moved) =
                         super::state::place_graph(&mut self.graphs[..n], gi, to, column)
+                    {
+                        self.after_move(&moved);
+                    }
+                }
+                Place::NewColumn(at) => {
+                    if let Some(moved) =
+                        super::state::place_in_new_column(&mut self.graphs[..n], gi, at)
                     {
                         self.after_move(&moved);
                     }
@@ -202,7 +262,7 @@ impl App {
             return;
         };
         let follow = |v: usize| map.get(v).copied().flatten();
-        self.selected = self.selected.and_then(follow);
+        self.follow_selection(follow);
         self.diff_a = follow(self.diff_a).unwrap_or(0);
         self.diff_b = follow(self.diff_b).unwrap_or(1);
         self.reorder = None;
@@ -215,6 +275,13 @@ impl App {
     pub fn column_list_panel(&mut self, ui: &mut Ui) {
         let full = ui.max_rect();
         ui.painter().rect_filled(full, 0.0, theme::btnface());
+        // 空いた所をクリックすると、グラフの選択を外す（上に置く部品のほうが先に受け取る）
+        if ui
+            .interact(full, ui.scope_id().with("list_bg"), Sense::click())
+            .clicked()
+        {
+            self.selected.clear();
+        }
         let w = full.width() - PAD * 2.0;
         let x = full.left() + PAD;
         let mut y = full.top() + PAD;
@@ -403,6 +470,8 @@ impl App {
         let pick = self.list_pick;
         let mut new_pick = pick;
         let (mut drag, mut remove) = (None, None);
+        let (mut add_new, mut select) = (None, None);
+        let selected = self.selected_graphs();
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -467,11 +536,50 @@ impl App {
                         if resp.drag_started() {
                             (drag, new_pick) = (Some(key), Some(key));
                         }
-                        // 右クリック：置く・グラフから外す（表示列の番号を消す代わり）
+                        // 右クリック：新しいグラフ・選んでいるグラフに置く、外す、表示中のグラフを選ぶ
                         resp.context_menu(|ui| {
-                            if ui.button(tr!("グラフに置く", "Put on a graph")).clicked() {
+                            if ui
+                                .button(tr!("新しいグラフに置く", "Put on a new graph"))
+                                .clicked()
+                            {
+                                add_new = Some(key);
+                                ui.close();
+                            }
+                            let text = if selected.len() > 1 {
+                                tr!(
+                                    format!("選んでいるグラフ（{} 個）に置く", selected.len()),
+                                    format!("Put on the {} selected graphs", selected.len())
+                                )
+                            } else {
+                                tr!("選んでいるグラフに置く", "Put on the selected graph")
+                                    .to_string()
+                            };
+                            if ui
+                                .add_enabled(!selected.is_empty(), egui::Button::new(text))
+                                .on_disabled_hover_text(tr!(
+                                    "グラフをクリックして選ぶと使える",
+                                    "Click a graph to select it first"
+                                ))
+                                .clicked()
+                            {
                                 add = Some(key);
                                 ui.close();
+                            }
+                            if ui
+                                .add_enabled(
+                                    !r.shown.is_empty(),
+                                    egui::Button::new(tr!(
+                                        "表示中のグラフを選ぶ",
+                                        "Select the graphs showing it"
+                                    )),
+                                )
+                                .clicked()
+                            {
+                                select = Some(r.shown.clone());
+                                ui.close();
+                            }
+                            if !r.shown.is_empty() {
+                                ui.separator();
                             }
                             for &gi in &r.shown {
                                 let text = tr!(
@@ -496,6 +604,21 @@ impl App {
         }
         if let Some((src, col)) = add {
             self.add_line(src, col);
+        }
+        if let Some((src, col)) = add_new {
+            self.add_new_graph(src, col);
+        }
+        // 表示中のグラフを選ぶ（重ねた線は重ね先の枠を選ぶ）
+        if let Some(list) = select {
+            self.selected = list
+                .into_iter()
+                .filter(|&gi| gi < self.graph_count)
+                .map(|gi| {
+                    let g = &self.graphs[gi];
+                    if g.is_frame(gi) { gi } else { g.overlay_to }
+                })
+                .collect();
+            self.selected = self.selected_graphs();
         }
         if rows.is_empty() {
             let msg = if self.sources.is_empty() {

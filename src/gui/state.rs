@@ -7,7 +7,12 @@ use hayanami::core::text;
 use hayanami::tr;
 use std::sync::Arc;
 
-pub const MAX_GRAPHS: usize = 10;
+/// グラフの枠の数の上限（表示設定で 1〜この値を選ぶ）。メモリ不足で落ちないための仮の値
+pub const FRAMES_CAP: usize = 50;
+/// グラフ 1 つに入れる線（列）の数の上限（表示設定で 1〜この値を選ぶ）
+pub const LINES_CAP: usize = 50;
+/// 線の数の上限（枠の数 × 1 枠の線の数）
+pub const MAX_GRAPHS: usize = FRAMES_CAP * LINES_CAP;
 pub const GRID_LINES_MIN: usize = 1;
 pub const GRID_LINES_MAX: usize = 10;
 /// 目盛り線の本数の「自動」。グラフの大きさで本数を決める
@@ -203,6 +208,10 @@ pub struct DisplaySettings {
     pub wheel_fine: i32,
     /// 値がない所で線を切る（偽なら前後の点をつなぐ）
     pub break_gaps: bool,
+    /// グラフの枠の数の上限（1〜FRAMES_CAP）
+    pub max_frames: usize,
+    /// グラフ 1 つに入れる線の数の上限（1〜LINES_CAP）
+    pub max_lines: usize,
 }
 
 impl Default for DisplaySettings {
@@ -214,6 +223,8 @@ impl Default for DisplaySettings {
             wheel_normal: 20,
             wheel_fine: 5,
             break_gaps: false,
+            max_frames: FRAMES_CAP,
+            max_lines: LINES_CAP,
         }
     }
 }
@@ -238,6 +249,9 @@ pub struct GraphState {
     /// 表示する列（0 = 左、1 = 右）。先頭のグラフは常に左
     pub column: usize,
     pub outlier: bool,
+    /// 間引き（thin_text の点ごとに 1 点だけ使う）。重ねた線は重ね先の値を使う
+    pub thin: bool,
+    pub thin_text: String,
     /// Y 軸を対数にする
     pub log_y: bool,
     /// 線の色の番号。並べ替えてもグラフと一緒に移動する
@@ -270,6 +284,8 @@ impl Default for GraphState {
             overlay_to: 0,
             column: 0,
             outlier: false,
+            thin: false,
+            thin_text: String::new(),
             log_y: false,
             color: 0,
             grid_x: GRID_AUTO,
@@ -316,6 +332,12 @@ impl GraphState {
         Self::parse_number(&self.th_lower_text)
     }
 
+    /// 間引きの間隔（チェックがあり、2 以上のときだけ）
+    pub fn thin_step(&self) -> Option<usize> {
+        let n = text::atoi(self.thin_text.as_bytes());
+        (self.thin && n >= 2).then_some(n as usize)
+    }
+
     /// 移動平均の区間数（2 以上）
     pub fn movavg(&self) -> Option<usize> {
         let w = text::atoi(self.movavg_text.as_bytes());
@@ -357,6 +379,8 @@ impl GraphState {
         self.grid_x = other.grid_x;
         self.grid_y = other.grid_y;
         self.overlay_mode = other.overlay_mode;
+        self.thin = other.thin;
+        self.thin_text.clone_from(&other.thin_text);
         (self.visible, self.overlay) = (true, false);
     }
 }
@@ -367,13 +391,17 @@ impl GraphState {
 /// 線（ソース src の列 col）を末尾の空きに置き、その番号を返す。空きがなければ None。
 /// 重ねる・間に入れるときは、続けて merge_graph や place_graph で動かす
 pub fn append_graph(
-    graphs: &mut [GraphState],
+    graphs: &mut Vec<GraphState>,
     count: &mut usize,
     src: usize,
     col: usize,
 ) -> Option<usize> {
     let gi = *count;
-    let slot = graphs.get_mut(gi)?;
+    if gi >= MAX_GRAPHS {
+        return None;
+    }
+    ensure_slots(graphs, gi + 1);
+    let slot = &mut graphs[gi];
     *slot = GraphState {
         src: Some(src),
         col: Some(col),
@@ -384,6 +412,88 @@ pub fn append_graph(
     };
     *count += 1;
     Some(gi)
+}
+
+/// graphs を n 個以上にする。足した空きの色は番号順にパレットを回す
+pub fn ensure_slots(graphs: &mut Vec<GraphState>, n: usize) {
+    while graphs.len() < n {
+        let color = graphs.len() % PALETTE.len();
+        graphs.push(GraphState {
+            color,
+            ..GraphState::default()
+        });
+    }
+}
+
+/// 枠の数（自分の枠を持つ線の数）
+pub fn frame_count(graphs: &[GraphState]) -> usize {
+    (0..graphs.len()).filter(|&i| graphs[i].is_frame(i)).count()
+}
+
+/// 枠 ti に入っている線の数（自分と、重ねた線）
+pub fn lines_in_frame(graphs: &[GraphState], ti: usize) -> usize {
+    1 + (0..graphs.len())
+        .filter(|&i| i != ti && !graphs[i].is_frame(i) && graphs[i].overlay_to == ti)
+        .count()
+}
+
+/// 重ねた線を、重ね先の枠のすぐ後ろへ並べ直す（G3 の枠に重ねた線が G2 になる、のような逆転をなくす）。
+/// 枠どうしの順番は変えない。戻り値は「元の番号 → 新しい番号」。並びが変わらなければ None
+pub fn group_overlays(graphs: &mut [GraphState]) -> Option<Vec<usize>> {
+    let n = graphs.len();
+    let frame = |i: usize| graphs[i].is_frame(i);
+    // 枠ごとの重ねた線（番号の順）
+    let mut members: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut stray = Vec::new();
+    for i in (0..n).filter(|&i| !frame(i)) {
+        match graphs[i].overlay_to {
+            t if t < n && t != i && frame(t) => members[t].push(i),
+            _ => stray.push(i),
+        }
+    }
+    let mut order = Vec::with_capacity(n);
+    for i in (0..n).filter(|&i| frame(i)) {
+        order.push(i);
+        order.append(&mut members[i]);
+    }
+    // 重ね先が枠でない線（通常は起きない）は後ろへ
+    order.extend(stray);
+    if order.iter().enumerate().all(|(k, &i)| k == i) {
+        return None;
+    }
+    let old = graphs.to_vec();
+    let mut moved = vec![0; n];
+    for (k, &i) in order.iter().enumerate() {
+        moved[i] = k;
+        graphs[k] = old[i].clone();
+    }
+    for g in graphs.iter_mut() {
+        if let Some(&m) = moved.get(g.overlay_to) {
+            g.overlay_to = m;
+        }
+    }
+    Some(moved)
+}
+
+/// 間引いたデータ（step 行ごとに 1 行。最後の行は残す）。keep の列だけ値を写し、
+/// 他の列は空にする（列の番号と名前はそのまま）
+pub fn thinned(data: &LogData, keep: &[usize], step: usize) -> LogData {
+    let n = data.count();
+    let mut rows: Vec<usize> = (0..n).step_by(step.max(1)).collect();
+    if n > 0 && rows.last() != Some(&(n - 1)) {
+        rows.push(n - 1);
+    }
+    let ts = rows.iter().map(|&r| data.ts[r]).collect();
+    let cols = (0..data.column_count())
+        .map(|c| {
+            if keep.contains(&c) {
+                rows.iter().map(|&r| data.cols[c][r]).collect()
+            } else {
+                Vec::new()
+            }
+        })
+        .collect();
+    LogData::new(data.filepath.clone(), ts, cols, data.names.clone())
 }
 
 /// グラフ gi の線を外し、後ろのグラフを詰める。戻り値は「元の番号 → 新しい番号」（外した線は None）。
@@ -967,9 +1077,70 @@ mod tests {
         }
         assert_eq!(count, 0);
         assert_eq!(remove_graph(&mut g, &mut count, 0), None);
-        // 空きがなければ置けない
+        // 上限まで置くと、それ以上は置けない
         let (mut g, mut count) = lines(MAX_GRAPHS);
         assert_eq!(append_graph(&mut g, &mut count, 0, 0), None);
+        // 空きが足りなければ足して置く
+        let mut g = graphs(1);
+        let mut count = 1;
+        assert_eq!(append_graph(&mut g, &mut count, 0, 3), Some(1));
+        assert_eq!((g.len(), g[1].color), (2, 1));
+    }
+
+    #[test]
+    fn overlays_are_numbered_right_after_their_frame() {
+        // 0 ／ 1 ← 3 が重なる ／ 2。重ねた線は枠のすぐ後ろへ
+        let (mut g, count) = lines(4);
+        assert!(merge_graph(&mut g[..count], 3, 1));
+        let moved = group_overlays(&mut g[..count]).unwrap();
+        assert_eq!(moved, vec![0, 1, 3, 2]);
+        assert_eq!(cols(&g, count), vec![Some(0), Some(1), Some(3), Some(2)]);
+        assert!(g[2].overlay && g[2].overlay_to == 1);
+        // もう並んでいれば何もしない
+        assert_eq!(group_overlays(&mut g[..count]), None);
+        // 先頭へ差し込んで、重ねた線が枠より前の番号になった形（G4 の枠に G3 が重なる）
+        let (mut g, count) = lines(4);
+        g[2].overlay = true;
+        g[2].visible = false;
+        g[2].overlay_to = 3;
+        assert_eq!(group_overlays(&mut g[..count]), Some(vec![0, 1, 3, 2]));
+        assert!(!g[2].overlay && g[3].overlay && g[3].overlay_to == 2);
+    }
+
+    #[test]
+    fn limits_count_frames_and_lines() {
+        let (mut g, count) = lines(4);
+        assert!(merge_graph(&mut g[..count], 2, 1));
+        assert!(merge_graph(&mut g[..count], 3, 1));
+        assert_eq!(frame_count(&g[..count]), 2);
+        assert_eq!(lines_in_frame(&g[..count], 1), 3);
+        assert_eq!(lines_in_frame(&g[..count], 0), 1);
+    }
+
+    #[test]
+    fn thinning_keeps_every_nth_row_and_the_last() {
+        let d = LogData::new(
+            "a.csv".into(),
+            (0..7).map(f64::from).collect(),
+            vec![(0..7).map(|v| f64::from(v) * 10.0).collect(), vec![1.0; 7]],
+            vec!["x".into(), "y".into()],
+        );
+        let t = thinned(&d, &[0], 3);
+        assert_eq!(t.ts, vec![0.0, 3.0, 6.0]);
+        assert_eq!(t.cols[0], vec![0.0, 30.0, 60.0]);
+        assert!(t.cols[1].is_empty());
+        assert_eq!(t.names, d.names);
+        // 端数が出るときは最後の行を足す
+        assert_eq!(thinned(&d, &[0], 4).ts, vec![0.0, 4.0, 6.0]);
+        let mut g = GraphState {
+            thin_text: "3".into(),
+            ..GraphState::default()
+        };
+        assert_eq!(g.thin_step(), None);
+        g.thin = true;
+        assert_eq!(g.thin_step(), Some(3));
+        g.thin_text = "1".into();
+        assert_eq!(g.thin_step(), None);
     }
 
     #[test]

@@ -6,8 +6,8 @@ use super::graph::{DrawCaches, DrawState, column_count};
 use super::import::{ImportEvent, ImportManager};
 use super::layout::{self, Layout, LayoutGraph};
 use super::state::{
-    DisplaySettings, GraphState, MAX_GRAPHS, MAX_SOURCES, Mark, OUTLIER_SIGMA_DEFAULT, Source,
-    file_stamps, format_elapsed,
+    DisplaySettings, GraphState, MAX_SOURCES, Mark, OUTLIER_SIGMA_DEFAULT, PALETTE, Source,
+    ensure_slots, file_stamps, format_elapsed, group_overlays, thinned,
 };
 use super::subwin::{CaptureTarget, SubKind, SubWindows};
 use super::theme::ThemeMode;
@@ -76,6 +76,20 @@ pub enum Confirm {
     RemoveMerged(Vec<usize>),
 }
 
+/// 間引いたデータの写し（元のデータ・残す列・間隔が同じなら使い回す）
+struct ThinEntry {
+    src: std::sync::Weak<hayanami::core::data::LogData>,
+    keep: Vec<usize>,
+    step: usize,
+    data: Arc<hayanami::core::data::LogData>,
+}
+
+impl ThinEntry {
+    fn is(&self, d: &Arc<hayanami::core::data::LogData>, keep: &[usize], step: usize) -> bool {
+        std::ptr::eq(self.src.as_ptr(), Arc::as_ptr(d)) && self.keep == keep && self.step == step
+    }
+}
+
 /// CSV/TSV 出力の実行中ジョブ
 struct ExportJob {
     progress: Arc<ExportProgress>,
@@ -87,8 +101,11 @@ pub struct App {
     next_source_id: u64,
     pub graphs: Vec<GraphState>,
     pub graph_count: usize,
-    /// 選んでいるグラフ（枠を持つグラフの番号）。真ん中のパネルの欄はこのグラフに効く
-    pub selected: Option<usize>,
+    /// 選んでいるグラフ（枠を持つグラフの番号。最後に選んだものが末尾）。真ん中のパネルの欄はこれらに効く
+    pub selected: Vec<usize>,
+    /// 間引いたデータ（グラフの番号ごと）と、その写しの置き場
+    pub thinned: Vec<Option<Arc<hayanami::core::data::LogData>>>,
+    thin_pool: Vec<ThinEntry>,
     /// 列一覧で絞り込むソース（None はすべて）と列名の絞り込み、クリックで選んだ行（ソース, 列）
     pub list_source: Option<usize>,
     pub list_filter: String,
@@ -178,7 +195,7 @@ impl App {
         Self {
             sources: Vec::new(),
             next_source_id: 1,
-            graphs: (0..MAX_GRAPHS)
+            graphs: (0..PALETTE.len())
                 .map(|color| GraphState {
                     color,
                     grid_x: config.grid_x,
@@ -188,7 +205,9 @@ impl App {
                 .collect(),
             // グラフ数は置いた線の数で決まる。始めは中身のない枠 1 つ
             graph_count: 1,
-            selected: None,
+            selected: Vec::new(),
+            thinned: Vec::new(),
+            thin_pool: Vec::new(),
             list_source: None,
             list_filter: String::new(),
             list_pick: None,
@@ -283,13 +302,104 @@ impl App {
             sync_time: self.sync_time,
             sync_timescale: self.sync_timescale,
             ctx: &self.ctx,
+            thinned: &self.thinned,
         }
     }
 
-    /// 選んでいるグラフ。グラフ数が減った・重ねて枠がなくなったなどで使えないときは None
+    /// 選んでいるグラフ（使えない番号を除く。最後に選んだものが末尾）
+    pub fn selected_graphs(&self) -> Vec<usize> {
+        let mut v: Vec<usize> = Vec::new();
+        for &gi in &self.selected {
+            if gi < self.graph_count && self.graphs[gi].is_frame(gi) && !v.contains(&gi) {
+                v.push(gi);
+            }
+        }
+        v
+    }
+
+    /// 最後に選んだグラフ（操作パネルの見出しと欄に出す）。なければ None
     pub fn selected_graph(&self) -> Option<usize> {
-        self.selected
-            .filter(|&gi| gi < self.graph_count && self.graphs[gi].is_frame(gi))
+        self.selected_graphs().last().copied()
+    }
+
+    /// グラフ gi を選ぶ。add なら今の選択に足す（選んであれば外す）
+    pub fn select_graph(&mut self, gi: usize, add: bool) {
+        self.selected = self.selected_graphs();
+        if !add {
+            self.selected = vec![gi];
+        } else if let Some(k) = self.selected.iter().position(|&s| s == gi) {
+            self.selected.remove(k);
+        } else {
+            self.selected.push(gi);
+        }
+    }
+
+    /// 番号が変わったあと、選択を新しい番号へ追わせる（消えたものは外す）
+    pub fn follow_selection(&mut self, map: impl Fn(usize) -> Option<usize>) {
+        let mut v: Vec<usize> = Vec::new();
+        for n in self.selected.iter().filter_map(|&s| map(s)) {
+            if !v.contains(&n) {
+                v.push(n);
+            }
+        }
+        self.selected = v;
+    }
+
+    /// 重ねた線を重ね先のすぐ後ろの番号へ並べ直す（ドラッグ中はしない）
+    fn group_overlay_numbers(&mut self) {
+        if self.reorder.is_some() || self.list_drag.is_some() || self.graph_count == 0 {
+            return;
+        }
+        if let Some(moved) = group_overlays(&mut self.graphs[..self.graph_count]) {
+            self.after_move(&moved);
+        }
+    }
+
+    /// 間引きを指定したグラフの、間引いたデータを用意する（重ねた線は重ね先の指定に従う）
+    fn refresh_thinned(&mut self) {
+        type Want = Option<(Arc<hayanami::core::data::LogData>, Vec<usize>, usize)>;
+        let count = self.graph_count;
+        let want: Vec<Want> = (0..count)
+            .map(|gi| {
+                let g = &self.graphs[gi];
+                let frame = if g.is_frame(gi) {
+                    gi
+                } else {
+                    g.overlay_to.min(count - 1)
+                };
+                let step = self.graphs[frame].thin_step()?;
+                let d = self.sources.get(g.src?)?.data.as_ref()?;
+                let mut keep = vec![g.col?];
+                keep.extend(g.x_col.filter(|x| Some(*x) != g.col));
+                Some((d.clone(), keep, step))
+            })
+            .collect();
+        let mut pool = std::mem::take(&mut self.thin_pool);
+        let mut used = vec![false; pool.len()];
+        self.thinned = want
+            .into_iter()
+            .map(|w| {
+                let (d, keep, step) = w?;
+                if let Some(k) = pool.iter().position(|e| e.is(&d, &keep, step)) {
+                    used[k] = true;
+                    return Some(pool[k].data.clone());
+                }
+                let data = Arc::new(thinned(&d, &keep, step));
+                pool.push(ThinEntry {
+                    src: Arc::downgrade(&d),
+                    keep,
+                    step,
+                    data: data.clone(),
+                });
+                used.push(true);
+                Some(data)
+            })
+            .collect();
+        self.thin_pool = pool
+            .into_iter()
+            .zip(used)
+            .filter_map(|(e, u)| u.then_some(e))
+            .collect();
     }
 
     /// 表示範囲をリセット（全グラフをデータ全体表示へ）
@@ -945,7 +1055,8 @@ impl App {
     /// レイアウトを当てはめる。データが見つからなかったグラフは未選択にする
     fn apply_layout(&mut self, layout: Layout) -> usize {
         self.graph_count = layout.graph_count;
-        self.selected = None;
+        ensure_slots(&mut self.graphs, layout.graphs.len().max(self.graph_count));
+        self.selected.clear();
         self.sync_scale = layout.sync_scale;
         self.sync_timescale = layout.sync_timescale;
         self.sync_pan = layout.sync_pan;
@@ -1692,6 +1803,16 @@ impl eframe::App for App {
         egui::Panel::bottom("status")
             .exact_size(22.0)
             .show(ui, |ui| self.status_bar(ui));
+        self.group_overlay_numbers();
+        self.refresh_thinned();
+        // Esc：グラフの選択を外す（どの状態でも。並べ替え・一覧からのドラッグ中は取りやめのほうに使う）
+        if !modal_open
+            && self.reorder.is_none()
+            && self.list_drag.is_none()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.selected.clear();
+        }
         // Ctrl+B：操作パネルの開閉
         if !modal_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) {
             self.panel_open = !self.panel_open;

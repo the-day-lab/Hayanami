@@ -6,8 +6,8 @@
 
 use super::app::{App, CaptureAction, Confirm, size_grip_strip};
 use super::state::{
-    ColorPreset, DisplaySettings, MAX_SOURCES, PALETTE, XAXIS_AUTO, XAXIS_FORMAT_DEFAULT,
-    source_label, xaxis_presets,
+    ColorPreset, DisplaySettings, FRAMES_CAP, LINES_CAP, MAX_SOURCES, PALETTE, XAXIS_AUTO,
+    XAXIS_FORMAT_DEFAULT, source_label, xaxis_presets,
 };
 use super::subwin::CaptureTarget;
 use super::theme::{self, ThemeMode};
@@ -58,6 +58,8 @@ pub struct DisplaySettingsDlg {
     format_text: String,
     wheel_normal_text: String,
     wheel_fine_text: String,
+    max_frames_text: String,
+    max_lines_text: String,
 }
 
 /// 統計ダイアログの状態
@@ -137,6 +139,8 @@ impl Modal {
             format_text: s.xaxis_format.clone(),
             wheel_normal_text: s.wheel_normal.to_string(),
             wheel_fine_text: s.wheel_fine.to_string(),
+            max_frames_text: s.max_frames.to_string(),
+            max_lines_text: s.max_lines.to_string(),
         })
     }
     /// 開いているモーダルの題名（下から順。データ整理で結合順の確認を出していればその 2 つ）
@@ -800,6 +804,43 @@ impl App {
                             ),
                         );
                         ui.add_space(14.0);
+                        ui.label(tr!(
+                            format!("グラフの数の上限（1〜{FRAMES_CAP}。メモリ不足を防ぐため）"),
+                            format!(
+                                "Graph limits (1-{FRAMES_CAP}, to avoid running out of memory)"
+                            )
+                        ));
+                        ui.horizontal(|ui| {
+                            ui.label(tr!("グラフの枠：", "Graphs:"));
+                            if ui
+                                .add(
+                                    TextEdit::singleline(&mut s.max_frames_text)
+                                        .desired_width(36.0),
+                                )
+                                .changed()
+                            {
+                                apply_limit(
+                                    &s.max_frames_text,
+                                    FRAMES_CAP,
+                                    &mut self.settings.max_frames,
+                                );
+                            }
+                            ui.add_space(10.0);
+                            ui.label(tr!("1 つのグラフの列：", "Columns per graph:"));
+                            if ui
+                                .add(
+                                    TextEdit::singleline(&mut s.max_lines_text).desired_width(36.0),
+                                )
+                                .changed()
+                            {
+                                apply_limit(
+                                    &s.max_lines_text,
+                                    LINES_CAP,
+                                    &mut self.settings.max_lines,
+                                );
+                            }
+                        });
+                        ui.add_space(14.0);
                         ui.horizontal(|ui| {
                             let bw = (w - 8.0) / 2.0;
                             if ui.add_sized([bw, 26.0], egui::Button::new("OK")).clicked() {
@@ -1070,6 +1111,14 @@ fn apply_wheel(text: &str, target: &mut i32) {
         .contains(&v)
     {
         *target = v as i32;
+    }
+}
+
+/// 上限の入力（1〜cap の整数だけ反映し、それ以外の間は直前の値のまま）
+fn apply_limit(text: &str, cap: usize, target: &mut usize) {
+    let v = atoi(text.as_bytes());
+    if (1..=cap as i64).contains(&v) {
+        *target = v as usize;
     }
 }
 

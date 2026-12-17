@@ -190,9 +190,7 @@ impl App {
             if merge_graph(&mut self.graphs[..count], from, to) {
                 compact_columns(&mut self.graphs[..count]);
                 // 選んでいたグラフを重ねたら、重ね先を選ぶ
-                if self.selected == Some(from) {
-                    self.selected = Some(to);
-                }
+                self.follow_selection(|s| Some(if s == from { to } else { s }));
             }
             return;
         }
@@ -222,11 +220,7 @@ impl App {
                 *d = n;
             }
         }
-        if let Some(s) = &mut self.selected
-            && let Some(&n) = moved.get(*s)
-        {
-            *s = n;
-        }
+        self.follow_selection(|s| Some(moved.get(s).copied().unwrap_or(s)));
     }
 
     /// 見出しから持ち出した、重ねて隠れているグラフを離す。
@@ -497,8 +491,7 @@ impl App {
             };
             match key {
                 Key::Home => self.reset_view(),
-                // Esc：グラフの選択を外す（並べ替え中は取りやめのほうに使う）
-                Key::Escape if self.reorder.is_none() => self.selected = None,
+
                 Key::ArrowLeft | Key::ArrowRight if modifiers.ctrl => {
                     self.jump_threshold(key == Key::ArrowRight);
                 }
@@ -612,6 +605,20 @@ impl App {
         let row = self.row_of(gi);
         if self.empty_frame() == Some(gi) {
             return Some((Place::Fill(gi), row, None));
+        }
+        // 列の左右の端は、そのすぐ左・右の新しい列
+        let a = self.graph_area;
+        let n = column_count(&self.graphs, self.graph_count);
+        let col = column_at(a, p.x, n);
+        let (l, r) = column_x_range(a.width(), col, n);
+        let (l, r) = (a.left() + l, a.left() + r);
+        let zone = (r - l) * NEW_COLUMN_ZONE;
+        let band = |x0: f32, x1: f32| Rect::from_x_y_ranges(x0..=x1, a.y_range());
+        if p.x < l + zone {
+            return Some((Place::NewColumn(col), band(l, l + zone), None));
+        }
+        if p.x >= r - zone {
+            return Some((Place::NewColumn(col + 1), band(r - zone, r), None));
         }
         // 上下の 4 分の 1 は間に挿入、真ん中は重ね
         let rel = (p.y - row.top()) / row.height().max(1.0);
@@ -987,12 +994,13 @@ impl App {
             if resp.clicked() || resp.drag_started() || resp.secondary_clicked() {
                 self.graph_focused = true;
             }
-            // クリックしたグラフを選ぶ（操作パネルの欄がそのグラフに効く）
+            // クリックしたグラフを選ぶ（操作パネルの欄がそのグラフに効く）。Ctrl を押しながらで足す・外す
             if resp.clicked()
                 && let Some(p) = resp.interact_pointer_pos()
                 && self.graph_count > 0
             {
-                self.selected = Some(self.graph_at(p));
+                let add = ui.input(|i| i.modifiers.command);
+                self.select_graph(self.graph_at(p), add);
             }
             if ui.ctx().memory(|m| m.focused().is_some()) {
                 self.graph_focused = false;
@@ -1055,7 +1063,7 @@ impl App {
         }
         self.draw_ghost(ui.ctx());
         // 選んでいるグラフの枠（橙。青はドラッグ先の枠と基準点に使っている）
-        if let Some(s) = self.selected_graph() {
+        for s in self.selected_graphs() {
             graph::draw_selected_frame(&painter, self.row_of(s));
         }
         if self.list_drag.is_some() {

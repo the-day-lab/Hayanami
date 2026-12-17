@@ -4,8 +4,8 @@
 //! ピクセルの中心（+0.5）に引いてにじまないようにする。
 
 use super::state::{
-    DisplaySettings, GRID_AUTO, GraphState, MAX_GRAPHS, Mark, OverlayMode, Source, XAXIS_AUTO,
-    file_label, graph_line_color, grid_divs, overlay_line_color, used_columns,
+    DisplaySettings, GRID_AUTO, GraphState, Mark, OverlayMode, Source, XAXIS_AUTO, file_label,
+    graph_line_color, grid_divs, overlay_line_color, used_columns,
 };
 use super::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
@@ -445,7 +445,7 @@ impl CacheKey {
 /// 描画で使う計算結果のキャッシュ（ソース・列・区間が変わるまで使い回す）
 #[derive(Default)]
 pub struct DrawCaches {
-    pub movavg: [Option<MovAvgValues>; MAX_GRAPHS],
+    pub movavg: Vec<Option<MovAvgValues>>,
     pub diff: Option<DiffValues>,
 }
 
@@ -466,10 +466,15 @@ pub struct DrawState<'a> {
     pub sync_timescale: bool,
     /// 文字の幅を測る画面
     pub ctx: &'a egui::Context,
+    /// 間引いたデータ（グラフの番号ごと。None は元のデータを使う）
+    pub thinned: &'a [Option<Arc<LogData>>],
 }
 
 impl DrawState<'_> {
     pub fn data_of(&self, gi: usize) -> Option<&Arc<LogData>> {
+        if let Some(Some(d)) = self.thinned.get(gi) {
+            return Some(d);
+        }
         let si = self.graphs[gi].src?;
         self.sources.get(si)?.data.as_ref()
     }
@@ -1567,6 +1572,9 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         );
         // 移動平均線
         if let Some(window) = st.graphs[gi].movavg() {
+            if caches.movavg.len() <= gi {
+                caches.movavg.resize_with(gi + 1, || None);
+            }
             let vals = cached_movavg(&mut caches.movavg[gi], data, col, window);
             draw_line_series(
                 c,
@@ -2877,6 +2885,7 @@ mod tests {
                 sync_time: false,
                 sync_timescale: false,
                 ctx: test_ctx(),
+                thinned: &[],
             };
             let row = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 300.0));
             st.plot_of(0, row).width()
@@ -3034,6 +3043,7 @@ mod tests {
             sync_time: false,
             sync_timescale: false,
             ctx: test_ctx(),
+            thinned: &[],
         }
     }
 

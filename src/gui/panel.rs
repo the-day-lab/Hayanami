@@ -3,7 +3,7 @@
 use super::app::{App, CaptureAction};
 use super::dialogs::Modal;
 use super::state::{
-    GRID_AUTO, GRID_LINES_MAX, GRID_LINES_MIN, GraphState, MAX_GRAPHS, OverlayMode, grid_auto_label,
+    GRID_AUTO, GRID_LINES_MAX, GRID_LINES_MIN, GraphState, OverlayMode, grid_auto_label,
 };
 use super::subwin::{CaptureTarget, SubKind};
 use super::theme;
@@ -66,9 +66,39 @@ enum Field {
     GridX,
     GridY,
     OverlayScale,
+    /// 外れ値・間引き（ALL・クリアの行はない。複数選んだときに写すのに使う）
+    Outlier,
+    Thin,
 }
 
 impl Field {
+    const ALL: [Field; 8] = [
+        Field::Threshold,
+        Field::YRange,
+        Field::MovAvg,
+        Field::GridX,
+        Field::GridY,
+        Field::OverlayScale,
+        Field::Outlier,
+        Field::Thin,
+    ];
+
+    /// a と b でこの欄の値が同じか
+    fn same(self, a: &GraphState, b: &GraphState) -> bool {
+        match self {
+            Field::Threshold => {
+                a.th_upper_text == b.th_upper_text && a.th_lower_text == b.th_lower_text
+            }
+            Field::YRange => a.ymax_text == b.ymax_text && a.ymin_text == b.ymin_text,
+            Field::MovAvg => a.movavg_text == b.movavg_text,
+            Field::GridX => a.grid_x == b.grid_x,
+            Field::GridY => a.grid_y == b.grid_y,
+            Field::OverlayScale => a.overlay_mode == b.overlay_mode,
+            Field::Outlier => a.outlier == b.outlier,
+            Field::Thin => a.thin == b.thin && a.thin_text == b.thin_text,
+        }
+    }
+
     /// from の値を to へ写す（ALL）
     fn copy(self, from: &GraphState, to: &mut GraphState) {
         match self {
@@ -84,6 +114,11 @@ impl Field {
             Field::GridX => to.grid_x = from.grid_x,
             Field::GridY => to.grid_y = from.grid_y,
             Field::OverlayScale => to.overlay_mode = from.overlay_mode,
+            Field::Outlier => to.outlier = from.outlier,
+            Field::Thin => {
+                to.thin = from.thin;
+                to.thin_text.clone_from(&from.thin_text);
+            }
         }
     }
 
@@ -118,8 +153,27 @@ fn grid_combo(ui: &mut Ui, id: &str, w: f32, val: &mut usize, tip: &str) {
 }
 
 impl App {
-    /// 操作パネル（新しい画面の真ん中）。入力欄は選んでいるグラフにだけ効く
+    /// 操作パネル（新しい画面の真ん中）。入力欄は選んでいるグラフにだけ効く。
+    /// 複数選んでいるときは、最後に選んだグラフの欄を出し、変えた欄をほかの選んだグラフへ写す
     pub fn left_panel(&mut self, ui: &mut Ui) {
+        let sel = self.selected_graphs();
+        let before = sel.last().map(|&s| self.graphs[s].clone());
+        self.left_panel_body(ui);
+        let (Some(before), Some(&s)) = (before, sel.last()) else {
+            return;
+        };
+        if s >= self.graph_count {
+            return;
+        }
+        let now = self.graphs[s].clone();
+        for f in Field::ALL.into_iter().filter(|f| !f.same(&before, &now)) {
+            for &o in sel.iter().filter(|&&o| o != s && o < self.graph_count) {
+                f.copy(&now, &mut self.graphs[o]);
+            }
+        }
+    }
+
+    fn left_panel_body(&mut self, ui: &mut Ui) {
         let o = ui.max_rect().min;
         ui.painter()
             .rect_filled(ui.max_rect(), 0.0, theme::btnface());
@@ -143,7 +197,12 @@ impl App {
             self.panel_open = false;
         }
         let sel = self.selected_graph();
+        let many = self.selected_graphs().len();
         let caption = match sel {
+            Some(s) if many > 1 => tr!(
+                format!("グラフ{} ほか {} 個の設定", s + 1, many - 1),
+                format!("Graph {} and {} more", s + 1, many - 1)
+            ),
             Some(s) => {
                 let name = self.graphs[s]
                     .src
@@ -174,8 +233,8 @@ impl App {
         hint(
             ui.interact(cap_r, ui.scope_id().with("caption"), Sense::hover()),
             tr!(
-                "下の欄は、選んでいるグラフ（橙の枠）にだけ効く。\nALL は全グラフに同じ値を入れ、クリアは解除する。\nEsc で選択を外す",
-                "The fields below apply only to the selected graph (orange frame).\nALL copies the value to every graph; Clear resets it.\nEsc deselects"
+                "下の欄は、選んでいるグラフ（橙の枠）にだけ効く。Ctrl+クリックで複数選べる。\nALL は全グラフに同じ値を入れ、クリアは解除する。\nEsc で選択を外す",
+                "The fields below apply only to the selected graphs (orange frame). Ctrl+click selects several.\nALL copies the value to every graph; Clear resets it.\nEsc deselects"
             ),
         );
         y += BTN_H + 6.0;
@@ -334,6 +393,8 @@ impl App {
                                 });
                             hint(resp.response, tip);
                         }),
+                        // 行のない欄（外れ値・間引きは別の行に置く）
+                        Field::Outlier | Field::Thin => {}
                     }
                     if button(
                         ui,
@@ -447,6 +508,49 @@ impl App {
             }
         }
         y += BTN_H + 6.0;
+
+        // 間引き（選んでいるグラフ）
+        {
+            let chk_w = 84.0;
+            let edit_x = bx + chk_w + 16.0;
+            let edit_w = 40.0;
+            let tip = tr!(
+                "間引き：入れた数の点ごとに 1 点だけ使う（2 以上。選んでいるグラフ）。\n表示・統計・CSV/TSV（表示中のグラフ）の出力が間引いた値になる",
+                "Thinning: uses one point out of every N (2 or more, selected graph).\nThe display, statistics and CSV/TSV export of the shown graphs use the thinned data"
+            );
+            let mut dummy = GraphState::default();
+            let g = match sel {
+                Some(s) => &mut self.graphs[s],
+                None => &mut dummy,
+            };
+            place(ui, at(bx, y, chk_w, BTN_H), |ui| {
+                let resp =
+                    ui.add_enabled(enabled, Checkbox::new(&mut g.thin, tr!("間引き", "Thin")));
+                hint(resp, tip);
+            });
+            place(ui, at(edit_x, y, edit_w, BTN_H), |ui| {
+                let resp = ui.add_enabled(
+                    enabled,
+                    TextEdit::singleline(&mut g.thin_text)
+                        .hint_text("N")
+                        .desired_width(edit_w - 8.0),
+                );
+                hint(resp, tip);
+            });
+            label(
+                ui,
+                at(
+                    edit_x + edit_w + gap,
+                    y,
+                    bw - (edit_x + edit_w + gap - bx),
+                    BTN_H,
+                ),
+                tr!("点ごとに 1 点", "points to 1"),
+                Align2::LEFT_CENTER,
+                tip,
+            );
+        }
+        y += BTN_H + 4.0;
 
         // 外れ値検出（選んでいるグラフ）・倍率（全体共通）・超過区間へ移動
         {
@@ -573,7 +677,7 @@ impl App {
                             format!("{prefix}: G{}", *val + 1)
                         ))
                         .show_ui(ui, |ui| {
-                            for n in 0..count.min(MAX_GRAPHS) {
+                            for n in 0..count {
                                 ui.selectable_value(
                                     val,
                                     n,
@@ -652,8 +756,10 @@ impl App {
             })
             .inner
         });
-        if scale && let Some(s) = sel {
-            self.graphs[s].set_view(0.0, 0.0);
+        if scale {
+            for s in self.selected_graphs() {
+                self.graphs[s].set_view(0.0, 0.0);
+            }
         }
         if button(
             ui,
@@ -678,8 +784,10 @@ impl App {
             })
             .inner
         });
-        if height && let Some(s) = sel {
-            self.graphs[s].height_ratio = 1.0;
+        if height {
+            for s in self.selected_graphs() {
+                self.graphs[s].height_ratio = 1.0;
+            }
         }
         if button(
             ui,

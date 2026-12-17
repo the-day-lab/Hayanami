@@ -90,6 +90,7 @@ impl Layout {
             put("overlay_to", &s.overlay_to.to_string());
             put("side", &s.column.to_string());
             put("outlier", flag(s.outlier));
+            put("thin", flag(s.thin));
             put("color", &s.color.to_string());
             put("grid_x", &s.grid_x.to_string());
             put("grid_y", &s.grid_y.to_string());
@@ -99,6 +100,7 @@ impl Layout {
             put("th_upper", &one_line(&s.th_upper_text));
             put("th_lower", &one_line(&s.th_lower_text));
             put("movavg", &one_line(&s.movavg_text));
+            put("thin_n", &one_line(&s.thin_text));
             put("ymin", &one_line(&s.ymin_text));
             put("ymax", &one_line(&s.ymax_text));
         }
@@ -203,6 +205,7 @@ impl Layout {
                         "overlay_to" => s.overlay_to = number().unwrap_or(0).min(MAX_GRAPHS - 1),
                         "side" => s.column = number().unwrap_or(0).min(MAX_GRAPHS - 1),
                         "outlier" => s.outlier = on,
+                        "thin" => s.thin = on,
                         "log_y" => s.log_y = on,
                         "xy_line" => s.xy_line = on,
                         "color" => s.color = number().unwrap_or(0).min(MAX_GRAPHS - 1),
@@ -218,6 +221,7 @@ impl Layout {
                         "th_upper" => s.th_upper_text = value.into(),
                         "th_lower" => s.th_lower_text = value.into(),
                         "movavg" => s.movavg_text = value.into(),
+                        "thin_n" => s.thin_text = value.into(),
                         "ymin" => s.ymin_text = value.into(),
                         "ymax" => s.ymax_text = value.into(),
                         _ => {}

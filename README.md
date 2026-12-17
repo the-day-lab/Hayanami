@@ -4,7 +4,7 @@ English | [日本語](README.ja.md)
 
 **[Download the latest release](https://github.com/the-day-lab/Hayanami/releases/latest)**: unzip and run `Hayanami.exe` (Windows x64).
 
-A Windows app that loads CSV / TSV time series quickly and compares them in up to 10 graphs.
+A Windows app that loads CSV / TSV time series quickly and compares them in many graphs (up to 50 by default).
 
 ## Features
 - Drag and drop CSV / TSV files, folders or ZIP files (up to 32 sources)
@@ -54,11 +54,13 @@ On exit the app saves the theme, language, display settings, grid line counts, w
 |---|---|
 | Columns | The column list. Lists the loaded columns; "Source" and "Filter" narrow it |
 | Side panel | Its fields apply to the selected graph only (click a graph to select it; orange frame). "ALL" copies a value to every graph |
-| G1 ... | The graphs. One line each, one graph per line placed (up to 10) |
+| G1 ... | The graphs. One per column placed, and columns can be overlaid. The number of graphs and of columns per graph are limited in Display Settings (default 50) |
 
-- Double-click a row of the column list to overlay it onto the selected graph (with none selected: an empty graph, or a new one at the bottom).
-- Drag a row onto a graph: the center overlays it, the top or bottom edge inserts a new graph (Esc cancels).
-- To take a line out, right-click its legend entry or its row in the list and choose "Remove".
+- Click a graph to select it; Ctrl+click selects several. Esc or a click on an empty part of the column list clears the selection. With several selected, a changed field is set in all of them.
+- Double-click a row of the column list to overlay it onto the selected graph (with none selected: a new graph).
+- Drag a row onto a graph: the center overlays it, the top or bottom edge inserts a new graph, the left or right edge of a column makes a new column (Esc cancels).
+- Right-click a row to put it on a new or the selected graph, select the graphs showing it, or remove it. Legend entries can also be removed by right-click.
+- Enter N in "Thin" to use one point out of every N for the display, statistics and CSV/TSV (visible graphs).
 - An overlaid graph has a number such as `Ov1` at its top left (as in the list's "Ov" column).
 - The arrow at the top right folds the column list or the side panel into a narrow strip (Ctrl+B also folds the side panel).
 

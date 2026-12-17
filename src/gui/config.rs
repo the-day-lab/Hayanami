@@ -5,8 +5,8 @@
 
 use super::platform;
 use super::state::{
-    ColorPreset, DisplaySettings, GRID_AUTO, GRID_LINES_MAX, PALETTE, WHEEL_ZOOM_STEP_MAX,
-    WHEEL_ZOOM_STEP_MIN,
+    ColorPreset, DisplaySettings, FRAMES_CAP, GRID_AUTO, GRID_LINES_MAX, LINES_CAP, PALETTE,
+    WHEEL_ZOOM_STEP_MAX, WHEEL_ZOOM_STEP_MIN,
 };
 use super::theme::ThemeMode;
 use super::win32::WindowPlace;
@@ -147,6 +147,8 @@ impl Config {
                         .unwrap_or(s.wheel_fine);
                 }
                 "break_gaps" => s.break_gaps = flag(v).unwrap_or(s.break_gaps),
+                "max_frames" => s.max_frames = number(v, 1..=FRAMES_CAP).unwrap_or(s.max_frames),
+                "max_lines" => s.max_lines = number(v, 1..=LINES_CAP).unwrap_or(s.max_lines),
                 "panel_open" => c.panel_open = flag(v).unwrap_or(c.panel_open),
                 "list_open" => c.list_open = flag(v).unwrap_or(c.list_open),
                 "grid_x" => c.grid_x = number(v, GRID_AUTO..=GRID_LINES_MAX).unwrap_or(c.grid_x),
@@ -185,6 +187,8 @@ impl Config {
             format!("wheel_normal={}", s.wheel_normal),
             format!("wheel_fine={}", s.wheel_fine),
             format!("break_gaps={}", u8::from(s.break_gaps)),
+            format!("max_frames={}", s.max_frames),
+            format!("max_lines={}", s.max_lines),
             format!("panel_open={}", u8::from(self.panel_open)),
             format!("list_open={}", u8::from(self.list_open)),
             format!("grid_x={}", self.grid_x),
@@ -213,6 +217,8 @@ mod tests {
                 wheel_normal: 33,
                 wheel_fine: 7,
                 break_gaps: true,
+                max_frames: 12,
+                max_lines: 3,
             },
             language: LanguageMode::English,
             panel_open: false,
