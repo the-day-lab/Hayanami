@@ -242,7 +242,6 @@ pub struct GraphState {
     pub view_min: f64,
     pub view_max: f64,
     pub height_ratio: f64,
-    pub visible: bool,
     pub overlay: bool,
     /// 重ね先のグラフ番号（`overlay` が真のときだけ意味がある）
     pub overlay_to: usize,
@@ -279,7 +278,6 @@ impl Default for GraphState {
             view_min: 0.0,
             view_max: 0.0,
             height_ratio: 1.0,
-            visible: true,
             overlay: false,
             overlay_to: 0,
             column: 0,
@@ -359,12 +357,7 @@ impl GraphState {
         }
     }
 
-    /// 「グラフ 1 は常に表示」を含めた可視判定
-    pub fn is_visible(&self, gi: usize) -> bool {
-        gi == 0 || self.visible
-    }
-
-    /// 自分の枠を持つグラフか（他のグラフへ重ねて隠れていない）
+    /// 自分の枠を持つグラフか（他のグラフへ重ねて隠れていない）。画面に枠として出るのはこのグラフだけ
     pub fn is_frame(&self, gi: usize) -> bool {
         gi == 0 || !self.overlay
     }
@@ -381,7 +374,7 @@ impl GraphState {
         self.overlay_mode = other.overlay_mode;
         self.thin = other.thin;
         self.thin_text.clone_from(&other.thin_text);
-        (self.visible, self.overlay) = (true, false);
+        self.overlay = false;
     }
 }
 
@@ -430,11 +423,20 @@ pub fn frame_count(graphs: &[GraphState]) -> usize {
     (0..graphs.len()).filter(|&i| graphs[i].is_frame(i)).count()
 }
 
+/// 線 i を重ねている先の枠（重ねていない・重ね先が範囲外や自分自身なら None）
+pub fn overlay_target(graphs: &[GraphState], i: usize) -> Option<usize> {
+    let g = &graphs[i];
+    (!g.is_frame(i) && g.overlay_to < graphs.len() && g.overlay_to != i).then_some(g.overlay_to)
+}
+
+/// 枠 ti へ重ねた線の番号（小さい順）
+pub fn overlays_of(graphs: &[GraphState], ti: usize) -> impl Iterator<Item = usize> + '_ {
+    (0..graphs.len()).filter(move |&i| overlay_target(graphs, i) == Some(ti))
+}
+
 /// 枠 ti に入っている線の数（自分と、重ねた線）
 pub fn lines_in_frame(graphs: &[GraphState], ti: usize) -> usize {
-    1 + (0..graphs.len())
-        .filter(|&i| i != ti && !graphs[i].is_frame(i) && graphs[i].overlay_to == ti)
-        .count()
+    1 + overlays_of(graphs, ti).count()
 }
 
 /// 重ねた線を、重ね先の枠のすぐ後ろへ並べ直す（G3 の枠に重ねた線が G2 になる、のような逆転をなくす）。
@@ -442,6 +444,19 @@ pub fn lines_in_frame(graphs: &[GraphState], ti: usize) -> usize {
 pub fn group_overlays(graphs: &mut [GraphState]) -> Option<Vec<usize>> {
     let n = graphs.len();
     let frame = |i: usize| graphs[i].is_frame(i);
+    // 毎フレーム呼ぶ。どの重ねた線も直前の枠へ重ねていれば並んでいるので、何も作らずに抜ける
+    let mut last_frame = 0;
+    let grouped = (0..n).all(|i| {
+        if frame(i) {
+            last_frame = i;
+            true
+        } else {
+            graphs[i].overlay_to == last_frame && last_frame != i
+        }
+    });
+    if grouped {
+        return None;
+    }
     // 枠ごとの重ねた線（番号の順）
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut stray = Vec::new();
@@ -461,18 +476,25 @@ pub fn group_overlays(graphs: &mut [GraphState]) -> Option<Vec<usize>> {
     if order.iter().enumerate().all(|(k, &i)| k == i) {
         return None;
     }
+    let slots: Vec<usize> = (0..n).collect();
+    Some(apply_order(graphs, &slots, &order))
+}
+
+/// slots の位置へ order の順にグラフを並べ直し、重ね先の番号も付け替える。
+/// 戻り値は「元の番号 → 新しい番号」（slots にない番号はそのまま）
+fn apply_order(graphs: &mut [GraphState], slots: &[usize], order: &[usize]) -> Vec<usize> {
     let old = graphs.to_vec();
-    let mut moved = vec![0; n];
-    for (k, &i) in order.iter().enumerate() {
-        moved[i] = k;
-        graphs[k] = old[i].clone();
+    let mut moved: Vec<usize> = (0..graphs.len()).collect();
+    for (&slot, &src) in slots.iter().zip(order) {
+        graphs[slot] = old[src].clone();
+        moved[src] = slot;
     }
     for g in graphs.iter_mut() {
         if let Some(&m) = moved.get(g.overlay_to) {
             g.overlay_to = m;
         }
     }
-    Some(moved)
+    moved
 }
 
 /// 間引いたデータ（step 行ごとに 1 行。最後の行は残す）。keep の列だけ値を写し、
@@ -516,7 +538,7 @@ pub fn remove_graph(
     // 枠を引き継ぐ線（外した線へ重ねていた最初の線）
     let heir = graphs[gi]
         .is_frame(gi)
-        .then(|| (0..n).find(|&i| i != gi && !graphs[i].is_frame(i) && graphs[i].overlay_to == gi))
+        .then(|| overlays_of(&graphs[..n], gi).next())
         .flatten();
     // 消す枠の番号。引き継ぐ線があれば、その線を gi の位置へ移して、元の位置を消す
     let hole = match heir {
@@ -575,7 +597,7 @@ pub fn remove_graph(
     }
     if last > 0 {
         let g = &mut graphs[0];
-        (g.visible, g.overlay) = (true, false);
+        g.overlay = false;
         compact_columns(&mut graphs[..last]);
     }
     Some(map)
@@ -586,7 +608,7 @@ pub fn remove_graph(
 /// 戻り値は「元の番号 → 新しい番号」。並びが変わらなければ None
 pub fn reorder_graphs(graphs: &mut [GraphState], from: usize, to: usize) -> Option<Vec<usize>> {
     let slots: Vec<usize> = (0..graphs.len())
-        .filter(|&i| graphs[i].is_visible(i))
+        .filter(|&i| graphs[i].is_frame(i))
         .collect();
     let at = slots.iter().position(|&i| i == from)?;
     let to = to.min(slots.len());
@@ -605,20 +627,8 @@ pub fn reorder_graphs(graphs: &mut [GraphState], from: usize, to: usize) -> Opti
     if order == slots {
         return None;
     }
-    let old = graphs.to_vec();
-    let mut moved: Vec<usize> = (0..graphs.len()).collect();
-    for (&slot, &src) in slots.iter().zip(&order) {
-        graphs[slot] = old[src].clone();
-        moved[src] = slot;
-    }
-    // 重ね先の番号も、移動したグラフを追う
-    for g in graphs.iter_mut() {
-        if let Some(&n) = moved.get(g.overlay_to) {
-            g.overlay_to = n;
-        }
-    }
+    let moved = apply_order(graphs, &slots, &order);
     // 先頭は常に表示で、他のグラフへ重ねない
-    graphs[0].visible = true;
     graphs[0].overlay = false;
     graphs[0].column = 0;
     Some(moved)
@@ -655,8 +665,8 @@ pub fn split_graph(
     column: usize,
 ) -> Option<Vec<usize>> {
     let g = graphs.get_mut(from)?;
-    (g.overlay, g.visible, g.column) = (false, true, column);
-    let pos = (0..from).filter(|&i| graphs[i].is_visible(i)).count();
+    (g.overlay, g.column) = (false, column);
+    let pos = (0..from).filter(|&i| graphs[i].is_frame(i)).count();
     place_graph(graphs, from, if k > pos { k + 1 } else { k }, column)
 }
 
@@ -666,7 +676,7 @@ pub fn alone_beside(graphs: &[GraphState], from: usize, at: usize) -> bool {
     let alone = graphs
         .iter()
         .enumerate()
-        .all(|(i, g)| i == from || !g.is_visible(i) || g.column != column);
+        .all(|(i, g)| i == from || !g.is_frame(i) || g.column != column);
     let rank = used_columns(graphs).iter().filter(|&&c| c < column).count();
     alone && (at == rank || at == rank + 1)
 }
@@ -694,7 +704,7 @@ pub fn place_in_new_column(
         }
         None => used.last().map_or(0, |c| c + 1),
     };
-    let visible = (0..graphs.len()).filter(|&i| graphs[i].is_visible(i));
+    let visible = (0..graphs.len()).filter(|&i| graphs[i].is_frame(i));
     let to = visible
         .clone()
         .position(|i| i != from && graphs[i].column > column)
@@ -709,7 +719,7 @@ pub fn used_columns(graphs: &[GraphState]) -> Vec<usize> {
     let mut used: Vec<usize> = graphs
         .iter()
         .enumerate()
-        .filter(|(i, g)| g.is_visible(*i))
+        .filter(|(i, g)| g.is_frame(*i))
         .map(|(_, g)| g.column)
         .collect();
     used.sort_unstable();
@@ -732,7 +742,7 @@ pub fn merge_graph(graphs: &mut [GraphState], from: usize, to: usize) -> bool {
     if from == 0 || from == to || from >= n || to >= n {
         return false;
     }
-    if !graphs[from].is_visible(from) || !graphs[to].is_visible(to) {
+    if !graphs[from].is_frame(from) || !graphs[to].is_frame(to) {
         return false;
     }
     for (i, g) in graphs.iter_mut().enumerate() {
@@ -745,7 +755,6 @@ pub fn merge_graph(graphs: &mut [GraphState], from: usize, to: usize) -> bool {
     }
     graphs[from].overlay = true;
     graphs[from].overlay_to = to;
-    graphs[from].visible = false;
     true
 }
 
@@ -897,13 +906,11 @@ mod tests {
     #[test]
     fn reorder_moves_settings_with_the_graph() {
         let mut g = graphs(3);
-        g[2].overlay = true;
         g[2].height_ratio = 2.0;
         // 末尾を先頭へ
         assert_eq!(reorder_graphs(&mut g, 2, 0), Some(vec![1, 2, 0]));
         assert_eq!(colors(&g), vec![2, 0, 1]);
         assert_eq!(g[0].height_ratio, 2.0);
-        assert!(g[0].visible && !g[0].overlay);
         // 先頭を末尾へ
         reorder_graphs(&mut g, 0, 3);
         assert_eq!(colors(&g), vec![0, 1, 2]);
@@ -1005,7 +1012,7 @@ mod tests {
         g[3].overlay = true;
         g[3].overlay_to = 2;
         assert!(merge_graph(&mut g, 2, 1));
-        assert!(g[2].overlay && g[2].overlay_to == 1 && !g[2].visible);
+        assert!(g[2].overlay && g[2].overlay_to == 1);
         // 2 番へ重ねていた 3 番は 1 番へ付け替わる
         assert_eq!(g[3].overlay_to, 1);
         // 先頭・自分自身・隠れたグラフは合体できない
@@ -1025,12 +1032,12 @@ mod tests {
         let mut g = merged();
         assert_eq!(split_graph(&mut g, 1, 2, 0), Some(vec![0, 2, 1]));
         assert_eq!(colors(&g), vec![0, 2, 1]);
-        assert!(g.iter().all(|g| g.visible && !g.overlay));
+        assert!(g.iter().all(|g| !g.overlay));
         // 元の番号の位置へ
         let mut g = merged();
         assert_eq!(split_graph(&mut g, 1, 1, 0), None);
         assert_eq!(colors(&g), vec![0, 1, 2]);
-        assert!(g[1].visible && !g[1].overlay);
+        assert!(!g[1].overlay);
     }
 
     /// 線を置いたグラフ n 本（列 = 番号）と空き。ソース 0 の列 i、色 i
@@ -1101,7 +1108,6 @@ mod tests {
         // 先頭へ差し込んで、重ねた線が枠より前の番号になった形（G4 の枠に G3 が重なる）
         let (mut g, count) = lines(4);
         g[2].overlay = true;
-        g[2].visible = false;
         g[2].overlay_to = 3;
         assert_eq!(group_overlays(&mut g[..count]), Some(vec![0, 1, 3, 2]));
         assert!(!g[2].overlay && g[3].overlay && g[3].overlay_to == 2);
@@ -1158,7 +1164,7 @@ mod tests {
         assert_eq!(map, vec![Some(0), None, Some(1), Some(2), Some(3)]);
         // 列 2 の線が 1 番の枠を引き継ぎ、列 3 の線はそこへ重なったまま
         assert_eq!(cols(&g, count), vec![Some(0), Some(2), Some(3), Some(4)]);
-        assert!(g[1].visible && !g[1].overlay);
+        assert!(!g[1].overlay);
         assert_eq!((g[1].height_ratio, g[1].grid_x), (2.0, 3));
         assert_eq!(g[1].overlay_mode, OverlayMode::Normalize);
         assert!(g[2].overlay && g[2].overlay_to == 1);
@@ -1173,7 +1179,7 @@ mod tests {
         let map = remove_graph(&mut g, &mut count, 0).unwrap();
         assert_eq!(map, vec![None, Some(1), Some(0)]);
         assert_eq!(cols(&g, count), vec![Some(2), Some(1)]);
-        assert!(!g[0].overlay && g[0].visible);
+        assert!(!g[0].overlay);
         assert!(g[1].overlay && g[1].overlay_to == 0);
         // 先頭が重ね先なら、重ねた線が先頭の枠を引き継ぐ
         let (mut g, mut count) = lines(3);
@@ -1189,10 +1195,10 @@ mod tests {
     #[test]
     fn reorder_keeps_hidden_graphs_in_place() {
         let mut g = graphs(4);
-        g[1].visible = false;
+        g[1].overlay = true;
         assert_eq!(reorder_graphs(&mut g, 0, 3), Some(vec![3, 1, 0, 2]));
         assert_eq!(colors(&g), vec![2, 1, 3, 0]);
-        assert!(!g[1].visible);
+        assert!(g[1].overlay);
         assert_eq!(reorder_graphs(&mut g, 1, 0), None);
     }
 }

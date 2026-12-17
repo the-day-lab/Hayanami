@@ -308,13 +308,12 @@ impl App {
 
     /// 選んでいるグラフ（使えない番号を除く。最後に選んだものが末尾）
     pub fn selected_graphs(&self) -> Vec<usize> {
-        let mut v: Vec<usize> = Vec::new();
-        for &gi in &self.selected {
-            if gi < self.graph_count && self.graphs[gi].is_frame(gi) && !v.contains(&gi) {
-                v.push(gi);
-            }
-        }
-        v
+        unique(
+            self.selected
+                .iter()
+                .copied()
+                .filter(|&gi| gi < self.graph_count && self.graphs[gi].is_frame(gi)),
+        )
     }
 
     /// 最後に選んだグラフ（操作パネルの見出しと欄に出す）。なければ None
@@ -336,13 +335,7 @@ impl App {
 
     /// 番号が変わったあと、選択を新しい番号へ追わせる（消えたものは外す）
     pub fn follow_selection(&mut self, map: impl Fn(usize) -> Option<usize>) {
-        let mut v: Vec<usize> = Vec::new();
-        for n in self.selected.iter().filter_map(|&s| map(s)) {
-            if !v.contains(&n) {
-                v.push(n);
-            }
-        }
-        self.selected = v;
+        self.selected = unique(self.selected.iter().filter_map(|&s| map(s)));
     }
 
     /// 重ねた線を重ね先のすぐ後ろの番号へ並べ直す（ドラッグ中はしない）
@@ -359,6 +352,16 @@ impl App {
     pub(super) fn refresh_thinned(&mut self) {
         type Want = Option<(Arc<hayanami::core::data::LogData>, Vec<usize>, usize)>;
         let count = self.graph_count;
+        // 1 フレームに数回呼ぶ。どの枠も間引いていなければ（ふつうはこれ）、何も作らずに抜ける
+        if !self.graphs[..count]
+            .iter()
+            .enumerate()
+            .any(|(gi, g)| g.is_frame(gi) && g.thin_step().is_some())
+        {
+            self.thinned.clear();
+            self.thin_pool.clear();
+            return;
+        }
         let want: Vec<Want> = (0..count)
             .map(|gi| {
                 let g = &self.graphs[gi];
@@ -894,7 +897,7 @@ impl App {
         let st = self.draw_state();
         (0..self.graph_count).find_map(|gi| {
             let g = &self.graphs[gi];
-            if !g.is_visible(gi) || g.src.is_none() || g.col.is_none() {
+            if !g.is_frame(gi) || g.src.is_none() || g.col.is_none() {
                 return None;
             }
             Some(
@@ -1105,12 +1108,7 @@ impl App {
                 ..saved.state
             };
         }
-        // 今の画面に「表示」チェックはない。重ねていないグラフは表示に戻す（古いレイアウトの非表示は直す）
-        for g in &mut self.graphs[..self.graph_count] {
-            g.visible = !g.overlay;
-        }
-        // 先頭のグラフは常に表示で、左の列、ほかへ重ねない
-        self.graphs[0].visible = true;
+        // 先頭のグラフは常に左の列で、ほかへ重ねない
         self.graphs[0].overlay = false;
         self.graphs[0].column = 0;
         self.reset_view();
@@ -1921,4 +1919,15 @@ impl eframe::App for App {
         config::save(&self.config());
         self.import.shutdown();
     }
+}
+
+/// 順番を保って重複を除く（選択の並び。数個なので線形探索でよい）
+fn unique(it: impl Iterator<Item = usize>) -> Vec<usize> {
+    let mut v = Vec::new();
+    for x in it {
+        if !v.contains(&x) {
+            v.push(x);
+        }
+    }
+    v
 }

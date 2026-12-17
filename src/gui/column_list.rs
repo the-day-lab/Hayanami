@@ -9,6 +9,7 @@ use super::state::{GraphState, Source, source_label};
 use super::theme;
 use egui::{Align2, ComboBox, Rect, ScrollArea, Sense, TextEdit, Ui, pos2, vec2};
 use hayanami::tr;
+use std::collections::HashMap;
 
 /// 列一覧のパネルの幅
 pub const LIST_PANEL_W: f32 = 260.0;
@@ -39,17 +40,17 @@ pub struct ListRow {
 /// 重ねた線のある枠を、番号の小さい順に「重1」「重2」…とし、そこへ重ねた線にも同じ番号を付ける
 pub fn overlay_groups(graphs: &[GraphState]) -> Vec<usize> {
     let n = graphs.len();
-    let target = |i: usize| {
-        let g = &graphs[i];
-        (!g.is_frame(i) && g.overlay_to < n && g.overlay_to != i).then_some(g.overlay_to)
-    };
+    let target = |i: usize| super::state::overlay_target(graphs, i);
+    // 重ねた線のある枠に印を付けてから、番号の小さい順に振る（毎フレーム呼ぶので 1 回なめるだけ）
+    let mut has = vec![false; n];
+    for t in (0..n).filter_map(target) {
+        has[t] = true;
+    }
     let mut group = vec![0; n];
     let mut next = 0;
-    for f in 0..n {
-        if graphs[f].is_frame(f) && (0..n).any(|i| target(i) == Some(f)) {
-            next += 1;
-            group[f] = next;
-        }
+    for f in (0..n).filter(|&f| has[f] && graphs[f].is_frame(f)) {
+        next += 1;
+        group[f] = next;
     }
     for i in 0..n {
         if let Some(t) = target(i) {
@@ -59,13 +60,15 @@ pub fn overlay_groups(graphs: &[GraphState]) -> Vec<usize> {
     group
 }
 
-/// 列名が絞り込みの文字に合うか（英字の大小を区別しない部分一致。列の選択欄と同じ）
+/// 列名が絞り込みの文字に合うか（英字の大小を区別しない部分一致。列一覧と列の選択欄で共通）。
+/// 毎フレーム全列に使うので、文字列を作らずに比べる
 pub fn name_matches(name: &str, filter: &str) -> bool {
-    let filter = filter.trim();
-    filter.is_empty()
+    let f = filter.trim().as_bytes();
+    f.is_empty()
         || name
-            .to_ascii_lowercase()
-            .contains(&filter.to_ascii_lowercase())
+            .as_bytes()
+            .windows(f.len())
+            .any(|w| w.eq_ignore_ascii_case(f))
 }
 
 /// 表の行と、絞り込み（ソース・列名）で見えなくなった表示中の列の数。
@@ -77,6 +80,13 @@ pub fn list_rows(
     filter: &str,
 ) -> (Vec<ListRow>, usize) {
     let groups = overlay_groups(graphs);
+    // 列ごとに描いているグラフ（毎フレーム全列を回すので、グラフは 1 回だけなめる）
+    let mut by_col: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    for (gi, g) in graphs.iter().enumerate() {
+        if let (Some(s), Some(c)) = (g.src, g.col) {
+            by_col.entry((s, c)).or_default().push(gi);
+        }
+    }
     let mut rows = Vec::new();
     let mut hidden = 0;
     for (si, s) in sources.iter().enumerate() {
@@ -84,9 +94,7 @@ pub fn list_rows(
             continue;
         };
         for (ci, name) in d.names.iter().enumerate() {
-            let shown: Vec<usize> = (0..graphs.len())
-                .filter(|&gi| graphs[gi].src == Some(si) && graphs[gi].col == Some(ci))
-                .collect();
+            let shown = by_col.remove(&(si, ci)).unwrap_or_default();
             let listed = source.is_none_or(|s| s == si) && name_matches(name, filter);
             if !listed {
                 hidden += usize::from(!shown.is_empty());
@@ -137,12 +145,9 @@ impl App {
     /// 中身のない枠（列がなく、重ねた線もない）。起動直後と、線を全部外したあとに残る
     pub fn empty_frame(&self) -> Option<usize> {
         let count = self.graph_count;
+        let g = &self.graphs[..count];
         (0..count).find(|&gi| {
-            let g = &self.graphs[gi];
-            g.is_frame(gi)
-                && g.col.is_none()
-                && !(0..count)
-                    .any(|i| !self.graphs[i].is_frame(i) && self.graphs[i].overlay_to == gi)
+            g[gi].is_frame(gi) && g[gi].col.is_none() && super::state::lines_in_frame(g, gi) == 1
         })
     }
 
@@ -177,8 +182,8 @@ impl App {
         match place {
             Place::Fill(_) => None,
             Place::Overlay(to) => {
-                let ti = if to < g.len() && !g[to].is_frame(to) {
-                    g[to].overlay_to
+                let ti = if to < g.len() {
+                    super::state::overlay_target(g, to).unwrap_or(to)
                 } else {
                     to
                 };
@@ -192,16 +197,19 @@ impl App {
                     )
                 })
             }
-            _ => {
-                let max = self.settings.max_frames;
-                (super::state::frame_count(g) >= max).then(|| {
-                    tr!(
-                        format!("グラフは {max} 個までです（表示設定で変えられます）"),
-                        format!("Up to {max} graphs (see Display Settings)")
-                    )
-                })
-            }
+            _ => self.frames_limit(),
         }
+    }
+
+    /// 枠の数が上限（表示設定）に達していれば、その知らせ
+    fn frames_limit(&self) -> Option<String> {
+        let max = self.settings.max_frames;
+        (super::state::frame_count(&self.graphs[..self.graph_count]) >= max).then(|| {
+            tr!(
+                format!("グラフは {max} 個までです（表示設定で変えられます）"),
+                format!("Up to {max} graphs (see Display Settings)")
+            )
+        })
     }
 
     /// 線を place に置く
@@ -266,13 +274,10 @@ impl App {
 
     /// 枠の数が上限に達していれば、知らせて真を返す（重ねた線を独立させる前に使う）
     pub fn frames_full(&mut self) -> bool {
-        let max = self.settings.max_frames;
-        let full = super::state::frame_count(&self.graphs[..self.graph_count]) >= max;
-        if full {
-            self.status = tr!(
-                format!("グラフは {max} 個までです（表示設定で変えられます）"),
-                format!("Up to {max} graphs (see Display Settings)")
-            );
+        let msg = self.frames_limit();
+        let full = msg.is_some();
+        if let Some(msg) = msg {
+            self.status = msg;
         }
         full
     }
@@ -732,7 +737,7 @@ mod tests {
         // 0 ／ 1 ← 3 ／ 2 ← 4。重ねた線のある枠 1・2 が重1・重2
         let mut g = vec![line(0, 0), line(0, 1), line(0, 2), line(0, 3), line(0, 4)];
         for (i, to) in [(3, 1), (4, 2)] {
-            (g[i].overlay, g[i].overlay_to, g[i].visible) = (true, to, false);
+            (g[i].overlay, g[i].overlay_to) = (true, to);
         }
         assert_eq!(overlay_groups(&g), vec![0, 1, 2, 1, 2]);
     }

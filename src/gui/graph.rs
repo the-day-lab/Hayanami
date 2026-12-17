@@ -135,7 +135,7 @@ impl<'a> Canvas<'a> {
 // ------------------------------------------------------------
 
 fn effective_ratio(graphs: &[GraphState], i: usize) -> f64 {
-    if !graphs[i].is_visible(i) {
+    if !graphs[i].is_frame(i) {
         return 0.0;
     }
     let r = graphs[i].height_ratio;
@@ -238,7 +238,7 @@ pub fn visible_in_column(
     count: usize,
     col: usize,
 ) -> impl Iterator<Item = usize> + '_ {
-    (0..count).filter(move |&i| graphs[i].is_visible(i) && column_of(graphs, count, i) == col)
+    (0..count).filter(move |&i| graphs[i].is_frame(i) && column_of(graphs, count, i) == col)
 }
 
 /// 位置 p（画面座標）にあるグラフの番号。領域外なら最も近い列の端のグラフ
@@ -549,7 +549,7 @@ impl DrawState<'_> {
     pub fn effective_range(&self, gi: usize) -> Option<(f64, f64)> {
         let hidden_on = self
             .overlay_target(gi)
-            .filter(|_| !self.graphs[gi].is_visible(gi));
+            .filter(|_| !self.graphs[gi].is_frame(gi));
         let Some(to) = hidden_on else {
             return self.range_with_fallback(gi);
         };
@@ -584,15 +584,6 @@ impl DrawState<'_> {
         }
     }
 
-    /// グラフ gi の横軸を動かす操作を受けるグラフ。列がないグラフの横軸は重ねた線の範囲なので、
-    /// その線のグラフが表示中なら、そちらを動かす（非表示なら、重ね先の操作に付いてくる）
-    pub fn view_owner(&self, gi: usize) -> usize {
-        match (self.data_col(gi), self.first_overlaid(gi)) {
-            (None, Some(oi)) if self.graphs[oi].is_visible(oi) => oi,
-            _ => gi,
-        }
-    }
-
     /// 差分(A-B)を描くときの (A, B)。描くのはグラフ 1 だけ
     fn diff_pair(&self) -> Option<(SeriesRef<'_>, SeriesRef<'_>)> {
         let ok = self.diff_enabled
@@ -619,8 +610,13 @@ impl DrawState<'_> {
         if self.needs_diff_column() {
             r.max.x -= side_margin(row.width());
         }
-        let (_, _, lines) = self.legend_layout(gi, row.height(), r.width());
-        r.min.y += LEGEND_ROW_H * lines.len().saturating_sub(1) as f32;
+        // 見出しが 1 項目以下（重ねた線も差分もない）なら 1 段なので、項目を組み立てない
+        // （1 フレームにグラフごと何度も呼ぶため）
+        let many = self.overlays_on(gi).next().is_some() || (gi == 0 && self.diff_pair().is_some());
+        if many {
+            let (_, _, lines) = self.legend_layout(gi, row.height(), r.width());
+            r.min.y += LEGEND_ROW_H * lines.len().saturating_sub(1) as f32;
+        }
         r
     }
 
@@ -695,7 +691,7 @@ impl DrawState<'_> {
             .iter()
             .map(|e| {
                 let text = self.ctx.fonts_mut(|f| {
-                    f.layout_no_wrap(e.text(), ui_font(), Color32::BLACK)
+                    f.layout_no_wrap(e.label.clone(), ui_font(), Color32::BLACK)
                         .size()
                         .x
                 });
@@ -733,10 +729,10 @@ impl DrawState<'_> {
 
     /// グラフ gi の線が画面に出ているか
     pub fn is_drawn(&self, gi: usize) -> bool {
-        self.graphs[gi].is_visible(gi)
+        self.graphs[gi].is_frame(gi)
             || self
                 .overlay_target(gi)
-                .is_some_and(|to| self.graphs[to].is_visible(to))
+                .is_some_and(|to| self.graphs[to].is_frame(to))
     }
 
     /// 絶対値統一で重ねる線の Y 範囲（ti は重ね先）。重ね先と重ねた線を合わせた範囲に、
@@ -1952,11 +1948,6 @@ const LEGEND_MAX_ROWS: usize = 3;
 const LEGEND_MIN_PLOT_H: f32 = 60.0;
 
 impl LegendEntry {
-    /// 見出しに出す文字（「G1 ソース1 列名」。ファイル名は出さない）
-    fn text(&self) -> String {
-        self.label.clone()
-    }
-
     /// マウスを乗せたときの全文（ファイル名も添える）
     fn tip_text(&self) -> String {
         match &self.file {
@@ -2024,7 +2015,7 @@ fn draw_legend(c: &mut Canvas, area: Rect, entries: &[LegendEntry], widths: &[f3
         }
         c.line((x, y), (x + LEGEND_MARK, y), 3.0, e.color);
         let s = if all_fit {
-            Some(e.text())
+            Some(e.label.clone())
         } else {
             legend_text(e, w - mark, |s| c.text_width(s, ui_font()))
         };
@@ -2212,14 +2203,12 @@ pub fn draw_handle(p: &egui::Painter, row: Rect, active: bool) {
 /// 重ねているグループの札（「重1」など）。つまみの下に出す（見出しの文字だけだと気づきにくい）
 pub fn draw_group_tag(p: &egui::Painter, row: Rect, group: usize) {
     let r = handle_rect(row);
-    {
-        let text = tr!(format!("重{group}"), format!("Ov{group}"));
-        let galley = p.layout_no_wrap(text, FontId::proportional(11.0), Color32::WHITE);
-        let size = galley.size() + egui::vec2(6.0, 2.0);
-        let tag = Rect::from_min_size(pos2(r.left(), r.bottom() + 3.0), size);
-        p.rect_filled(tag, 3.0, COLOR_DROP);
-        p.galley(tag.min + egui::vec2(3.0, 1.0), galley, Color32::WHITE);
-    }
+    let text = tr!(format!("重{group}"), format!("Ov{group}"));
+    let galley = p.layout_no_wrap(text, FontId::proportional(11.0), Color32::WHITE);
+    let size = galley.size() + egui::vec2(6.0, 2.0);
+    let tag = Rect::from_min_size(pos2(r.left(), r.bottom() + 3.0), size);
+    p.rect_filled(tag, 3.0, COLOR_DROP);
+    p.galley(tag.min + egui::vec2(3.0, 1.0), galley, Color32::WHITE);
 }
 
 /// 並べ替えの挿入位置の線
@@ -2231,7 +2220,6 @@ pub fn draw_insert_line(p: &egui::Painter, area: Rect, y: f32) {
     );
 }
 
-/// 合体先の行を囲む（ドロップすると重ねて 1 つにまとめる）
 /// 選んでいるグラフの枠の色（橙）
 const COLOR_SELECTED: Color32 = Color32::from_rgb(235, 130, 20);
 
@@ -2245,6 +2233,7 @@ pub fn draw_selected_frame(p: &egui::Painter, row: Rect) {
     );
 }
 
+/// 合体先の行を囲む（ドロップすると重ねて 1 つにまとめる）
 pub fn draw_merge_frame(p: &egui::Painter, row: Rect) {
     let r = row.shrink(2.0);
     p.rect_filled(r, 0.0, COLOR_DROP.gamma_multiply(0.18));
@@ -3144,23 +3133,8 @@ mod tests {
         assert_eq!(lines, [Some(0), Some(1)]);
         // 線が 1 本だけのグラフにも出す
         graphs[1].overlay = false;
-        graphs[1].visible = true;
         let st = state(&sources, &graphs, &settings);
         assert_eq!(legend_entries(&st, 0).len(), 1);
-    }
-
-    #[test]
-    fn unselected_graph_moves_the_visible_line_it_mirrors() {
-        let (sources, mut graphs) = merged(1_000_000.0);
-        let settings = DisplaySettings::default();
-        graphs[0].col = None;
-        // 合体（重ねた側は非表示）では、自分の範囲を動かすと重ねた線が付いてくる
-        assert_eq!(state(&sources, &graphs, &settings).view_owner(0), 0);
-        // 重ねた側も表示している時は、横軸はそちらの範囲なので、そちらを動かす
-        graphs[1].visible = true;
-        let st = state(&sources, &graphs, &settings);
-        assert_eq!(st.view_owner(0), 1);
-        assert_eq!(st.view_owner(1), 1);
     }
 
     #[test]
@@ -3201,12 +3175,10 @@ mod tests {
     }
 
     #[test]
-    fn hidden_graph_is_drawn_only_when_overlaid_on_a_visible_one() {
-        let (sources, mut graphs) = merged(0.0);
+    fn overlaid_line_is_drawn_on_its_frame() {
+        let (sources, graphs) = merged(0.0);
         let settings = DisplaySettings::default();
         assert!(state(&sources, &graphs, &settings).is_drawn(1));
-        graphs[1].overlay = false;
-        assert!(!state(&sources, &graphs, &settings).is_drawn(1));
     }
 
     #[test]

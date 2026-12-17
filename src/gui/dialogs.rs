@@ -22,6 +22,7 @@ use hayanami::core::text::{atoi, base_name, encode_cp932};
 use hayanami::core::time::{Tm, days_from_civil, secs_to_tm, strftime};
 use hayanami::tr;
 use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
 
 /// データ整理ダイアログの状態
 pub struct DataManage {
@@ -1102,25 +1103,29 @@ impl App {
     }
 }
 
-/// ホイール刻み幅の入力（範囲内の整数だけ反映し、それ以外の間は直前の値のまま）
-fn apply_wheel(text: &str, target: &mut i32) {
+/// 整数の入力（range 内の値だけ反映し、それ以外の間は直前の値のまま）
+fn apply_in_range<T: TryFrom<i64>>(text: &str, range: RangeInclusive<i64>, target: &mut T) {
     if text.is_empty() {
         return;
     }
     let v = atoi(text.as_bytes());
-    if (i64::from(super::state::WHEEL_ZOOM_STEP_MIN)..=i64::from(super::state::WHEEL_ZOOM_STEP_MAX))
-        .contains(&v)
+    if range.contains(&v)
+        && let Ok(v) = T::try_from(v)
     {
-        *target = v as i32;
+        *target = v;
     }
 }
 
-/// 上限の入力（1〜cap の整数だけ反映し、それ以外の間は直前の値のまま）
+/// ホイール刻み幅の入力
+fn apply_wheel(text: &str, target: &mut i32) {
+    let range =
+        i64::from(super::state::WHEEL_ZOOM_STEP_MIN)..=i64::from(super::state::WHEEL_ZOOM_STEP_MAX);
+    apply_in_range(text, range, target);
+}
+
+/// 上限の入力（1〜cap）
 fn apply_limit(text: &str, cap: usize, target: &mut usize) {
-    let v = atoi(text.as_bytes());
-    if (1..=cap as i64).contains(&v) {
-        *target = v as usize;
-    }
+    apply_in_range(text, 1..=cap as i64, target);
 }
 
 /// 現在の現地時刻（表示例のプレビュー用）

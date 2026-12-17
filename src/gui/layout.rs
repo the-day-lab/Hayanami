@@ -85,7 +85,6 @@ impl Layout {
             }
             let s = &g.state;
             put("height", &s.height_ratio.to_string());
-            put("visible", flag(s.visible));
             put("overlay", flag(s.overlay));
             put("overlay_to", &s.overlay_to.to_string());
             put("side", &s.column.to_string());
@@ -200,7 +199,6 @@ impl Layout {
                                 .filter(|v: &f64| v.is_finite() && *v > 0.0)
                                 .unwrap_or(1.0);
                         }
-                        "visible" => s.visible = on,
                         "overlay" => s.overlay = on,
                         "overlay_to" => s.overlay_to = number().unwrap_or(0).min(MAX_GRAPHS - 1),
                         "side" => s.column = number().unwrap_or(0).min(MAX_GRAPHS - 1),

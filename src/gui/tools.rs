@@ -446,7 +446,7 @@ impl App {
                     .map(|end| (start, end))
             };
             let Some(range) = range else { continue };
-            done.push((st.view_owner(gi), range));
+            done.push((gi, range));
         }
         for &(gi, (a, b)) in &done {
             if self.sync_time {
@@ -620,9 +620,8 @@ impl App {
             if rows != (ts < 0.0) || (a..=b).contains(&ts) {
                 continue;
             }
-            let owner = st.view_owner(gi);
             let half = (b - a) / 2.0;
-            self.graphs[owner].set_view(ts - half, ts + half);
+            self.graphs[gi].set_view(ts - half, ts + half);
         }
     }
 }

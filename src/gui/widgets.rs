@@ -72,9 +72,8 @@ pub fn column_combo(
                 ui.data_mut(|d| d.insert_temp(opened_id, true));
             }
             ui.data_mut(|d| d.insert_temp(filter_id, filter.clone()));
-            let lower = filter.to_ascii_lowercase();
             ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                if lower.is_empty()
+                if filter.trim().is_empty()
                     && ui
                         .selectable_label(sel.is_none(), tr!("(未選択)", "(none)"))
                         .clicked()
@@ -84,7 +83,7 @@ pub fn column_combo(
                 }
                 if let Some(names) = names {
                     for (i, n) in names.iter().enumerate() {
-                        if !lower.is_empty() && !n.to_ascii_lowercase().contains(&lower) {
+                        if !super::column_list::name_matches(n, &filter) {
                             continue;
                         }
                         if ui.selectable_label(*sel == Some(i), n).clicked() {

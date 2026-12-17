@@ -92,7 +92,7 @@ impl App {
     /// 表示中のグラフの番号
     fn visible_graphs(&self) -> Vec<usize> {
         (0..self.graph_count)
-            .filter(|&i| self.graphs[i].is_visible(i))
+            .filter(|&i| self.graphs[i].is_frame(i))
             .collect()
     }
 
@@ -123,7 +123,7 @@ impl App {
         let col = column_at(a, p.x, n);
         let (l, r) = column_x_range(a.width(), col, n);
         if p.x >= a.left() + r - (r - l) * NEW_COLUMN_ZONE
-            && (!self.graphs[from].is_visible(from)
+            && (!self.graphs[from].is_frame(from)
                 || !alone_beside(&self.graphs[..self.graph_count], from, col + 1))
         {
             DropColumn::New(col + 1)
@@ -175,7 +175,7 @@ impl App {
             return;
         }
         let count = self.graph_count;
-        if !self.graphs[from].is_visible(from) {
+        if !self.graphs[from].is_frame(from) {
             self.drop_split(from, p);
             return;
         }
@@ -260,7 +260,7 @@ impl App {
             }
             DropColumn::New(at) => {
                 let g = &mut self.graphs[from];
-                (g.overlay, g.visible, g.column) = (false, true, target_column);
+                (g.overlay, g.column) = (false, target_column);
                 if let Some(moved) = place_in_new_column(&mut self.graphs[..count], from, at) {
                     self.after_move(&moved);
                 }
@@ -284,11 +284,7 @@ impl App {
         if self.ghost.as_ref().is_none_or(|g| g.0 != from) {
             // 重ねて隠れているグラフには行がないので、重ね先の大きさを使う
             let g = &self.graphs[from];
-            let row = self.row_of(if g.is_visible(from) {
-                from
-            } else {
-                g.overlay_to
-            });
+            let row = self.row_of(if g.is_frame(from) { from } else { g.overlay_to });
             let size = egui::vec2(row.width().min(360.0), row.height().clamp(80.0, 220.0));
             let rect = Rect::from_min_size(Pos2::ZERO, size);
             let mut caches = std::mem::take(&mut self.draw_caches);
@@ -371,7 +367,6 @@ impl App {
 
     /// 指定位置（グラフ幅に対する割合）を中心に factor 倍ズームする
     fn apply_zoom(&mut self, zoom_gi: usize, ratio: f64, factor: f64) {
-        let zoom_gi = self.draw_state().view_owner(zoom_gi);
         // XY 表示の上では、時刻の拡大・移動をしない
         if self.draw_state().xy(zoom_gi).is_some() {
             return;
@@ -505,7 +500,6 @@ impl App {
                     // マウスの左ドラッグと同じ向き（←キー＝波形が左へ）
                     let dir = if key == Key::ArrowLeft { 1.0 } else { -1.0 };
                     let (tgi, _) = self.target_from_mouse();
-                    let tgi = self.draw_state().view_owner(tgi);
                     if self.draw_state().xy(tgi).is_some() {
                         continue;
                     }
@@ -1242,7 +1236,7 @@ impl App {
                 let start = (0..self.graph_count)
                     .map(|gi| st.range_with_fallback(gi))
                     .collect();
-                let gi = st.view_owner(self.graph_at(p));
+                let gi = self.graph_at(p);
                 if st.xy(gi).is_none() {
                     self.drag = Some(PanDrag {
                         start_x: p.x,
