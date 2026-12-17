@@ -188,6 +188,10 @@ impl App {
         if let Some(to) = self.merge_target(from, p) {
             if merge_graph(&mut self.graphs[..count], from, to) {
                 compact_columns(&mut self.graphs[..count]);
+                // 選んでいたグラフを重ねたら、重ね先を選ぶ
+                if self.selected == Some(from) {
+                    self.selected = Some(to);
+                }
             }
             return;
         }
@@ -211,11 +215,16 @@ impl App {
     /// 並べ替えのあとの後始末
     fn after_move(&mut self, moved: &[usize]) {
         compact_columns(&mut self.graphs[..self.graph_count]);
-        // 差分の指定は移動先のグラフを追う
+        // 差分の指定と選んでいるグラフは移動先のグラフを追う
         for d in [&mut self.diff_a, &mut self.diff_b] {
             if let Some(&n) = moved.get(*d) {
                 *d = n;
             }
+        }
+        if let Some(s) = &mut self.selected
+            && let Some(&n) = moved.get(*s)
+        {
+            *s = n;
         }
     }
 
@@ -890,21 +899,18 @@ impl App {
 
         // --- 本体（変化がなければキャッシュを使う） ---
         let key = format!(
-            "{area:?}{ppp}{:?}{:?}{:?}{:?}{}{}{}{}{}{}{}{}{}{}{}{:?}",
+            "{area:?}{ppp}{:?}{:?}{:?}{}{}{}{}{}{}{}{}{}{:?}",
             self.sources
                 .iter()
                 .map(|s| (s.id, s.data.is_some()))
                 .collect::<Vec<_>>(),
             &self.graphs[..self.graph_count],
             self.settings,
-            self.overlay_mode,
             self.graph_count,
             self.outlier_sigma,
             self.diff_enabled,
             self.diff_a,
             self.diff_b,
-            self.grid_x,
-            self.grid_y,
             self.sync_time,
             self.sync_timescale,
             super::theme::is_dark(),

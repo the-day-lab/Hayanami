@@ -243,6 +243,11 @@ pub struct GraphState {
     pub log_y: bool,
     /// 線の色の番号。並べ替えてもグラフと一緒に移動する
     pub color: usize,
+    /// X 軸・Y 軸の目盛り線の本数（GRID_AUTO は自動）。重ねた線は重ね先の値で描く
+    pub grid_x: usize,
+    pub grid_y: usize,
+    /// 重ねた線のスケール。重ね先のグラフの値をグループ全体に使う
+    pub overlay_mode: OverlayMode,
     // 入力欄の文字列（値は使うときに解釈する）
     pub th_upper_text: String,
     pub th_lower_text: String,
@@ -268,6 +273,9 @@ impl Default for GraphState {
             outlier: false,
             log_y: false,
             color: 0,
+            grid_x: GRID_AUTO,
+            grid_y: GRID_AUTO,
+            overlay_mode: OverlayMode::Absolute,
             th_upper_text: String::new(),
             th_lower_text: String::new(),
             movavg_text: String::new(),
@@ -334,6 +342,142 @@ impl GraphState {
     pub fn is_visible(&self, gi: usize) -> bool {
         gi == 0 || self.visible
     }
+
+    /// 自分の枠を持つグラフか（他のグラフへ重ねて隠れていない）
+    pub fn is_frame(&self, gi: usize) -> bool {
+        gi == 0 || !self.overlay
+    }
+
+    /// 枠に付く設定（表示範囲・高さ・列・目盛り・重複スケール）を other から写す。
+    /// 重ね先の線を外して、重ねていた線が枠を引き継ぐときに使う
+    fn take_frame_of(&mut self, other: &GraphState) {
+        self.view_min = other.view_min;
+        self.view_max = other.view_max;
+        self.height_ratio = other.height_ratio;
+        self.column = other.column;
+        self.grid_x = other.grid_x;
+        self.grid_y = other.grid_y;
+        self.overlay_mode = other.overlay_mode;
+        (self.visible, self.overlay) = (true, false);
+    }
+}
+
+/// グラフの数は置いた線の数で決まる（新しい画面）。
+/// graphs[..count] が使っているグラフで、その後ろは空き（色の番号だけを持つ）
+///
+/// 線（ソース src の列 col）を末尾の空きに置き、その番号を返す。空きがなければ None。
+/// 重ねる・間に入れるときは、続けて merge_graph や place_graph で動かす
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "新GUI の段階 2〜4 で画面からつなぐ")
+)]
+pub fn append_graph(
+    graphs: &mut [GraphState],
+    count: &mut usize,
+    src: usize,
+    col: usize,
+) -> Option<usize> {
+    let gi = *count;
+    let slot = graphs.get_mut(gi)?;
+    *slot = GraphState {
+        src: Some(src),
+        col: Some(col),
+        color: slot.color,
+        // 新しいグラフは左の列の末尾。右の列だけのときも先頭の列に置く
+        column: 0,
+        ..GraphState::default()
+    };
+    *count += 1;
+    Some(gi)
+}
+
+/// グラフ gi の線を外し、後ろのグラフを詰める。戻り値は「元の番号 → 新しい番号」（外した線は None）。
+///
+/// - 外した線の枠へ重ねていた線があれば、最初の 1 本がその枠（位置・設定）を引き継ぎ、残りはそこへ重ね直す
+/// - 先頭のグラフは常に自分の枠を持つ。先頭が空いたら、左の列で次に来る枠を先頭へ出す
+/// - 外した線の色は空きへ回し、色が重ならないようにする
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "新GUI の段階 2〜4 で画面からつなぐ")
+)]
+pub fn remove_graph(
+    graphs: &mut [GraphState],
+    count: &mut usize,
+    gi: usize,
+) -> Option<Vec<Option<usize>>> {
+    let n = *count;
+    if gi >= n || n > graphs.len() {
+        return None;
+    }
+    let mut map: Vec<Option<usize>> = (0..n).map(Some).collect();
+    map[gi] = None;
+    let removed_color = graphs[gi].color;
+    // 枠を引き継ぐ線（外した線へ重ねていた最初の線）
+    let heir = graphs[gi]
+        .is_frame(gi)
+        .then(|| (0..n).find(|&i| i != gi && !graphs[i].is_frame(i) && graphs[i].overlay_to == gi))
+        .flatten();
+    // 消す枠の番号。引き継ぐ線があれば、その線を gi の位置へ移して、元の位置を消す
+    let hole = match heir {
+        Some(h) => {
+            let frame = graphs[gi].clone();
+            graphs[gi] = graphs[h].clone();
+            graphs[gi].take_frame_of(&frame);
+            map[h] = Some(gi);
+            h
+        }
+        None => gi,
+    };
+    // hole を詰める
+    graphs[hole..n].rotate_left(1);
+    for m in map.iter_mut().flatten() {
+        if *m > hole {
+            *m -= 1;
+        }
+    }
+    let last = n - 1;
+    graphs[last] = GraphState {
+        color: removed_color,
+        ..GraphState::default()
+    };
+    *count = last;
+    // 重ね先の番号を付け替える（gi の枠を引き継いだ線は gi のまま）
+    for g in graphs[..last].iter_mut() {
+        g.overlay_to = if g.overlay_to == gi && heir.is_some() {
+            gi
+        } else {
+            map.get(g.overlay_to).copied().flatten().unwrap_or(0)
+        };
+    }
+    if last > 0 && graphs[0].overlay {
+        // 先頭が重ねた線になった：左の列の最初の枠を先頭へ出す
+        let left = graphs[..last]
+            .iter()
+            .filter(|g| !g.overlay)
+            .map(|g| g.column)
+            .min();
+        let first = (0..last).find(|&i| !graphs[i].overlay && Some(graphs[i].column) == left);
+        if let Some(f) = first {
+            graphs[..=f].rotate_right(1);
+            let shift = |k: usize| match k.cmp(&f) {
+                std::cmp::Ordering::Less => k + 1,
+                std::cmp::Ordering::Equal => 0,
+                std::cmp::Ordering::Greater => k,
+            };
+            for m in map.iter_mut().flatten() {
+                *m = shift(*m);
+            }
+            for g in graphs[..last].iter_mut() {
+                g.overlay_to = shift(g.overlay_to);
+            }
+        }
+    }
+    if last > 0 {
+        let g = &mut graphs[0];
+        (g.visible, g.overlay) = (true, false);
+        compact_columns(&mut graphs[..last]);
+    }
+    Some(map)
 }
 
 /// 表示中のグラフを並べ替える。from は動かすグラフ、to は表示中のグラフの何番目の前へ入れるか
@@ -786,6 +930,98 @@ mod tests {
         assert_eq!(split_graph(&mut g, 1, 1, 0), None);
         assert_eq!(colors(&g), vec![0, 1, 2]);
         assert!(g[1].visible && !g[1].overlay);
+    }
+
+    /// 線を置いたグラフ n 本（列 = 番号）と空き。ソース 0 の列 i、色 i
+    fn lines(n: usize) -> (Vec<GraphState>, usize) {
+        let mut g = graphs(MAX_GRAPHS);
+        let mut count = 0;
+        for i in 0..n {
+            assert_eq!(append_graph(&mut g, &mut count, 0, i), Some(i));
+        }
+        (g, count)
+    }
+
+    fn cols(g: &[GraphState], count: usize) -> Vec<Option<usize>> {
+        g[..count].iter().map(|g| g.col).collect()
+    }
+
+    #[test]
+    fn graph_count_follows_the_lines() {
+        let (mut g, mut count) = lines(3);
+        assert_eq!(count, 3);
+        assert_eq!(cols(&g, count), vec![Some(0), Some(1), Some(2)]);
+        // 新しいグラフは既定の設定で、空きの色を使う
+        assert_eq!(g[2].color, 2);
+        assert_eq!(
+            (g[2].grid_x, g[2].overlay_mode),
+            (GRID_AUTO, OverlayMode::Absolute)
+        );
+        // 真ん中を外すと詰まり、色は空きへ回る
+        g[1].grid_y = 4;
+        assert_eq!(
+            remove_graph(&mut g, &mut count, 1),
+            Some(vec![Some(0), None, Some(1)])
+        );
+        assert_eq!(count, 2);
+        assert_eq!(cols(&g, count), vec![Some(0), Some(2)]);
+        assert_eq!(g[2].color, 1);
+        assert_eq!(g[2].col, None);
+        // 次に置く線は空いた色を使う
+        assert_eq!(append_graph(&mut g, &mut count, 0, 5), Some(2));
+        assert_eq!((g[2].color, g[2].grid_y), (1, GRID_AUTO));
+        // 全部外すと 0 本
+        for _ in 0..3 {
+            remove_graph(&mut g, &mut count, 0);
+        }
+        assert_eq!(count, 0);
+        assert_eq!(remove_graph(&mut g, &mut count, 0), None);
+        // 空きがなければ置けない
+        let (mut g, mut count) = lines(MAX_GRAPHS);
+        assert_eq!(append_graph(&mut g, &mut count, 0, 0), None);
+    }
+
+    #[test]
+    fn removing_a_frame_hands_it_to_the_first_overlay() {
+        // 0 ／ 1 ← 2, 3 が重なる ／ 4（右の列）
+        let (mut g, mut count) = lines(5);
+        g[1].column = 0;
+        g[4].column = 1;
+        g[1].height_ratio = 2.0;
+        g[1].grid_x = 3;
+        g[1].overlay_mode = OverlayMode::Normalize;
+        assert!(merge_graph(&mut g[..count], 2, 1));
+        assert!(merge_graph(&mut g[..count], 3, 1));
+        let map = remove_graph(&mut g, &mut count, 1).unwrap();
+        assert_eq!(map, vec![Some(0), None, Some(1), Some(2), Some(3)]);
+        // 列 2 の線が 1 番の枠を引き継ぎ、列 3 の線はそこへ重なったまま
+        assert_eq!(cols(&g, count), vec![Some(0), Some(2), Some(3), Some(4)]);
+        assert!(g[1].visible && !g[1].overlay);
+        assert_eq!((g[1].height_ratio, g[1].grid_x), (2.0, 3));
+        assert_eq!(g[1].overlay_mode, OverlayMode::Normalize);
+        assert!(g[2].overlay && g[2].overlay_to == 1);
+        assert_eq!(g[3].column, 1);
+    }
+
+    #[test]
+    fn first_graph_always_has_its_own_frame() {
+        // 0 ／ 2 ← 1 が重なる。0 を外すと、重ねた線ではなく枠の 2 が先頭へ
+        let (mut g, mut count) = lines(3);
+        assert!(merge_graph(&mut g[..count], 1, 2));
+        let map = remove_graph(&mut g, &mut count, 0).unwrap();
+        assert_eq!(map, vec![None, Some(1), Some(0)]);
+        assert_eq!(cols(&g, count), vec![Some(2), Some(1)]);
+        assert!(!g[0].overlay && g[0].visible);
+        assert!(g[1].overlay && g[1].overlay_to == 0);
+        // 先頭が重ね先なら、重ねた線が先頭の枠を引き継ぐ
+        let (mut g, mut count) = lines(3);
+        assert!(merge_graph(&mut g[..count], 2, 0));
+        assert_eq!(
+            remove_graph(&mut g, &mut count, 0),
+            Some(vec![None, Some(1), Some(0)])
+        );
+        assert_eq!(cols(&g, count), vec![Some(2), Some(1)]);
+        assert!(!g[0].overlay && !g[1].overlay);
     }
 
     #[test]

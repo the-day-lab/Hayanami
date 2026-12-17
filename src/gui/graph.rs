@@ -458,15 +458,12 @@ pub struct DrawState<'a> {
     pub graphs: &'a [GraphState],
     pub graph_count: usize,
     pub settings: &'a DisplaySettings,
-    pub overlay_mode: OverlayMode,
     pub outlier_sigma: f64,
     pub diff_enabled: bool,
     pub diff_a: usize,
     pub diff_b: usize,
     pub sync_time: bool,
     pub sync_timescale: bool,
-    pub grid_x: usize,
-    pub grid_y: usize,
     /// 文字の幅を測る画面
     pub ctx: &'a egui::Context,
 }
@@ -520,6 +517,11 @@ impl DrawState<'_> {
             return Some((g.view_min, g.view_max));
         }
         self.axis_data(gi)?.time_span()
+    }
+
+    /// 重ね先 ti のグループの重複スケール（重ね先のグラフが持つ）
+    fn overlay_mode(&self, ti: usize) -> OverlayMode {
+        self.graphs[ti].overlay_mode
     }
 
     /// グラフ gi が重ねている先
@@ -593,7 +595,7 @@ impl DrawState<'_> {
 
     /// 重ねた線の右軸と差分の右軸が両方出るときは、右に目盛りの列をもう 1 つ取る
     fn needs_diff_column(&self) -> bool {
-        self.overlay_mode != OverlayMode::Absolute
+        self.overlay_mode(0) != OverlayMode::Absolute
             && self.diff_pair().is_some()
             && self.overlays_on(0).any(|oi| self.data_col(oi).is_some())
     }
@@ -751,11 +753,12 @@ impl DrawState<'_> {
 
     /// 横の目盛り線の位置。重ねた線と差分の右の目盛りも、同じ線の所に数値を出す
     fn y_fracs(&self, gi: usize, gr: Rect) -> Vec<f64> {
-        let divs = grid_divs(self.grid_y, gr.height(), AUTO_Y_SPACING);
+        let grid_y = self.graphs[gi].grid_y;
+        let divs = grid_divs(grid_y, gr.height(), AUTO_Y_SPACING);
         // 左の目盛りを出さないとき（未選択のグラフへ重ねただけ）は、右の目盛りをきりのいい値にする
         let (lo, hi) = if self.has_left_axis(gi) {
             self.y_range(gi)
-        } else if self.overlay_mode == OverlayMode::Shared {
+        } else if self.overlay_mode(gi) == OverlayMode::Shared {
             self.overlay_scale(gi).unwrap_or_else(|| self.y_range(gi))
         } else {
             (0.0, 100.0)
@@ -763,7 +766,7 @@ impl DrawState<'_> {
         if self.log_axis(gi) {
             return log_fracs(lo, hi, divs);
         }
-        tick_fracs(self.grid_y, lo, hi, divs)
+        tick_fracs(grid_y, lo, hi, divs)
     }
 
     /// グラフ ti へ重ねた線のうち、描く列がある最初のグラフ
@@ -773,12 +776,12 @@ impl DrawState<'_> {
 
     /// グラフ gi に左の目盛りを出すか。自分の線か、左の軸に合わせて重ねた線があるとき
     fn has_left_axis(&self, gi: usize) -> bool {
-        self.data_col(gi).is_some() || self.overlay_mode == OverlayMode::Absolute
+        self.data_col(gi).is_some() || self.overlay_mode(gi) == OverlayMode::Absolute
     }
 
     /// グラフ ti へ重ねた線に共通の Y 範囲（正規化は線ごとの範囲を使うので None）
     fn overlay_scale(&self, ti: usize) -> Option<(f64, f64)> {
-        match self.overlay_mode {
+        match self.overlay_mode(ti) {
             OverlayMode::Absolute => self.absolute_scale(ti),
             OverlayMode::Shared => {
                 let data = self.overlays_on(ti).filter_map(|oi| self.data_col(oi));
@@ -817,7 +820,7 @@ impl DrawState<'_> {
     fn auto_y_range(&self, gi: usize) -> (f64, f64) {
         let Some((d, c)) = self.data_col(gi) else {
             // 絶対値統一では、重ねた線が左の目盛りを使う
-            if self.overlay_mode == OverlayMode::Absolute
+            if self.overlay_mode(gi) == OverlayMode::Absolute
                 && let Some(r) = self.absolute_scale(gi)
             {
                 return r;
@@ -836,7 +839,7 @@ impl DrawState<'_> {
                 None => (1.0, 10.0),
             };
         }
-        if self.overlay_mode == OverlayMode::Absolute
+        if self.overlay_mode(gi) == OverlayMode::Absolute
             && let Some(r) = self.absolute_scale(gi)
         {
             return r;
@@ -1438,20 +1441,17 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
     }
 
     // X 軸の目盛り線とラベル
+    let grid_x = st.graphs[gi].grid_x;
     // 本数が「自動」なら、時刻の文字が詰まらない間隔にする
     let auto_divs = |fmt: &str| {
         let spacing = (axis_label_w(&format_timestamp_axis(t_max, fmt)) * 1.3).max(AUTO_X_SPACING);
-        grid_divs(st.grid_x, gr.width(), spacing)
+        grid_divs(grid_x, gr.width(), spacing)
     };
     let auto = st.settings.xaxis_format == XAXIS_AUTO;
     let (fmt, x_divs) = if auto {
-        let max_divs = grid_divs(st.grid_x, gr.width(), AUTO_X_SPACING);
+        let max_divs = grid_divs(grid_x, gr.width(), AUTO_X_SPACING);
         // 「自動」の本数はきりのいい時刻に置くので、間隔が 0.5 秒以下の時だけ 1 秒を割る
-        let ms_below = if st.grid_x == GRID_AUTO {
-            500.0
-        } else {
-            1000.0
-        };
+        let ms_below = if grid_x == GRID_AUTO { 500.0 } else { 1000.0 };
         let (fmt, divs) = auto_axis(t_min, t_max, gr.width(), max_divs, ms_below);
         (fmt, divs.min(auto_divs(fmt)))
     } else {
@@ -1473,7 +1473,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         }
         x
     };
-    let timed = (auto && st.grid_x == GRID_AUTO && !is_row_ts(t_min))
+    let timed = (auto && grid_x == GRID_AUTO && !is_row_ts(t_min))
         .then(|| auto_time_labels(t_min, t_max, gr.width()))
         .flatten();
     if let Some((labels, mut date)) = timed {
@@ -1506,7 +1506,7 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             label_at(c, gr.center().x, &s);
         }
         // （位置, 時刻）。「自動」はきりのいい時刻に置き、入らなければ等分にする
-        let nice = if st.grid_x == GRID_AUTO && x_divs > 0 {
+        let nice = if grid_x == GRID_AUTO && x_divs > 0 {
             time_ticks(t_min, t_max, x_divs, label_step_ms(fmt))
         } else {
             Vec::new()
@@ -1687,8 +1687,8 @@ fn draw_xy(
         (lo, hi) = (lo - 1.0, lo + 1.0);
     }
     let gw = gr.width().trunc();
-    let divs = grid_divs(st.grid_x, gr.width(), XY_X_SPACING);
-    for f in tick_fracs(st.grid_x, lo, hi, divs) {
+    let divs = grid_divs(st.graphs[gi].grid_x, gr.width(), XY_X_SPACING);
+    for f in tick_fracs(st.graphs[gi].grid_x, lo, hi, divs) {
         let px = frac_px(gw as i32, f);
         let at = gr.left() + px as f32;
         if px > 0 && px < gw as i32 {
@@ -2092,7 +2092,7 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
     }
     // 全部の線で共通の Y 範囲（正規化は線ごとの範囲を使うので持たない）
     let common = st.overlay_scale(ti);
-    if common.is_none() && st.overlay_mode != OverlayMode::Normalize {
+    if common.is_none() && st.overlay_mode(ti) != OverlayMode::Normalize {
         return;
     }
     for (d, col, a, b, color) in &overlays {
@@ -2113,11 +2113,11 @@ pub fn draw_overlay_series(c: &mut Canvas, rect: Rect, st: &DrawState, ti: usize
             None,
             st.settings.break_gaps,
             // 同じ軸を使う重ね方だけ、重ね先の尺度に合わせる
-            st.overlay_mode == OverlayMode::Absolute && st.graphs[ti].log_y,
+            st.overlay_mode(ti) == OverlayMode::Absolute && st.graphs[ti].log_y,
         );
     }
     // 右軸の目盛り
-    match (st.overlay_mode, common) {
+    match (st.overlay_mode(ti), common) {
         (OverlayMode::Normalize, _) => {
             let gh = gr.height().trunc() as i32;
             for f in st.y_fracs(ti, gr) {
@@ -2841,20 +2841,20 @@ mod tests {
         graphs[1].overlay = true;
         let settings = DisplaySettings::default();
         let width = |mode, diff_enabled| {
+            // 重複スケールは重ね先（グラフ 1）が持つ
+            let mut graphs = graphs.clone();
+            graphs[0].overlay_mode = mode;
             let st = DrawState {
                 sources: &sources,
                 graphs: &graphs,
                 graph_count: 2,
                 settings: &settings,
-                overlay_mode: mode,
                 outlier_sigma: 3.0,
                 diff_enabled,
                 diff_a: 0,
                 diff_b: 1,
                 sync_time: false,
                 sync_timescale: false,
-                grid_x: 4,
-                grid_y: 4,
                 ctx: test_ctx(),
             };
             let row = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 300.0));
@@ -3003,15 +3003,12 @@ mod tests {
             graphs,
             graph_count: graphs.len(),
             settings,
-            overlay_mode: OverlayMode::Absolute,
             outlier_sigma: 1.0,
             diff_enabled: false,
             diff_a: 0,
             diff_b: 1,
             sync_time: false,
             sync_timescale: false,
-            grid_x: 4,
-            grid_y: 3,
             ctx: test_ctx(),
         }
     }

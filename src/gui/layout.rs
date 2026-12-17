@@ -1,7 +1,9 @@
 //! 表示レイアウト（グラフの並びと設定）の保存・読込。
 //! ファイルの場所は利用者が選ぶ。データそのものは入れず、ファイル名と列名で選び直す
 
-use super::state::{GraphState, MAX_GRAPHS, Mark, OverlayMode, Source, add_mark};
+use super::state::{
+    GRID_AUTO, GRID_LINES_MAX, GraphState, MAX_GRAPHS, Mark, OverlayMode, Source, add_mark,
+};
 
 /// 保存するファイルの拡張子
 pub const EXTENSION: &str = "hylayout";
@@ -24,13 +26,10 @@ pub struct LayoutGraph {
 #[derive(Debug, Default)]
 pub struct Layout {
     pub graph_count: usize,
-    pub overlay_mode: OverlayMode,
     pub sync_scale: bool,
     pub sync_timescale: bool,
     pub sync_pan: bool,
     pub sync_time: bool,
-    pub grid_x: usize,
-    pub grid_y: usize,
     pub sigma_text: String,
     pub diff_enabled: bool,
     pub diff_a: usize,
@@ -63,13 +62,10 @@ impl Layout {
         let mut out = vec![HEADER.to_string()];
         let mut put = |k: &str, v: &str| out.push(format!("{k}={v}"));
         put("graph_count", &self.graph_count.to_string());
-        put("overlay_mode", mode_name(self.overlay_mode));
         put("sync_scale", flag(self.sync_scale));
         put("sync_timescale", flag(self.sync_timescale));
         put("sync_pan", flag(self.sync_pan));
         put("sync_time", flag(self.sync_time));
-        put("grid_x", &self.grid_x.to_string());
-        put("grid_y", &self.grid_y.to_string());
         put("sigma", &one_line(&self.sigma_text));
         put("diff", flag(self.diff_enabled));
         put("diff_a", &self.diff_a.to_string());
@@ -95,6 +91,9 @@ impl Layout {
             put("side", &s.column.to_string());
             put("outlier", flag(s.outlier));
             put("color", &s.color.to_string());
+            put("grid_x", &s.grid_x.to_string());
+            put("grid_y", &s.grid_y.to_string());
+            put("overlay_mode", mode_name(s.overlay_mode));
             put("log_y", flag(s.log_y));
             put("xy_line", flag(s.xy_line));
             put("th_upper", &one_line(&s.th_upper_text));
@@ -171,18 +170,10 @@ impl Layout {
                     "graph_count" => {
                         out.graph_count = number().unwrap_or(1).clamp(1, MAX_GRAPHS);
                     }
-                    "overlay_mode" => {
-                        out.overlay_mode = OverlayMode::ALL
-                            .into_iter()
-                            .find(|&m| mode_name(m) == value)
-                            .unwrap_or_default();
-                    }
                     "sync_scale" => out.sync_scale = on,
                     "sync_timescale" => out.sync_timescale = on,
                     "sync_pan" => out.sync_pan = on,
                     "sync_time" => out.sync_time = on,
-                    "grid_x" => out.grid_x = number().unwrap_or(0).min(10),
-                    "grid_y" => out.grid_y = number().unwrap_or(0).min(10),
                     "sigma" => out.sigma_text = value.into(),
                     "diff" => out.diff_enabled = on,
                     "diff_a" => out.diff_a = number().unwrap_or(0).min(MAX_GRAPHS - 1),
@@ -215,6 +206,15 @@ impl Layout {
                         "log_y" => s.log_y = on,
                         "xy_line" => s.xy_line = on,
                         "color" => s.color = number().unwrap_or(0).min(MAX_GRAPHS - 1),
+                        // 目盛りと重複スケールはグラフごと。古いファイル（全体で 1 つ）は既定値のまま
+                        "grid_x" => s.grid_x = number().unwrap_or(GRID_AUTO).min(GRID_LINES_MAX),
+                        "grid_y" => s.grid_y = number().unwrap_or(GRID_AUTO).min(GRID_LINES_MAX),
+                        "overlay_mode" => {
+                            s.overlay_mode = OverlayMode::ALL
+                                .into_iter()
+                                .find(|&m| mode_name(m) == value)
+                                .unwrap_or_default();
+                        }
                         "th_upper" => s.th_upper_text = value.into(),
                         "th_lower" => s.th_lower_text = value.into(),
                         "movavg" => s.movavg_text = value.into(),
@@ -267,14 +267,14 @@ mod tests {
     fn saved_text_reads_back_the_same() {
         let layout = Layout {
             graph_count: 2,
-            overlay_mode: OverlayMode::Normalize,
             sync_time: true,
-            grid_x: 4,
             sigma_text: "2.5".into(),
             diff_b: 1,
             graphs: vec![LayoutGraph {
                 state: GraphState {
                     height_ratio: 1.5,
+                    grid_x: 4,
+                    overlay_mode: OverlayMode::Normalize,
                     th_upper_text: "10".into(),
                     ymin_text: "-1".into(),
                     ..GraphState::default()
@@ -295,6 +295,27 @@ mod tests {
         assert_eq!(back.to_text(), text);
         assert_eq!(back.graphs[0].column.as_deref(), Some("temp [C] "));
         assert!(Layout::parse("DateTime,a\n").is_none());
+    }
+
+    #[test]
+    fn old_files_use_default_grid_and_overlay_scale() {
+        // 目盛りと重複スケールが全体で 1 つだった頃のファイル。グラフごとの値は既定（自動・絶対値統一）
+        let text = "[HayanamiLayout]\r\ngraph_count=2\r\noverlay_mode=shared\r\ngrid_x=4\r\n\
+                    grid_y=3\r\n[graph]\r\ncolumn=a\r\n[graph]\r\ncolumn=b\r\n";
+        let back = Layout::parse(text).unwrap();
+        assert_eq!(back.graphs.len(), 2);
+        for g in &back.graphs {
+            assert_eq!((g.state.grid_x, g.state.grid_y), (GRID_AUTO, GRID_AUTO));
+            assert_eq!(g.state.overlay_mode, OverlayMode::Absolute);
+        }
+        // 新しいファイルはグラフごとに読む（範囲外の本数は上限にする）
+        let text = "[HayanamiLayout]\r\n[graph]\r\ngrid_x=4\r\ngrid_y=99\r\noverlay_mode=normalize\r\n\
+                    [graph]\r\n";
+        let back = Layout::parse(text).unwrap();
+        let s = &back.graphs[0].state;
+        assert_eq!((s.grid_x, s.grid_y), (4, GRID_LINES_MAX));
+        assert_eq!(s.overlay_mode, OverlayMode::Normalize);
+        assert_eq!(back.graphs[1].state.grid_x, GRID_AUTO);
     }
 
     #[test]

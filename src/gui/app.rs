@@ -6,8 +6,8 @@ use super::graph::{DrawCaches, DrawState, column_count};
 use super::import::{ImportEvent, ImportManager};
 use super::layout::{self, Layout, LayoutGraph};
 use super::state::{
-    DisplaySettings, GraphState, MAX_GRAPHS, MAX_SOURCES, Mark, OUTLIER_SIGMA_DEFAULT, OverlayMode,
-    Source, file_stamps, format_elapsed,
+    DisplaySettings, GraphState, MAX_GRAPHS, MAX_SOURCES, Mark, OUTLIER_SIGMA_DEFAULT, Source,
+    file_stamps, format_elapsed,
 };
 use super::subwin::{CaptureTarget, SubKind, SubWindows};
 use super::theme::ThemeMode;
@@ -87,15 +87,14 @@ pub struct App {
     next_source_id: u64,
     pub graphs: Vec<GraphState>,
     pub graph_count: usize,
-    pub overlay_mode: OverlayMode,
+    /// 選んでいるグラフ（枠を持つグラフの番号）。真ん中のパネルの欄はこのグラフに効く
+    pub selected: Option<usize>,
     /// 目印（時刻の順）
     pub marks: Vec<Mark>,
     pub sync_scale: bool,
     pub sync_timescale: bool,
     pub sync_pan: bool,
     pub sync_time: bool,
-    pub grid_x: usize,
-    pub grid_y: usize,
     pub sigma_text: String,
     pub outlier_sigma: f64,
     pub diff_enabled: bool,
@@ -174,18 +173,18 @@ impl App {
             graphs: (0..MAX_GRAPHS)
                 .map(|color| GraphState {
                     color,
+                    grid_x: config.grid_x,
+                    grid_y: config.grid_y,
                     ..GraphState::default()
                 })
                 .collect(),
             graph_count: config.graph_count,
-            overlay_mode: OverlayMode::Absolute,
+            selected: None,
             marks: Vec::new(),
             sync_scale: false,
             sync_timescale: false,
             sync_pan: false,
             sync_time: false,
-            grid_x: config.grid_x,
-            grid_y: config.grid_y,
             sigma_text: format!("{OUTLIER_SIGMA_DEFAULT:.1}"),
             outlier_sigma: OUTLIER_SIGMA_DEFAULT,
             diff_enabled: false,
@@ -263,17 +262,24 @@ impl App {
             graphs: &self.graphs,
             graph_count: self.graph_count,
             settings: &self.settings,
-            overlay_mode: self.overlay_mode,
             outlier_sigma: self.outlier_sigma,
             diff_enabled: self.diff_enabled,
             diff_a: self.diff_a,
             diff_b: self.diff_b,
             sync_time: self.sync_time,
             sync_timescale: self.sync_timescale,
-            grid_x: self.grid_x,
-            grid_y: self.grid_y,
             ctx: &self.ctx,
         }
+    }
+
+    /// 選んでいるグラフ。グラフ数が減った・重ねて枠がなくなったなどで使えないときは None
+    #[expect(
+        dead_code,
+        reason = "新GUI の段階 3〜4 で真ん中のパネルと枠の色から使う"
+    )]
+    pub fn selected_graph(&self) -> Option<usize> {
+        self.selected
+            .filter(|&gi| gi < self.graph_count && self.graphs[gi].is_frame(gi))
     }
 
     /// 表示範囲をリセット（全グラフをデータ全体表示へ）
@@ -914,13 +920,10 @@ impl App {
             marks: self.marks.clone(),
             derived,
             graph_count: self.graph_count,
-            overlay_mode: self.overlay_mode,
             sync_scale: self.sync_scale,
             sync_timescale: self.sync_timescale,
             sync_pan: self.sync_pan,
             sync_time: self.sync_time,
-            grid_x: self.grid_x,
-            grid_y: self.grid_y,
             sigma_text: self.sigma_text.clone(),
             diff_enabled: self.diff_enabled,
             diff_a: self.diff_a,
@@ -932,13 +935,11 @@ impl App {
     /// レイアウトを当てはめる。データが見つからなかったグラフは未選択にする
     fn apply_layout(&mut self, layout: Layout) -> usize {
         self.graph_count = layout.graph_count;
-        self.overlay_mode = layout.overlay_mode;
+        self.selected = None;
         self.sync_scale = layout.sync_scale;
         self.sync_timescale = layout.sync_timescale;
         self.sync_pan = layout.sync_pan;
         self.sync_time = layout.sync_time;
-        self.grid_x = layout.grid_x;
-        self.grid_y = layout.grid_y;
         if let Ok(v) = layout.sigma_text.trim().parse::<f64>()
             && v >= 0.0
         {
@@ -1293,8 +1294,9 @@ impl App {
             language: self.language,
             panel_open: self.panel_open,
             graph_count: self.graph_count,
-            grid_x: self.grid_x,
-            grid_y: self.grid_y,
+            // 目盛りはグラフごと。次の起動の既定には先頭のグラフの値を使う
+            grid_x: self.graphs[0].grid_x,
+            grid_y: self.graphs[0].grid_y,
             window: self.window,
         }
     }

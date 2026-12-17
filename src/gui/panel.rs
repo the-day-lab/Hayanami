@@ -522,7 +522,10 @@ impl App {
                 tip_grid_y,
             );
             y += LBL_H + 2.0;
-            let mut mode = self.overlay_mode;
+            // 値はグラフごとに持つ。この欄は全グラフへ同じ値を入れる（新GUI の段階 3 で選んだグラフ用にする）
+            let mut mode = self.graphs[0].overlay_mode;
+            let mut grid_x = self.graphs[0].grid_x;
+            let mut grid_y = self.graphs[0].grid_y;
             place(ui, at(ov_x, y, ov_w, BTN_H), |ui| {
                 let resp = ComboBox::from_id_salt("overlay_mode")
                     .width(ov_w - 8.0)
@@ -535,10 +538,9 @@ impl App {
                     });
                 hint(resp.response, tip_overlay_scale);
             });
-            self.overlay_mode = mode;
             for (x, w, val, id, tip) in [
-                (gx_x, gx_w, &mut self.grid_x, "grid_x", tip_grid_x),
-                (gy_x, gy_w + 2.0, &mut self.grid_y, "grid_y", tip_grid_y),
+                (gx_x, gx_w, &mut grid_x, "grid_x", tip_grid_x),
+                (gy_x, gy_w + 2.0, &mut grid_y, "grid_y", tip_grid_y),
             ] {
                 place(ui, at(x, y, w, BTN_H), |ui| {
                     let resp = ComboBox::from_id_salt(id)
@@ -556,6 +558,12 @@ impl App {
                         });
                     hint(resp.response, tip);
                 });
+            }
+            let g0 = &self.graphs[0];
+            if (g0.overlay_mode, g0.grid_x, g0.grid_y) != (mode, grid_x, grid_y) {
+                for g in &mut self.graphs {
+                    (g.overlay_mode, g.grid_x, g.grid_y) = (mode, grid_x, grid_y);
+                }
             }
             y += BTN_H + 12.0;
         }
