@@ -53,7 +53,7 @@ fn label(ui: &mut Ui, r: Rect, text: &str, align: Align2, tip: &str) {
     );
 }
 
-fn button(ui: &mut Ui, r: Rect, text: &str, tip: &str) -> bool {
+pub(super) fn button(ui: &mut Ui, r: Rect, text: &str, tip: &str) -> bool {
     hint(ui.put(r, Button::new(text).min_size(r.size())), tip).clicked()
 }
 

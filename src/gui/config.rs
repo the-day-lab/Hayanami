@@ -42,6 +42,7 @@ pub struct Config {
     pub settings: DisplaySettings,
     pub language: LanguageMode,
     pub panel_open: bool,
+    pub list_open: bool,
     pub grid_x: usize,
     pub grid_y: usize,
     /// None は初回（画面の中央に出す）
@@ -54,6 +55,7 @@ impl Default for Config {
             settings: DisplaySettings::default(),
             language: LanguageMode::System,
             panel_open: true,
+            list_open: true,
             grid_x: GRID_AUTO,
             grid_y: GRID_AUTO,
             window: None,
@@ -146,6 +148,7 @@ impl Config {
                 }
                 "break_gaps" => s.break_gaps = flag(v).unwrap_or(s.break_gaps),
                 "panel_open" => c.panel_open = flag(v).unwrap_or(c.panel_open),
+                "list_open" => c.list_open = flag(v).unwrap_or(c.list_open),
                 "grid_x" => c.grid_x = number(v, GRID_AUTO..=GRID_LINES_MAX).unwrap_or(c.grid_x),
                 "grid_y" => c.grid_y = number(v, GRID_AUTO..=GRID_LINES_MAX).unwrap_or(c.grid_y),
                 "window" => window = rect(v),
@@ -183,6 +186,7 @@ impl Config {
             format!("wheel_fine={}", s.wheel_fine),
             format!("break_gaps={}", u8::from(s.break_gaps)),
             format!("panel_open={}", u8::from(self.panel_open)),
+            format!("list_open={}", u8::from(self.list_open)),
             format!("grid_x={}", self.grid_x),
             format!("grid_y={}", self.grid_y),
         ];
@@ -212,6 +216,7 @@ mod tests {
             },
             language: LanguageMode::English,
             panel_open: false,
+            list_open: false,
             grid_x: 3,
             grid_y: GRID_AUTO,
             window: Some(WindowPlace {

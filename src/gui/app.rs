@@ -129,6 +129,8 @@ pub struct App {
     pub graph_area: Rect,
     /// 左の操作パネルを開いているか（閉じると細い操作列だけになる）
     pub panel_open: bool,
+    /// 列一覧を開いているか（閉じると細い帯になる）
+    pub list_open: bool,
     /// 最後に egui へ伝えた画面の明暗の選択
     applied_theme: Option<super::theme::ThemeMode>,
     /// 明暗の切替直後に、描画の保存分を作り直す残りフレーム数
@@ -217,6 +219,7 @@ impl App {
             menu_pos: None,
             graph_area: Rect::NOTHING,
             panel_open: config.panel_open,
+            list_open: config.list_open,
             applied_theme: None,
             theme_settle: 0,
             draw_caches: DrawCaches::default(),
@@ -1300,6 +1303,7 @@ impl App {
             settings: self.settings.clone(),
             language: self.language,
             panel_open: self.panel_open,
+            list_open: self.list_open,
             // 目盛りはグラフごと。次の起動の既定には先頭のグラフの値を使う
             grid_x: self.graphs[0].grid_x,
             grid_y: self.graphs[0].grid_y,
@@ -1498,6 +1502,15 @@ impl App {
                     ui.close();
                     self.panel_open = !self.panel_open;
                 }
+                let label = if self.list_open {
+                    tr!("列一覧を閉じる", "Close column list")
+                } else {
+                    tr!("列一覧を開く", "Open column list")
+                };
+                if ui.button(label).clicked() {
+                    ui.close();
+                    self.list_open = !self.list_open;
+                }
                 if ui.button(tr!("表示設定", "Display Settings")).clicked() {
                     ui.close();
                     self.modal = Some(Modal::display_settings(&self.settings));
@@ -1683,14 +1696,24 @@ impl eframe::App for App {
         if !modal_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) {
             self.panel_open = !self.panel_open;
         }
-        // 列一覧（一番左）。畳んだときの帯は新GUI の段階 5 で作る
-        egui::Panel::left("column_list")
-            .exact_size(super::column_list::LIST_PANEL_W)
-            .resizable(false)
-            .frame(egui::Frame::NONE.fill(super::theme::btnface()))
-            .show(ui, |ui| {
-                ui.add_enabled_ui(!modal_open, |ui| self.column_list_panel(ui));
-            });
+        // 列一覧（一番左）。畳むと [>] と縦書きの「列一覧」だけの細い帯になる
+        if self.list_open {
+            egui::Panel::left("column_list")
+                .exact_size(super::column_list::LIST_PANEL_W)
+                .resizable(false)
+                .frame(egui::Frame::NONE.fill(super::theme::btnface()))
+                .show(ui, |ui| {
+                    ui.add_enabled_ui(!modal_open, |ui| self.column_list_panel(ui));
+                });
+        } else {
+            egui::Panel::left("column_list_strip")
+                .exact_size(super::column_list::LIST_STRIP_W)
+                .resizable(false)
+                .frame(egui::Frame::NONE.fill(super::theme::btnface()))
+                .show(ui, |ui| {
+                    ui.add_enabled_ui(!modal_open, |ui| self.column_list_strip(ui));
+                });
+        }
         if self.panel_open {
             egui::Panel::left("left")
                 .exact_size(super::panel::LEFT_PANEL_W)

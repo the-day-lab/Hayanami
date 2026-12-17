@@ -21,7 +21,7 @@ A Windows app that loads CSV / TSV time series quickly and compares them in up t
 The UI is Japanese when the Windows display language is Japanese, and English otherwise. You can also switch it in "View" → "Language", or pass `--lang=ja` / `--lang=en` at startup (that run only).
 
 ## Saved settings
-On exit the app saves the theme, language, display settings, graph count, grid line counts, side panel state, and window position and size to `Hayanami.ini` next to the exe, and restores them at the next start. Loaded files, column choices, limits and Y ranges are not saved. Delete the file to restore the defaults. In a folder that is not writable, the app runs without saving.
+On exit the app saves the theme, language, display settings, grid line counts, whether the column list and side panel are open, and window position and size to `Hayanami.ini` next to the exe, and restores them at the next start. Loaded files, column choices, limits and Y ranges are not saved. Delete the file to restore the defaults. In a folder that is not writable, the app runs without saving.
 
 ## Adjusting data and tools
 | Goal | How |
@@ -38,6 +38,29 @@ On exit the app saves the theme, language, display settings, graph count, grid l
 | Mark a point of interest | Point at a graph and press M; notes in "Actions" → "Marks" |
 | Rebuild the same screen | "File" → "Save layout" / "Load layout" (`.hylayout`) |
 | See values of very different size | "View" → "Logarithmic Y axis", "dB" in the FFT window |
+
+## Screen layout
+```
++----------+-------------+---------------------------+
+| Columns  | Side panel  | G1 Src1 temp              |
+| [Src v]  | Graph 1     |  ~~~~~~~~~~~~~~~~~~~~~~~  |
+| [filter] | Limit  ALL  +---------------------------+
+| Ov G# .. | Y range ALL | G2 Src1 press  G3 Src2 .. |
+| Ov1 2 .. | ...         |  ~~~~~~~~~~~~~~~~~~~~~~~  |
++----------+-------------+---------------------------+
+```
+
+| Area | Role |
+|---|---|
+| Columns | The column list. Lists the loaded columns; "Source" and "Filter" narrow it |
+| Side panel | Its fields apply to the selected graph only (click a graph to select it; orange frame). "ALL" copies a value to every graph |
+| G1 ... | The graphs. One line each, one graph per line placed (up to 10) |
+
+- Double-click a row of the column list to overlay it onto the selected graph (with none selected: an empty graph, or a new one at the bottom).
+- Drag a row onto a graph: the center overlays it, the top or bottom edge inserts a new graph (Esc cancels).
+- To take a line out, right-click its legend entry or its row in the list and choose "Remove".
+- An overlaid graph has a number such as `Ov1` at its top left (as in the list's "Ov" column).
+- The arrow at the top right folds the column list or the side panel into a narrow strip (Ctrl+B also folds the side panel).
 
 ## Arranging graphs
 With two or more graphs, each has a handle (dots) at its top left. Drag it and drop (Esc cancels):

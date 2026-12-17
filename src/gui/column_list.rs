@@ -12,6 +12,10 @@ use hayanami::tr;
 
 /// 列一覧のパネルの幅
 pub const LIST_PANEL_W: f32 = 260.0;
+/// 列一覧を畳んだときの帯の幅
+pub const LIST_STRIP_W: f32 = 30.0;
+/// 畳むボタンの幅
+const TOGGLE_W: f32 = 26.0;
 
 const ROW_H: f32 = 20.0;
 const PAD: f32 = 8.0;
@@ -239,7 +243,19 @@ impl App {
             Rect::from_min_size(pos2(x, y), vec2(label_w, btn_h)),
             tr!("ソース", "Source"),
         );
-        let combo_w = w - label_w;
+        // 右上：列一覧を畳む
+        if super::panel::button(
+            ui,
+            Rect::from_min_size(pos2(x + w - TOGGLE_W, y), vec2(TOGGLE_W, btn_h)),
+            "◀",
+            tr!(
+                "列一覧を畳んでグラフを広く表示",
+                "Fold the column list to widen the graphs"
+            ),
+        ) {
+            self.list_open = false;
+        }
+        let combo_w = w - label_w - TOGGLE_W - 4.0;
         let all = tr!("すべて", "All");
         match loaded.as_slice() {
             [] => text_at(ui, row(y, combo_w), tr!("（なし）", "(none)")),
@@ -516,6 +532,28 @@ impl App {
                     "ソースや列名の絞り込みで一覧に出ていない、グラフに表示中の列の数",
                     "Columns shown in graphs but hidden by the source or name filter"
                 ));
+        }
+    }
+
+    /// 列一覧を畳んだときの細い帯（開くボタンと縦書きの「列一覧」）
+    pub fn column_list_strip(&mut self, ui: &mut Ui) {
+        let full = ui.max_rect();
+        ui.painter().rect_filled(full, 0.0, theme::btnface());
+        let btn = Rect::from_min_size(full.min + vec2(2.0, PAD), vec2(LIST_STRIP_W - 4.0, 24.0));
+        if super::panel::button(ui, btn, "▶", tr!("列一覧を開く", "Open the column list")) {
+            self.list_open = true;
+        }
+        // 1 文字ずつ縦に並べる
+        let mut y = btn.bottom() + 12.0;
+        for ch in tr!("列一覧", "Columns").chars() {
+            ui.painter().text(
+                pos2(full.center().x, y),
+                Align2::CENTER_TOP,
+                ch,
+                ui_font(),
+                theme::text(),
+            );
+            y += 16.0;
         }
     }
 }

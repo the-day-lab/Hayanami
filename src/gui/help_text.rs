@@ -29,53 +29,80 @@ const USAGE_JA: &str = concat!(
     "  （詳細は「特徴」タブの【対応ファイル形式】を参照してください）\n",
     "\n",
     "【2. グラフの操作】\n",
-    "・左パネルの項目やボタンにマウスを乗せると、短い説明が出ます。\n",
-    "・「グラフの数」コンボで 1〜10 のグラフを縦に並べて表示できます。\n",
-    "・各グラフのソースコンボ・データコンボで、表示するファイルと列を選択してください。\n",
-    "・「X軸目盛」「Y軸目盛」コンボで、\n",
-    "  グラフに表示する点線グリッドの本数をそれぞれ「自動」か 1〜10 で変更できます。\n",
+    "・画面は左から「列一覧」「操作パネル」「グラフ」の順に並びます。\n",
+    "  パネルの項目やボタンにマウスを乗せると、短い説明が出ます。\n",
+    "・グラフ 1 つに線 1 本を描きます。グラフは最大 10 個で、置いた線の数だけ縦に並びます。\n",
+    "\n",
+    "◆ 列一覧（いちばん左）\n",
+    "・読み込んだデータの列が表で並びます。「ソース」で 1 つのデータだけに絞れます\n",
+    "  （「すべて」で全部）。「絞り込み」に文字を入れると、その文字を含む列だけを出します。\n",
+    "・表の「重複」は重ねたグループの番号（重1 など）、「表示」は描いているグラフの番号です。\n",
+    "  絞り込みで隠れた列を描いているときは、表の下に「一覧の外で表示中：N 列」と出ます。\n",
+    "・行をダブルクリックすると、選んでいるグラフへ重ねて置きます。グラフを選んでいなければ\n",
+    "  空のグラフに、空のグラフがなければいちばん下に新しいグラフを作って置きます。\n",
+    "・行をグラフ領域へドラッグすると、離した場所に置けます。\n",
+    "　－ グラフの中央（青い枠）：そのグラフへ重ねます（空のグラフならそこに置きます）。\n",
+    "　－ グラフの上下の端（青い線）：その位置に新しいグラフを差し込みます。\n",
+    "  ドラッグ中に Esc を押すと取りやめます。\n",
+    "・行を右クリックすると「グラフに置く」と「グラフN から外す」が選べます。\n",
+    "・右上の「◀」で列一覧を畳むと、「▶」と縦書きの「列一覧」だけの細い帯になります\n",
+    "  （メニュー「表示 → 列一覧を閉じる／開く」でも同じ）。\n",
+    "\n",
+    "◆ グラフを選ぶ\n",
+    "・グラフをクリックすると橙色の枠が付き、そのグラフが選ばれます（Esc で解除）。\n",
+    "  操作パネルの見出しに「グラフN の設定」と列名が出て、パネルの入力欄は\n",
+    "  選んでいるグラフだけに効きます。\n",
+    "・各欄の右の「ALL」で、その値を全部のグラフに写します。「クリア」で全部のグラフの\n",
+    "  入力を消します。\n",
+    "\n",
+    "◆ 操作パネルの入力欄（選んでいるグラフに効く）\n",
+    "・「しきい値」は上限・下限の2つに分かれており、それぞれ独立して数値を入力できます。\n",
+    "  上限を超えた区間・下限を下回った区間はどちらも赤色で強調表示され、赤い点線の\n",
+    "  水平線（しきい値ライン）も表示されます。両方入力すると「値の範囲（バンド）」からの\n",
+    "  逸脱を検知できます（空欄に戻すとそれぞれ解除されます）。\n",
+    "・しきい値を設定したグラフでは、「＜超過」「超過＞」ボタン（またはグラフクリック後に\n",
+    "  Ctrl+←→キー）で、画面外にある超過区間へ表示位置をジャンプできます。対象は\n",
+    "  マウスが乗っているグラフ、なければ選んでいるグラフです。\n",
+    "・「Y軸範囲」（最大・最小）に数値を入力すると、そのグラフのY軸の上端・下端が\n",
+    "  指定した値に固定されます。片方だけでも有効で、空欄の側は自動調整のままです\n",
+    "  （指定した値が自動の範囲の外にあるときは、自動の範囲と同じ幅で表示します）。\n",
+    "  重ね合わせ表示中でも、自動調整より指定した値が優先されます。\n",
+    "・Y軸の範囲より外の値は描きません（線は上端・下端で切れます）。\n",
+    "・「移動平均」に区間数（2以上の整数）を入力すると、その区間幅で計算した\n",
+    "  移動平均線が黒い線として重ねて表示されます（空欄に戻すと解除されます）。\n",
+    "・「X軸目盛」「Y軸目盛」で、点線グリッドの本数を「自動」か 1〜10 で変更できます。\n",
     "  「自動」はグラフの大きさに合わせて本数を決め、きりのいい値（90、95、100 など）や\n",
     "  時刻（10分ごとなど）の位置に線を引きます。数字を選ぶと、軸を等分します。\n",
-    "・グラフ2以降には「表示」チェックボックスがあり、外すとそのグラフを非表示にできます\n",
-    "  （空いた分は他のグラフの表示に使われます）。\n",
-    "・グラフ2以降には「重ねる」チェックボックスがあり、ONにするとその波形をグラフ1の中に\n",
-    "  重ねて表示できます。重ねたときの縮尺は「重ね表示スケール」コンボで選べます。\n",
-    "　－ 絶対値統一：グラフ1と同じ軸目盛りのままそのまま重ねます。\n",
-    "　－ 実数値共有：投影した波形だけ右側に専用の軸目盛りを表示します。\n",
+    "・「重複スケール」で、重ねた線の縮尺を選べます（重ねたグループごとに持ちます）。\n",
+    "　－ 絶対値統一（元の線と同じ軸）：元の線と同じ軸目盛りのまま重ねます。\n",
+    "　－ 実数値共有：重ねた線だけ右側に専用の軸目盛りを表示します。\n",
     "　－ 正規化：各波形を0〜100%の範囲に変換して重ね、形の変化だけを比較できます。\n",
-    "・重ねたグラフの上には、重なっている線の名前が線と同じ色の印つきで並びます。\n",
+    "\n",
+    "◆ 凡例・重ね\n",
+    "・グラフの上には線の名前が「G1 ソース1 列名」の形で、線と同じ色の印つきで並びます。\n",
     "  グラフの色を単色にしていても、重ねた線は見分けられるように別の色になります。\n",
-    "  名前が省略されているときは、見出しにマウスを乗せると全文を表示します。\n",
+    "  名前が省略されているときは、マウスを乗せると全文（ファイル名つき）を表示します。\n",
+    "・重ねたグラフの左上には「重1」のようにグループの番号が付きます（列一覧の「重複」と同じ番号）。\n",
+    "・凡例を右クリックすると「… を外す」で、その線をグラフから外せます。外した線に\n",
+    "  重ねていた線があれば、そのうち最初の線がグラフを引き継ぎます。\n",
+    "  線を全部外すと、空のグラフが 1 つ残ります。\n",
+    "\n",
+    "◆ 並べ替え・高さ・列\n",
     "・グラフとグラフの境目（区切り線）を左ドラッグすると、上下のグラフの高さ配分を\n",
-    "  自由に変更できます。「グラフ高さリセット」ボタンで均等な配分に戻せます。\n",
+    "  自由に変更できます。「グラフ高さリセット」で選んでいるグラフを、「ALL」で全部を\n",
+    "  均等な配分に戻せます。\n",
     "・グラフ左上のつまみ（点が並んだ印）を上下にドラッグすると、グラフの順番を\n",
     "  入れ替えられます。行の中央（青い枠が出る位置）に落とすと、そのグラフへ重ねて\n",
-    "  1つにまとめられます。まとめたグラフは「重」を外すと元の行に戻ります（Escで取り消し）。\n",
-    "  重ね先の見出し（G2 など）をドラッグして境目や列の右端で離すと、好きな位置へ\n",
+    "  1つにまとめられます（Escで取り消し）。\n",
+    "  重ねた線の凡例（G2 など）をドラッグして境目や列の右端で離すと、好きな位置へ\n",
     "  分けて戻せます。別のグラフの中央で離すと、重ね先が移ります。\n",
     "  列の右端（青い帯が出る位置）に落とすと、そのグラフがすぐ右の新しい列に移ります。\n",
     "  列と列の間にも入れられます（列は最大10。空いた列は詰まります）。メニュー\n",
     "  「表示 → 1列に戻す」で、すべてのグラフを1列にまとめられます。\n",
     "・よく使う操作は、メニューの「操作」と「表示」からも実行できます。\n",
-    "・左パネル右上の「◀」（または Ctrl+B）で操作パネルを閉じると、グラフが広く表示され、\n",
-    "  左端に細い操作列（縮尺・高さのリセット、散布図などの別窓、BMP保存、コピー）だけが残ります。\n",
-    "  「▶」（または Ctrl+B）で元に戻ります。\n",
-    "・各グラフの「しきい値」欄は下限・上限の2つに分かれており、それぞれ独立して\n",
-    "  数値を入力できます。上限を超えた区間・下限を下回った区間はどちらも赤色で\n",
-    "  強調表示され、赤い点線の水平線（しきい値ライン）も表示されます。両方入力すると\n",
-    "  「値の範囲（バンド）」からの逸脱を検知できます（空欄に戻すとそれぞれ解除されます）。\n",
-    "・しきい値を設定したグラフでは、「＜前の超過区間」「次の超過区間＞」ボタン\n",
-    "  （またはグラフクリック後にCtrl+←→キー）で、画面外にある超過区間へ表示位置を\n",
-    "  ジャンプできます。操作対象グラフはマウスが乗っているグラフ（キーボード操作は\n",
-    "  ←→キー単体のパンと同じ判定方法）になります。\n",
-    "・各グラフの「移動平均」欄に区間数（2以上の整数）を入力すると、その区間幅で\n",
-    "  計算した移動平均線が黒い線として重ねて表示されます（空欄に戻すと解除されます）。\n",
-    "・各グラフの「Y範囲」欄（左が最大値、右が最小値）に数値を入力すると、\n",
-    "  そのグラフのY軸の上端・下端が指定した値に固定されます。片方だけでも有効で、\n",
-    "  空欄の側は自動調整のままです（指定した値が自動の範囲の外にあるときは、\n",
-    "  自動の範囲と同じ幅で表示します）。重ね合わせ表示中でも、自動調整より\n",
-    "  指定した値が優先されます。\n",
-    "・Y軸の範囲より外の値は描きません（線は上端・下端で切れます）。\n",
+    "・操作パネル右上の「◀」（または Ctrl+B）で操作パネルを閉じると、グラフが広く表示され、\n",
+    "  細い操作列（縮尺・高さのリセット、散布図などの別窓、BMP保存、コピー）だけが残ります。\n",
+    "  「▶」（または Ctrl+B）で元に戻ります。列一覧と両方畳むと、細い帯が 2 本並びます。\n",
     "\n",
     "【3. ズーム・パン】\n",
     "・マウスホイール: グラフをカーソル位置を中心にズームイン／アウト\n",
@@ -84,7 +111,8 @@ const USAGE_JA: &str = concat!(
     "・「時間スケール同期」: チェックした瞬間、一番上のグラフの表示幅（1目盛りあたりの時間）に他の全グラフが自動で揃います（各グラフの中心時刻はそのまま）。以降もいずれかのグラフをズームすると、そのスパンが全グラフにコピーされ続けます。開始日時がファイルごとに大きく異なるデータ同士でも、目盛り間隔を揃えて波形の形を比較したい場合に使用してください。有効な間は「横軸ズーム同期」は使用できません。\n",
     "・「パン同期」: 有効時、1つのグラフをドラッグすると全グラフが同じ移動量で連動します。\n",
     "・「日時同期」: チェックした瞬間、一番上のグラフの日時範囲に他の全グラフが自動で揃います。以降もいずれかのグラフをズーム・パンすると、その絶対的な日時範囲が全グラフにそのままコピーされます。開始日時がファイルごとに大きく異なるデータ同士を、同じ日時で揃えて見たい場合に使用してください。有効な間は「横軸ズーム同期」「時間スケール同期」「パン同期」は使用できません。元に戻すには「スケールリセット」ボタンを使用してください。\n",
-    "・「スケールリセット」ボタン: 全グラフの表示範囲をデータ全体に戻します。\n",
+    "・「スケールリセット」ボタン: 選んでいるグラフの表示範囲をデータ全体に戻します。\n",
+    "  右の「ALL」で全グラフを戻します。\n",
     "・グラフ上を一度クリックすると、キーボードでも操作できるようになります。\n",
     "  ←→キー: 左右にスクロール（パン） / +－キー: ズームイン・アウト\n",
     "  （Shift併用で細かい刻み幅） / Homeキー: スケールリセットと同じく全体表示に戻す\n",
@@ -206,8 +234,8 @@ const USAGE_JA: &str = concat!(
     "\n",
     "【11. ファイル保存】\n",
     "・メニュー「ファイル → BMP形式で保存」でグラフエリアをBMPとして保存できます。\n",
-    "  「PNG形式で保存」や「PNG保存」ボタンでは、PNGで保存できます（BMPより小さい）。\n",
-    "・左パネル「表示設定」ボタンの下にある「BMP保存」ボタンでも同様に保存できます。\n",
+    "  「PNG形式で保存」や「PNG」ボタンでは、PNGで保存できます（BMPより小さい）。\n",
+    "・操作パネルの「BMP」ボタンでも同様に保存できます。\n",
     "・メニュー「ファイル → PDF形式で保存」でグラフエリアをPDF（画像埋め込みの\n",
     "  単一ページ）として保存できます。\n",
     "・「クリップボード転送」ボタンを押すと、グラフ画像をそのままクリップボードへ\n",
@@ -221,7 +249,7 @@ const USAGE_JA: &str = concat!(
     "　　絞り込んで出力します。\n",
     "　－ 表示中グラフのみ：今画面に表示している各グラフ（最大10個）だけを、\n",
     "　　それぞれの表示中X軸範囲で絞り込んで出力します。\n",
-    "・左パネル最下段の「CSV(表示グラフ)」「TSV(表示グラフ)」ボタンでも、上記の\n",
+    "・操作パネルの「CSV」「TSV」ボタンでも、上記の\n",
     "  「表示中グラフのみ」と同じ内容をワンクリックで保存できます。\n",
     "・1列目が時刻、2列目以降が各ソース（またはグラフ）の値です。同じ時刻の\n",
     "  データがあれば同じ行にまとめ、無い場合はその欄を空欄にします。\n",
@@ -301,8 +329,10 @@ const FEATURES_JA: &str = concat!(
     "・データをCSV／TSV形式で書き出せます（すべて保存／表示中の時間軸区間ですべて／\n",
     "  表示中グラフのみ、の3種類から選択可能）。\n",
     "・グラフの目盛り線（点線グリッド）の本数をX軸／Y軸それぞれ「自動」か1〜10で変更できます。\n",
-    "・グラフ2以降は個別に表示／非表示を切り替えたり、グラフ1へ重ねて投影表示\n",
-    "  （絶対値統一／実数値共有／正規化の3モード）することができます。\n",
+    "・左の列一覧から、ダブルクリックかドラッグで列をグラフに置けます。ほかのグラフへ\n",
+    "  重ねて表示（絶対値統一／実数値共有／正規化の3モード）することもできます。\n",
+    "・グラフをクリックして選ぶと、しきい値などの入力欄がそのグラフだけに効きます\n",
+    "  （「ALL」で全グラフへ写せます）。\n",
     "・グラフ間の境界線をドラッグして、各グラフの高さ配分を自由に調整できます\n",
     "  （「グラフ高さリセット」ボタンで均等な配分に戻せます）。\n",
     "・グラフごとに上限／下限のしきい値を独立して設定し、超過区間の色分けとしきい値\n",
@@ -331,7 +361,7 @@ const FEATURES_JA: &str = concat!(
     "・ステータスバーで読み込みの進捗状況（件数・経過時間・完了時刻）を確認できます。\n",
     "・高DPI（拡大表示）環境に対応し、モニターごとにDPI設定が異なる環境でも自動調整されます。\n",
     "・実行ファイル単体（ダブルクリック）で起動できます。終了時に、テーマ・言語・表示設定・\n",
-    "  グラフの数・窓の位置などを、同じフォルダの Hayanami.ini に保存します\n",
+    "  パネルの開閉・窓の位置などを、同じフォルダの Hayanami.ini に保存します\n",
     "  （削除すると初期設定に戻ります）。\n",
     "\n",
     "【対応ファイル形式】\n",
@@ -377,50 +407,75 @@ const USAGE_EN: &str = r#"
   (see "Supported file formats" on the Features tab)
 
 [2. Working with graphs]
-- Hover over items and buttons in the side panel to see a short description.
-- The "Graphs" box stacks 1 to 10 graphs vertically.
-- Choose the file and column of each graph with its Source and Data boxes.
-- The "X grid" and "Y grid" boxes set the number of dotted grid lines, "Auto" or 1-10.
+- From the left: the column list, the side panel and the graphs.
+  Hover over items and buttons in the panels to see a short description.
+- Each graph draws one line. Up to 10 graphs are stacked, one per line you place.
+
+* Column list (far left)
+- Lists the columns of the loaded data. "Source" limits it to one data set ("All" for all).
+  Type in "Filter" to show only columns whose names contain the text.
+- "Ov" shows the overlay group (Ov1 ...), "G#" the graph numbers drawing the column.
+  Columns shown in graphs but hidden by the filters are counted below the list.
+- Double-click a row to overlay the column onto the selected graph. With no graph
+  selected it goes into an empty graph, or else into a new graph at the bottom.
+- Drag a row onto the graph area and drop it:
+  * At the center of a graph (blue frame): overlays it there (or fills an empty graph).
+  * At the top or bottom edge of a graph (blue line): inserts a new graph there.
+  Esc cancels the drag.
+- Right-click a row for "Put on a graph" and "Remove from Graph N".
+- The arrow at the top right folds the column list into a narrow strip with an arrow and
+  the word "Columns" (also "View > Close / Open column list").
+
+* Selecting a graph
+- Click a graph to select it (orange frame; Esc clears it). The side panel heading shows
+  "Graph N" and the column name, and the fields of the panel apply to that graph only.
+- "ALL" next to a field copies its value to every graph. "Clear" empties it in every graph.
+
+* Fields of the side panel (for the selected graph)
+- "Limit" has an upper and a lower field, used independently.
+  Ranges above the upper or below the lower limit turn red, and red dotted
+  threshold lines are drawn. Fill both to detect values leaving a band
+  (empty a field to disable it).
+- With thresholds set, "< Prev" and "Next >" (or Ctrl+Left/Right after clicking a graph)
+  jump to violations outside the view. The target is the graph under the mouse, or else
+  the selected graph.
+- "Y range" (max and min) fixes the top or bottom of the Y axis. One side alone also works;
+  the empty side stays automatic (if the value is outside the automatic range, the same
+  span is shown). Fixed values take priority, also while overlaying.
+- Values outside the Y range are not drawn (the line is cut at the top and bottom edges).
+- Enter a window size (integer, 2 or more) in "Mov.avg" to draw a moving average
+  as a black line (empty to disable).
+- "X grid" and "Y grid" set the number of dotted grid lines, "Auto" or 1-10.
   Auto picks the count from the graph size and draws lines at round values
   (90, 95, 100 ...) or round times (every 10 minutes ...). A number divides the axis evenly.
-- Graph 2 and later have an "On" check box. Uncheck it to hide the graph
-  (the space is given to the other graphs).
-- Graph 2 and later have an "Ov" (overlay) check box. When checked, the line is drawn
-  inside Graph 1. Choose how it is scaled with the "Overlay scale" box.
-  * Single axis: drawn on the same axis as Graph 1.
-  * Right axis: the overlaid line gets its own axis on the right.
+- "Ov. scale" sets how overlaid lines are scaled (kept for each overlay group).
+  * Single axis (same as base): drawn on the same axis as the first line.
+  * Right axis: the overlaid lines get their own axis on the right.
   * Normalized: every line is scaled to 0-100% to compare shapes only.
-- Above an overlaid graph, the names of the lines are listed with color marks.
+
+* Legend and overlays
+- Above each graph, the lines are listed as "G1 Src1 name" with color marks.
   Overlaid lines get different colors even when a single graph color is selected.
-  Hover over a shortened heading to see the full name.
-- Drag the divider between graphs to change their heights.
-  "Reset Heights" makes them equal again.
+  Hover over a shortened name to see it in full, with the file name.
+- An overlaid graph has its group number (Ov1 ...) at the top left, as in the column list.
+- Right-click a legend entry and choose "Remove (name)" to take the line out. If lines were
+  overlaid on it, the first of them takes over the graph. Removing every line leaves one
+  empty graph.
+
+* Order, heights and columns
+- Drag the divider between graphs to change their heights. "Reset Height" makes the
+  selected graph's height equal again, "ALL" all of them.
 - Drag the handle (dots) at the top left of a graph to reorder graphs.
-  Drop it at the center of a row (blue frame) to overlay it onto that graph.
-  Uncheck "Ov" to put it back in its own row (Esc cancels a drag).
-  You can also drag its legend entry (G2 ...) and drop it between rows or at the right edge
-  of a column to separate it there. Dropping it on another graph moves the overlay.
+  Drop it at the center of a row (blue frame) to overlay it onto that graph (Esc cancels).
+  Drag an overlaid line's legend entry (G2 ...) and drop it between rows or at the right
+  edge of a column to separate it there. Dropping it on another graph moves the overlay.
   Drop it at the right edge of a column (blue band) to move it to a new column on the right.
   It can also go between columns (up to 10; empty columns are removed). The menu
   "View > Back to 1 column" puts all graphs back into one column.
 - Common actions are also in the "Actions" and "View" menus.
 - The arrow button at the top right of the side panel (or Ctrl+B) closes the panel, leaving a
   narrow strip (reset scale and heights, plot windows, Save BMP, Copy).
-  Press it again (or Ctrl+B) to reopen the panel.
-- "Limit (hi/lo)" has an upper and a lower field, used independently.
-  Ranges above the upper or below the lower limit turn red, and red dotted
-  threshold lines are drawn. Fill both to detect values leaving a band
-  (empty a field to disable it).
-- With thresholds set, "< Prev violation" and "Next violation >"
-  (or Ctrl+Left/Right after clicking a graph) jump to violations outside the view.
-  The target is the graph under the mouse.
-- Enter a window size (integer, 2 or more) in "Mov.avg" to draw a moving average
-  as a black line (empty to disable).
-- Enter values in "Y range (hi/lo)" (max on the left, min on the right) to fix the top
-  or bottom of the Y axis. One side alone also works; the empty side stays automatic
-  (if the value is outside the automatic range, the same span is shown).
-  Fixed values take priority, also while overlaying.
-- Values outside the Y range are not drawn (the line is cut at the top and bottom edges).
+  Press it again (or Ctrl+B) to reopen the panel. With both panels folded, two strips remain.
 
 [3. Zoom and pan]
 - Mouse wheel: zoom in or out around the cursor
@@ -433,7 +488,7 @@ const USAGE_EN: &str = r#"
 - "Sync date/time": all graphs take the date/time range of the top graph and follow later
   zooms and pans. Use it to view data at the same date and time. "Sync zoom",
   "Sync time scale" and "Sync pan" are unavailable meanwhile. "Reset Scale" undoes it.
-- "Reset Scale": shows the whole data in all graphs.
+- "Reset Scale": shows the whole data in the selected graph. "ALL" next to it does all graphs.
 - After clicking a graph once, the keyboard also works.
   Left/Right: pan / +,-: zoom (finer steps with Shift) / Home: show all
   Ctrl+Left/Right: jump to the previous or next threshold violation
@@ -526,8 +581,8 @@ const USAGE_EN: &str = r#"
   "Copy to Clipboard" save or copy the window as an image.
 
 [11. Saving files]
-- "File > Save as BMP" or the "Save BMP" button in the side panel saves the graph area.
-- "File > Save as PNG" or the "Save PNG" button saves it as a PNG (smaller than BMP).
+- "File > Save as BMP" or the "BMP" button in the side panel saves the graph area.
+- "File > Save as PNG" or the "PNG" button saves it as a PNG (smaller than BMP).
 - "File > Save as PDF" saves it as a PDF (a single page with an embedded image).
 - "Copy to Clipboard" copies the graph image for pasting into other apps.
 - "File > Save as CSV / Save as TSV" writes the data as text. Three choices:
@@ -535,7 +590,7 @@ const USAGE_EN: &str = r#"
   * All data in the visible time range: all sources and columns, limited to the X range
     of the top graph.
   * Visible graphs only: only the graphs on screen, each limited to its own X range.
-- "CSV (visible)" / "TSV (visible)" at the bottom of the side panel save
+- "CSV" / "TSV" in the side panel save
   "Visible graphs only" in one click.
 - Column 1 is the time, the rest are the values. Data with the same time share a row;
   missing cells are left empty.
@@ -608,7 +663,9 @@ const FEATURES_EN: &str = r#"
 - Save and load layouts, log Y axis, FFT in dB.
 - Export data as CSV / TSV (everything / visible time range / visible graphs).
 - Set the number of grid lines for each axis.
-- Hide graphs or overlay them on Graph 1 (single axis / right axis / normalized).
+- Put columns into graphs from the column list by double-click or drag, and overlay them
+  (single axis / right axis / normalized).
+- Select a graph by clicking it; the side panel fields then apply to that graph ("ALL" copies).
 - Drag dividers to adjust graph heights.
 - Upper and lower thresholds per graph with highlighting and jump to violations.
 - Moving average and fixed Y range per graph.
@@ -619,7 +676,7 @@ const FEATURES_EN: &str = r#"
 - Reference point by middle click to read dT and dY.
 - High DPI support, also across monitors with different scaling.
 - The single exe runs as it is. On exit it saves the theme, language, display settings,
-  graph count, window position and so on to Hayanami.ini in the same folder
+  open panels, window position and so on to Hayanami.ini in the same folder
   (delete the file to restore the defaults).
 - Japanese and English user interface.
 
