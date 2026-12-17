@@ -7,7 +7,7 @@ use super::import::{ImportEvent, ImportManager};
 use super::layout::{self, Layout, LayoutGraph};
 use super::state::{
     DisplaySettings, GraphState, MAX_SOURCES, Mark, OUTLIER_SIGMA_DEFAULT, PALETTE, Source,
-    ensure_slots, file_stamps, format_elapsed, group_overlays, thinned,
+    WaitingLine, ensure_slots, file_stamps, format_elapsed, group_overlays, thinned,
 };
 use super::subwin::{CaptureTarget, SubKind, SubWindows};
 use super::theme::ThemeMode;
@@ -106,6 +106,8 @@ pub struct App {
     /// 間引いたデータ（グラフの番号ごと）と、その写しの置き場
     pub thinned: Vec<Option<Arc<hayanami::core::data::LogData>>>,
     thin_pool: Vec<ThinEntry>,
+    /// 最後に読んだレイアウトの演算列（ファイル名, 列名, 式）。あとから読み込んだデータにも作る
+    waiting_derived: Vec<(String, String, String)>,
     /// 列一覧で絞り込むソース（None はすべて）と列名の絞り込み、クリックで選んだ行（ソース, 列）
     pub list_source: Option<usize>,
     pub list_filter: String,
@@ -208,6 +210,7 @@ impl App {
             selected: Vec::new(),
             thinned: Vec::new(),
             thin_pool: Vec::new(),
+            waiting_derived: Vec::new(),
             list_source: None,
             list_filter: String::new(),
             list_pick: None,
@@ -661,11 +664,12 @@ impl App {
                 };
                 let has_rows = d.count() > 0;
                 self.sources[idx].data = Some(Arc::new(d));
+                self.bind_waiting(idx);
                 if has_rows {
-                    // 未選択のグラフへ自動で割り当てる
+                    // 未選択のグラフへ自動で割り当てる（レイアウトの結び付け待ちは除く）
                     if let Some(g) = self.graphs[..self.graph_count]
                         .iter_mut()
-                        .find(|g| g.src.is_none())
+                        .find(|g| g.src.is_none() && g.waiting.is_none())
                     {
                         g.src = Some(idx);
                         (g.col, g.x_col) = (None, None);
@@ -758,7 +762,45 @@ impl App {
     /// 結合などでソースを追加する
     pub fn add_source(&mut self, data: hayanami::core::data::LogData) {
         self.push_source(Some(Arc::new(data)));
+        self.bind_waiting(self.sources.len() - 1);
         self.subs.sources_changed();
+    }
+
+    /// 読み込んだソース idx へ、レイアウトの結び付け待ちの線をつなぐ（先に演算列を作る）
+    fn bind_waiting(&mut self, idx: usize) {
+        let Some(name) = self
+            .sources
+            .get(idx)
+            .and_then(|s| s.data.as_ref())
+            .map(|d| d.display_name().to_string())
+        else {
+            return;
+        };
+        let derived: Vec<(String, String)> = self
+            .waiting_derived
+            .iter()
+            .filter(|(file, _, _)| file.eq_ignore_ascii_case(&name))
+            .map(|(_, n, f)| (n.clone(), f.clone()))
+            .collect();
+        for (n, formula) in derived {
+            let exists = self.sources[idx]
+                .data
+                .as_ref()
+                .is_some_and(|d| d.names.contains(&n));
+            if !exists {
+                // 列がなくて計算できないときは、作らずに進む
+                let _ = self.add_derived(idx, &n, &formula);
+            }
+        }
+        let Some(data) = self.sources[idx].data.clone() else {
+            return;
+        };
+        for g in &mut self.graphs[..self.graph_count] {
+            let Some((col, x_col)) = g.waiting.as_ref().and_then(|w| w.find_in(&data)) else {
+                continue;
+            };
+            (g.src, g.col, g.x_col, g.waiting) = (Some(idx), Some(col), x_col, None);
+        }
     }
 
     /// ソース idx のデータを書き換える（計算済みの値と描画の保存分は作り直す）
@@ -851,9 +893,12 @@ impl App {
         }
         self.sources.clear();
         self.marks.clear();
+        // 全部消すので、レイアウトの結び付け待ちも忘れる
+        self.waiting_derived.clear();
         for g in &mut self.graphs {
             g.src = None;
             (g.col, g.x_col) = (None, None);
+            g.waiting = None;
             g.set_view(0.0, 0.0);
         }
         // 線がなくなったグラフを外す（中身のない枠 1 つに戻る）
@@ -1021,6 +1066,15 @@ impl App {
             .iter()
             .map(|g| {
                 let data = g.src.and_then(|i| self.sources.get(i)?.data.as_ref());
+                // 結び付けを待っている線は、レイアウトにあったファイル名・列名のまま残す
+                if let (None, Some(w)) = (data, &g.waiting) {
+                    return LayoutGraph {
+                        state: g.clone(),
+                        source: Some((w.index, w.file.clone())),
+                        column: Some(w.column.clone()),
+                        x_column: w.x_column.clone(),
+                    };
+                }
                 LayoutGraph {
                     state: g.clone(),
                     source: g
@@ -1076,7 +1130,8 @@ impl App {
         self.diff_enabled = layout.diff_enabled;
         self.diff_a = layout.diff_a;
         self.diff_b = layout.diff_b;
-        // 演算列を先に作る（同じ名前の列があるデータには作らない）
+        // 演算列を先に作る（同じ名前の列があるデータには作らない）。あとから読み込むデータにも作る
+        self.waiting_derived.clone_from(&layout.derived);
         for (file, name, formula) in &layout.derived {
             for i in 0..self.sources.len() {
                 let wanted = self.sources[i].data.as_ref().is_some_and(|d| {
@@ -1094,17 +1149,31 @@ impl App {
         let mut missing = 0;
         for (i, saved) in layout.graphs.into_iter().enumerate() {
             let (src, col) = layout::resolve(&self.sources, &saved);
-            if saved.column.is_some() && col.is_none() {
-                missing += 1;
-            }
+            // 相手のデータがまだないときは、ファイル名・列名で待つ（読み込んだときに結び付ける）
+            let waiting = match (&saved.source, &saved.column, col) {
+                (Some((index, file)), Some(column), None) => Some(WaitingLine {
+                    index: *index,
+                    file: file.clone(),
+                    column: column.clone(),
+                    x_column: saved.x_column.clone(),
+                }),
+                _ => None,
+            };
+            missing += usize::from(waiting.is_some());
             let x_col = saved.x_column.as_ref().and_then(|name| {
                 let data = self.sources.get(src?)?.data.as_ref()?;
                 data.names.iter().position(|n| n == name)
             });
+            let (src, x_col) = if waiting.is_some() {
+                (None, None)
+            } else {
+                (src, x_col)
+            };
             self.graphs[i] = GraphState {
                 src,
                 col,
                 x_col,
+                waiting,
                 ..saved.state
             };
         }
@@ -1147,9 +1216,11 @@ impl App {
         } else {
             tr!(
                 format!(
-                    "レイアウトを読み込みました（{missing} 個のグラフは該当する列がありません）"
+                    "レイアウトを読み込みました（{missing} 本の線はデータがまだありません。該当するファイルを読み込むと表示します）"
                 ),
-                format!("Layout loaded ({missing} graph(s) have no matching column)")
+                format!(
+                    "Layout loaded ({missing} line(s) have no data yet; they appear when the matching file is loaded)"
+                )
             )
         };
     }

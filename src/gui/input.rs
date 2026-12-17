@@ -116,19 +116,39 @@ impl App {
             .find(|&gi| graph::handle_rect(self.row_of(gi)).contains(p))
     }
 
-    /// 落とした位置の列。各列の右端は「すぐ右の新しい列」
-    fn drop_column(&self, from: usize, p: Pos2) -> DropColumn {
+    /// p が列の左右の端なら、そこにできる新しい列（左から何番目か）と、その印の帯。
+    /// 左端は「すぐ左」、右端は「すぐ右」の新しい列（つまみのドラッグと列一覧からのドラッグで共通）
+    fn new_column_zone(&self, p: Pos2) -> Option<(usize, Rect)> {
         let a = self.graph_area;
         let n = column_count(&self.graphs, self.graph_count);
         let col = column_at(a, p.x, n);
         let (l, r) = column_x_range(a.width(), col, n);
-        if p.x >= a.left() + r - (r - l) * NEW_COLUMN_ZONE
-            && (!self.graphs[from].is_frame(from)
-                || !alone_beside(&self.graphs[..self.graph_count], from, col + 1))
-        {
-            DropColumn::New(col + 1)
+        let (l, r) = (a.left() + l, a.left() + r);
+        let zone = (r - l) * NEW_COLUMN_ZONE;
+        let band = |x0: f32, x1: f32| Rect::from_x_y_ranges(x0..=x1, a.y_range());
+        if p.x < l + zone {
+            Some((col, band(l, l + zone)))
+        } else if p.x >= r - zone {
+            Some((col + 1, band(r - zone, r)))
         } else {
-            DropColumn::Into(col)
+            None
+        }
+    }
+
+    /// 落とした位置の列。各列の左右の端は「すぐ左・右の新しい列」
+    /// （自分だけの列のすぐ隣へ動かしても変わらないので、その時は今の列のまま）
+    fn drop_column(&self, from: usize, p: Pos2) -> DropColumn {
+        match self.new_column_zone(p) {
+            Some((at, _))
+                if !self.graphs[from].is_frame(from)
+                    || !alone_beside(&self.graphs[..self.graph_count], from, at) =>
+            {
+                DropColumn::New(at)
+            }
+            _ => {
+                let n = column_count(&self.graphs, self.graph_count);
+                DropColumn::Into(column_at(self.graph_area, p.x, n))
+            }
         }
     }
 
@@ -607,18 +627,8 @@ impl App {
             return Some((Place::Fill(gi), row, None));
         }
         // 列の左右の端は、そのすぐ左・右の新しい列
-        let a = self.graph_area;
-        let n = column_count(&self.graphs, self.graph_count);
-        let col = column_at(a, p.x, n);
-        let (l, r) = column_x_range(a.width(), col, n);
-        let (l, r) = (a.left() + l, a.left() + r);
-        let zone = (r - l) * NEW_COLUMN_ZONE;
-        let band = |x0: f32, x1: f32| Rect::from_x_y_ranges(x0..=x1, a.y_range());
-        if p.x < l + zone {
-            return Some((Place::NewColumn(col), band(l, l + zone), None));
-        }
-        if p.x >= r - zone {
-            return Some((Place::NewColumn(col + 1), band(r - zone, r), None));
+        if let Some((at, band)) = self.new_column_zone(p) {
+            return Some((Place::NewColumn(at), band, None));
         }
         // 上下の 4 分の 1 は間に挿入、真ん中は重ね
         let rel = (p.y - row.top()) / row.height().max(1.0);
@@ -1099,11 +1109,11 @@ impl App {
             }
             let col = match self.drop_column(from, m) {
                 DropColumn::Into(col) => col,
-                DropColumn::New(at) => {
-                    // 新しい列になる範囲（左隣の列の右端）
-                    let mut band = column_rect(area, at - 1, &self.graphs, self.graph_count);
-                    band.min.x = band.max.x - band.width() * NEW_COLUMN_ZONE;
-                    graph::draw_merge_frame(&painter, band);
+                DropColumn::New(_) => {
+                    // 新しい列になる範囲（列の左端か右端）
+                    if let Some((_, band)) = self.new_column_zone(m) {
+                        graph::draw_merge_frame(&painter, band);
+                    }
                     return;
                 }
             };

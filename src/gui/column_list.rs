@@ -147,7 +147,10 @@ impl App {
         let count = self.graph_count;
         let g = &self.graphs[..count];
         (0..count).find(|&gi| {
-            g[gi].is_frame(gi) && g[gi].col.is_none() && super::state::lines_in_frame(g, gi) == 1
+            g[gi].is_frame(gi)
+                && g[gi].col.is_none()
+                && g[gi].waiting.is_none()
+                && super::state::lines_in_frame(g, gi) == 1
         })
     }
 
@@ -263,10 +266,12 @@ impl App {
     }
 
     /// データのない線（消したソースの線）を外す。グラフの数は置いた線の数なので、残すと消す手段がない。
-    /// 全部なくなったら中身のない枠 1 つになる
+    /// レイアウトの結び付け待ちの線は残す。全部なくなったら中身のない枠 1 つになる
     pub fn drop_lines_without_data(&mut self) {
         for gi in (0..self.graph_count).rev() {
-            if gi < self.graph_count && self.graphs[gi].src.is_none() {
+            // 外すと後ろが詰まり、全部なくなると枠 1 つが残るので、毎回範囲を確かめる
+            let gone = |g: &GraphState| g.src.is_none() && g.waiting.is_none();
+            if gi < self.graph_count && gone(&self.graphs[gi]) {
                 self.remove_line(gi);
             }
         }

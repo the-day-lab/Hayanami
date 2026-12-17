@@ -304,8 +304,9 @@ const USAGE_JA: &str = concat!(
     "  「操作 → 目印の一覧」で、メモの入力、移動、削除ができます。画像の保存にも残ります。\n",
     "  データクリアで目印も消えます。\n",
     "・「ファイル → レイアウトを保存」で、グラフの並び・列の選択・しきい値・Y 範囲・同期・\n",
-    "  目印・演算列をファイル（.hylayout）に保存します。データを読み込んでから\n",
-    "  「レイアウトを読み込む」を選ぶと、同じファイル名（なければ同じ列名）を選び直します。\n",
+    "  目印・演算列をファイル（.hylayout）に保存します。「レイアウトを読み込む」を選ぶと、\n",
+    "  同じファイル名（なければ同じ列名）を選び直します。データより先に読み込んでもよく、\n",
+    "  その線は同じ名前のファイルを読み込んだときに表示されます。\n",
     "・「表示 → Y軸を対数にする」で、グラフごとに対数の目盛りにできます。0 以下の値は\n",
     "  下端の外になります。「実数値共有」「正規化」で重ねた線の右の軸は対数になりません。\n",
     "・FFT の窓の「dB 表示」で、振幅を dB（振幅 1 が 0 dB、表示は最大から 100 dB 下まで）にします。\n",
@@ -651,8 +652,9 @@ const USAGE_EN: &str = r#"
   "Actions > Marks" edits notes, jumps to and deletes marks. Marks appear in saved images.
   "Clear Data" also removes them.
 - "File > Save layout" saves the graph arrangement, columns, thresholds, Y ranges, sync,
-  marks and calculated columns to a .hylayout file. Load the data first, then "Load layout":
-  data is found again by file name (or else by column name).
+  marks and calculated columns to a .hylayout file. "Load layout" finds the data again by
+  file name (or else by column name). It may also be loaded before the data: those lines
+  appear when a file with the same name is loaded.
 - "View > Logarithmic Y axis" switches each graph to a log scale. Values of 0 or less fall
   below the bottom edge. Right axes of "Right axis" and "Normalized" overlays stay linear.
 - "dB" in the FFT window shows amplitude in dB (amplitude 1 = 0 dB, 100 dB below the peak).

@@ -266,6 +266,32 @@ pub struct GraphState {
     pub movavg_text: String,
     pub ymin_text: String,
     pub ymax_text: String,
+    /// レイアウトから読んだが、相手のデータがまだ読み込まれていない線。
+    /// 同じ名前のファイルを読み込んだときに結び付ける（グラフと一緒に番号を移る）
+    pub waiting: Option<WaitingLine>,
+}
+
+/// 結び付けを待っている線（ファイル名と列名で探す）
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaitingLine {
+    /// レイアウトに記録したソースの番号とファイル名
+    pub index: usize,
+    pub file: String,
+    pub column: String,
+    /// 横軸にしていた列（時刻なら None）
+    pub x_column: Option<String>,
+}
+
+impl WaitingLine {
+    /// data がこの線の相手なら（列, 横軸の列）
+    pub fn find_in(&self, data: &LogData) -> Option<(usize, Option<usize>)> {
+        if !data.display_name().eq_ignore_ascii_case(&self.file) {
+            return None;
+        }
+        let pos = |name: &str| data.names.iter().position(|n| n == name);
+        let col = pos(&self.column)?;
+        Some((col, self.x_column.as_deref().and_then(pos)))
+    }
 }
 
 impl Default for GraphState {
@@ -294,6 +320,7 @@ impl Default for GraphState {
             movavg_text: String::new(),
             ymin_text: String::new(),
             ymax_text: String::new(),
+            waiting: None,
         }
     }
 }
@@ -994,6 +1021,42 @@ mod tests {
         assert!(place_in_new_column(&mut g, 3, 1).is_some());
         compact_columns(&mut g);
         assert_eq!((at(&g, 2), at(&g, 1)), (1, 2));
+    }
+
+    #[test]
+    fn waiting_line_binds_only_to_the_same_file_and_column() {
+        let data = |path: &str| {
+            let names = vec!["time2".to_string(), "pressure".to_string()];
+            LogData::new(path.into(), vec![0.0], vec![vec![1.0], vec![2.0]], names)
+        };
+        let w = WaitingLine {
+            index: 0,
+            file: "A.csv".into(),
+            column: "pressure".into(),
+            x_column: Some("time2".into()),
+        };
+        // ファイル名は大小を区別しない。横軸の列も名前で探す
+        assert_eq!(w.find_in(&data("dir/a.CSV")), Some((1, Some(0))));
+        // 別のファイルや、列のないファイルには結び付けない
+        assert_eq!(w.find_in(&data("dir/b.csv")), None);
+        let other = WaitingLine {
+            column: "flow".into(),
+            ..w.clone()
+        };
+        assert_eq!(other.find_in(&data("dir/a.csv")), None);
+    }
+
+    #[test]
+    fn new_column_at_the_left_end_takes_the_first_slot() {
+        // 1 列に 0,1,2。2 番を左端の新しい列へ出すと、左の列になり先頭の番号になる
+        let mut g = graphs(3);
+        let moved = place_in_new_column(&mut g, 2, 0).unwrap();
+        compact_columns(&mut g);
+        assert_eq!(moved[2], 0);
+        assert_eq!(colors(&g), vec![2, 0, 1]);
+        assert_eq!((g[0].column, g[1].column, g[2].column), (0, 1, 1));
+        // 列に 1 つだけのグラフは、自分のすぐ左へ出しても変わらない
+        assert_eq!(place_in_new_column(&mut g, 0, 0), None);
     }
 
     #[test]
