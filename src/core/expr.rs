@@ -2,9 +2,11 @@
 //!
 //! 列は `[列名]` で指定する。使えるのは数値、+ - * / ^、かっこ、
 //! 関数 abs・sqrt・log10・ln・exp・diff（1 秒あたりの変化量。行番号のデータは 1 行あたり）・
-//! integ（時間積分）・cumsum（累積和）・lpf（1 次ローパス）・min・max・clamp
+//! integ（時間積分）・cumsum（累積和）・lpf（1 次ローパス）・min・max・clamp・
+//! fit（多項式の近似）・fitexp・fitlog・fitpow（指数・対数・累乗の近似）
 
 use super::data::LogData;
+use super::fit::{FitKind, POLY_MAX, fit};
 use crate::tr;
 
 /// 式の入れ子の上限（深すぎる入力でスタックがあふれないようにする）
@@ -195,6 +197,30 @@ impl<'a> Parser<'a> {
             "exp" => last.map(f64::exp),
             "diff" => self.diff(last),
             "integ" => self.integ(last),
+            "fitexp" => self.fit(last, FitKind::Exp)?,
+            "fitlog" => self.fit(last, FitKind::Log)?,
+            "fitpow" => self.fit(last, FitKind::Power)?,
+            "fit" => {
+                let n = match last {
+                    Value::Constant(n)
+                        if n.fract() == 0.0 && (1.0..=POLY_MAX as f64).contains(&n) =>
+                    {
+                        n as usize
+                    }
+                    _ => {
+                        return Err(tr!(
+                            format!("fit の 2 つ目（次数）は 1〜{POLY_MAX} の整数で書きます。"),
+                            format!(
+                                "The second value of fit (degree) must be a whole number from 1 to {POLY_MAX}."
+                            )
+                        ));
+                    }
+                };
+                self.fit(
+                    args.pop().unwrap_or(Value::Constant(f64::NAN)),
+                    FitKind::Poly(n),
+                )?
+            }
             "cumsum" => self.cumsum(last),
             "min" => args
                 .pop()
@@ -318,6 +344,21 @@ impl<'a> Parser<'a> {
         )
     }
 
+    /// 近似線の値。x は最初の行からの経過秒（行番号のデータは行）。全部の行に近似の値を入れる
+    fn fit(&self, v: Value, kind: FitKind) -> Result<Value, String> {
+        let ys = v.into_rows(self.data.count());
+        let t0 = self.data.ts.first().copied().unwrap_or(0.0);
+        let xs: Vec<f64> = self.data.ts.iter().map(|t| (t - t0) / 1000.0).collect();
+        let f = fit(&xs, &ys, kind).ok_or_else(|| {
+            tr!(
+                "近似できません（値のある点が足りないか、指数・対数・累乗で使える正の値がありません）。",
+                "Cannot fit (too few points with values, or no positive values for exp/log/power)."
+            )
+            .to_string()
+        })?;
+        Ok(Value::Rows(xs.iter().map(|&x| f.eval(x)).collect()))
+    }
+
     /// 上の行からの合計（値のない行は値なしにし、合計には足さない）
     fn cumsum(&self, v: Value) -> Value {
         let mut acc = 0.0;
@@ -385,8 +426,9 @@ impl<'a> Parser<'a> {
 /// 関数の名前と、渡す値の数
 fn arity(name: &str) -> Option<usize> {
     Some(match name {
-        "abs" | "sqrt" | "log10" | "ln" | "exp" | "diff" | "integ" | "cumsum" => 1,
-        "min" | "max" | "lpf" => 2,
+        "abs" | "sqrt" | "log10" | "ln" | "exp" | "diff" | "integ" | "cumsum" | "fitexp"
+        | "fitlog" | "fitpow" => 1,
+        "min" | "max" | "lpf" | "fit" => 2,
         "clamp" => 3,
         _ => return None,
     })
@@ -433,6 +475,29 @@ mod tests {
 
     fn eval(s: &str) -> Vec<f64> {
         evaluate(&data(), s).unwrap()
+    }
+
+    #[test]
+    fn fit_functions() {
+        // x は 0, 0.5, 1 秒。直線は y = 3x + 0.8333…、2 次は 3 点をそのまま通る
+        let line = eval("fit([v], 1)");
+        for (a, b) in line.iter().zip([5.0 / 6.0, 14.0 / 6.0, 23.0 / 6.0]) {
+            assert!((a - b).abs() < 1e-9, "{line:?}");
+        }
+        let quad = eval("fit([v], 2)");
+        for (a, b) in quad.iter().zip([1.0, 2.0, 4.0]) {
+            assert!((a - b).abs() < 1e-9, "{quad:?}");
+        }
+        let e = eval("fitexp([v])");
+        assert!((e[2] / e[1] - e[1] / e[0]).abs() < 1e-9);
+        // 対数・累乗は最初の行（x = 0）が値なし
+        assert!(eval("fitlog([v])")[0].is_nan());
+        assert!(eval("fitpow([v])")[1].is_finite());
+        for bad in ["fit([v], 7)", "fit([v], 1.5)", "fit([v], [v])", "fit([v])"] {
+            assert!(evaluate(&data(), bad).is_err(), "{bad}");
+        }
+        // 値が 1 つしかない列は近似できない
+        assert!(evaluate(&data(), "fit([temp [C]], 2)").is_err());
     }
 
     #[test]

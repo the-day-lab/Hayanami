@@ -1,0 +1,288 @@
+//! 近似線の窓（グラフの右クリックから開く）。近似した線はグラフの状態に持たせて描く
+
+use super::app::App;
+use super::dialogs::Modal;
+use super::state::Trend;
+use super::theme;
+use super::tools::dialog;
+use hayanami::core::fit::{FitKind, POLY_MAX, fit};
+use hayanami::core::time::format_timestamp_ms;
+use hayanami::tr;
+
+pub fn t_trend() -> &'static str {
+    tr!("近似線", "Trend Line")
+}
+
+/// 近似の種類（窓の選択肢の並び）
+const KINDS: [&str; 5] = ["linear", "poly", "exp", "log", "power"];
+
+/// 近似線の窓の入力
+pub struct TrendDlg {
+    gi: usize,
+    /// KINDS の番号
+    kind: usize,
+    /// 多項式の次数（2〜POLY_MAX）
+    degree: usize,
+    /// 表示中の範囲だけで近似する
+    visible: bool,
+    /// 最後に近似したときの入力（変わったら近似し直す）
+    applied: Option<(usize, usize, bool)>,
+    message: Option<(bool, String)>,
+    /// 「列として追加」の結果（近似の結果の下に出す）
+    note: Option<(bool, String)>,
+}
+
+impl TrendDlg {
+    fn kind(&self) -> FitKind {
+        match KINDS[self.kind] {
+            "poly" => FitKind::Poly(self.degree),
+            "exp" => FitKind::Exp,
+            "log" => FitKind::Log,
+            "power" => FitKind::Power,
+            _ => FitKind::Poly(1),
+        }
+    }
+
+    /// 同じ近似を列として足すときの式
+    fn formula(&self, column: &str) -> String {
+        match self.kind() {
+            FitKind::Poly(n) => format!("fit([{column}], {n})"),
+            FitKind::Exp => format!("fitexp([{column}])"),
+            FitKind::Log => format!("fitlog([{column}])"),
+            FitKind::Power => format!("fitpow([{column}])"),
+        }
+    }
+}
+
+impl App {
+    /// グラフ gi に近似線を重ねられるか（自分の線があり、XY 表示でない）
+    pub(super) fn can_trend(&self, gi: usize) -> bool {
+        self.graphs
+            .get(gi)
+            .filter(|_| gi < self.graph_count)
+            .is_some_and(|g| g.src.is_some() && g.col.is_some() && g.x_col.is_none())
+    }
+
+    /// 近似線の窓を開く。もう近似線があれば、その種類から始める
+    pub(super) fn open_trend(&mut self, gi: usize) {
+        if !self.can_trend(gi) {
+            return;
+        }
+        let (kind, degree) = match self.graphs[gi].trend.as_ref().map(|t| t.fit.kind) {
+            Some(FitKind::Poly(1)) | None => (0, 2),
+            Some(FitKind::Poly(n)) => (1, n),
+            Some(FitKind::Exp) => (2, 2),
+            Some(FitKind::Log) => (3, 2),
+            Some(FitKind::Power) => (4, 2),
+        };
+        self.modal = Some(Modal::Trend(TrendDlg {
+            gi,
+            kind,
+            degree,
+            visible: false,
+            applied: None,
+            message: None,
+            note: None,
+        }));
+    }
+
+    /// 入力どおりに近似して、グラフの近似線を置き換える
+    fn apply_trend(&mut self, s: &mut TrendDlg) {
+        let g = &self.graphs[s.gi];
+        let Some((src, col)) = g.src.zip(g.col) else {
+            return;
+        };
+        let Some(d) = self.sources.get(src).and_then(|x| x.data.clone()) else {
+            return;
+        };
+        let range = if s.visible {
+            self.draw_state().axis_range(s.gi)
+        } else {
+            d.first_ts().zip(d.last_ts())
+        };
+        let (lo, hi) = range.map_or((0, 0), |(a, b)| {
+            (
+                d.ts.partition_point(|&t| t < a),
+                d.ts.partition_point(|&t| t <= b),
+            )
+        });
+        let result = (lo < hi).then(|| {
+            let t0 = d.ts[lo];
+            let xs: Vec<f64> = d.ts[lo..hi].iter().map(|t| (t - t0) / 1000.0).collect();
+            fit(&xs, &d.cols[col][lo..hi], s.kind()).map(|f| Trend {
+                line: (src, col),
+                span: (t0, d.ts[hi - 1]),
+                fit: f,
+            })
+        });
+        let unit = if d.is_row_axis() {
+            tr!("行", "rows")
+        } else {
+            tr!("秒", "s")
+        };
+        s.note = None;
+        s.message = Some(match result.flatten() {
+            Some(t) => {
+                let mut text = tr!(
+                    format!(
+                        "{}\nR^2 = {}　x は {} からの経過（{unit}）",
+                        t.fit.equation(),
+                        t.fit.r2_text(),
+                        format_timestamp_ms(t.span.0)
+                    ),
+                    format!(
+                        "{}\nR^2 = {}   x is the time from {} ({unit})",
+                        t.fit.equation(),
+                        t.fit.r2_text(),
+                        format_timestamp_ms(t.span.0)
+                    )
+                );
+                if t.fit.skipped > 0 {
+                    text += &tr!(
+                        format!(
+                            "\n{} 点を使い、値なし・0 以下の {} 点は使っていません。",
+                            t.fit.used, t.fit.skipped
+                        ),
+                        format!(
+                            "\nUsed {} points; {} without a value or not positive were left out.",
+                            t.fit.used, t.fit.skipped
+                        )
+                    );
+                }
+                self.graphs[s.gi].trend = Some(t);
+                (true, text)
+            }
+            None => {
+                self.graphs[s.gi].trend = None;
+                (
+                    false,
+                    tr!(
+                        "近似できません。値のある点が足りないか、指数・対数・累乗で使える正の値がありません。",
+                        "Cannot fit: too few points with values, or no positive values for this type."
+                    )
+                    .into(),
+                )
+            }
+        });
+    }
+
+    pub(super) fn trend_ui(&mut self, ctx: &egui::Context, s: &mut TrendDlg) -> bool {
+        if !self.can_trend(s.gi) {
+            return false;
+        }
+        let want = (s.kind, s.degree, s.visible);
+        if s.applied != Some(want) {
+            s.applied = Some(want);
+            self.apply_trend(s);
+        }
+        dialog(ctx, "trend", t_trend(), (600.0, 195.0), |ui| {
+            let g = &self.graphs[s.gi];
+            let column = g
+                .src
+                .zip(g.col)
+                .and_then(|(src, col)| {
+                    Some(
+                        self.sources
+                            .get(src)?
+                            .data
+                            .as_ref()?
+                            .names
+                            .get(col)?
+                            .clone(),
+                    )
+                })
+                .unwrap_or_default();
+            ui.label(tr!(
+                format!("グラフ{}  {column}", s.gi + 1),
+                format!("Graph {}  {column}", s.gi + 1)
+            ));
+            ui.add_space(4.0);
+            egui::Grid::new("trend_inputs")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label(tr!("種類", "Type"));
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut s.kind, 0, tr!("直線", "Linear"));
+                        ui.radio_value(&mut s.kind, 1, tr!("多項式", "Polynomial"));
+                        ui.add_enabled_ui(s.kind == 1, |ui| {
+                            egui::ComboBox::from_id_salt("trend_degree")
+                                .width(70.0)
+                                .selected_text(tr!(
+                                    format!("{} 次", s.degree),
+                                    format!("{}", s.degree)
+                                ))
+                                .show_ui(ui, |ui| {
+                                    for n in 2..=POLY_MAX {
+                                        ui.selectable_value(
+                                            &mut s.degree,
+                                            n,
+                                            tr!(format!("{n} 次"), format!("{n}")),
+                                        );
+                                    }
+                                });
+                        });
+                        ui.radio_value(&mut s.kind, 2, tr!("指数", "Exponential"));
+                        ui.radio_value(&mut s.kind, 3, tr!("対数", "Logarithmic"));
+                        ui.radio_value(&mut s.kind, 4, tr!("累乗", "Power"));
+                    });
+                    ui.end_row();
+                    ui.label(tr!("範囲", "Range"));
+                    ui.horizontal(|ui| {
+                        ui.radio_value(&mut s.visible, false, tr!("データ全体", "All data"));
+                        ui.radio_value(&mut s.visible, true, tr!("表示中の範囲", "Visible range"));
+                    });
+                    ui.end_row();
+                });
+            ui.add_space(6.0);
+            for (ok, text) in [&s.message, &s.note].into_iter().flatten() {
+                let color = if *ok {
+                    theme::trend()
+                } else {
+                    theme::threshold()
+                };
+                ui.colored_label(color, text);
+            }
+            ui.add_space(8.0);
+            let mut keep = true;
+            ui.horizontal(|ui| {
+                let has = self.graphs[s.gi].trend.is_some();
+                let add = ui
+                    .add_enabled(
+                        has && !s.visible,
+                        egui::Button::new(tr!("列として追加", "Add as Column")),
+                    )
+                    .on_hover_text(tr!(
+                        "同じ近似を演算列（fit など）として足す。データ全体で近似したときだけ使える",
+                        "Adds the same fit as a calculated column (fit etc.). Only for \"All data\""
+                    ))
+                    .on_disabled_hover_text(tr!(
+                        "列にできるのは「データ全体」で近似したときだけ",
+                        "Only a fit over \"All data\" can become a column"
+                    ));
+                if add.clicked()
+                    && let Some((src, _)) = self.graphs[s.gi].trend.as_ref().map(|t| t.line)
+                {
+                    let name = tr!(format!("{column}_近似"), format!("{column}_trend"));
+                    s.note = Some(match self.add_derived(src, &name, &s.formula(&column)) {
+                        Ok(added) => (
+                            true,
+                            tr!(
+                                format!("列「{added}」を追加しました（左の列一覧に出ます）。"),
+                                format!("Added column \"{added}\" (see the column list).")
+                            ),
+                        ),
+                        Err(e) => (false, e),
+                    });
+                }
+                if ui.button(tr!("線を消す", "Remove Line")).clicked() {
+                    self.graphs[s.gi].trend = None;
+                    keep = false;
+                }
+                if ui.button(tr!("閉じる", "Close")).clicked() {
+                    keep = false;
+                }
+            });
+            keep
+        })
+    }
+}

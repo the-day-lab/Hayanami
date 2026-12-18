@@ -31,7 +31,7 @@ pub fn t_events() -> &'static str {
 }
 
 /// ダイアログを 1 枚出す。閉じるボタン（×）か Esc で false
-fn dialog(
+pub(super) fn dialog(
     ctx: &egui::Context,
     key: &str,
     title: &str,
@@ -670,7 +670,7 @@ impl Modal {
 
 impl App {
     pub(super) fn derived_ui(&mut self, ctx: &egui::Context, s: &mut DerivedDlg) -> bool {
-        dialog(ctx, "derived_column", t_derived(), (560.0, 390.0), |ui| {
+        dialog(ctx, "derived_column", t_derived(), (560.0, 430.0), |ui| {
             s.source = s.source.min(self.sources.len().saturating_sub(1));
             let data = self.sources.get(s.source).and_then(|x| x.data.clone());
             egui::Grid::new("derived_rows")
@@ -762,7 +762,7 @@ fn formula_guide(ui: &mut Ui) {
         ("-x", tr!("符号を反転", "negate")),
         ("1.5  1e-3", tr!("数値（指数も可）", "numbers")),
     ];
-    let funcs: [(&str, &str); 8] = [
+    let funcs: [(&str, &str); 10] = [
         ("abs  sqrt", tr!("絶対値・平方根", "absolute, square root")),
         ("log10  ln  exp", tr!("対数・e の x 乗", "logs, e to the x")),
         ("diff(x)", tr!("1 秒あたりの変化量", "change per second")),
@@ -780,6 +780,14 @@ fn formula_guide(ui: &mut Ui) {
             tr!("小さい方・大きい方", "smaller, larger"),
         ),
         ("clamp(x, lo, hi)", tr!("範囲に収める", "limit to a range")),
+        (
+            "fit(x, n)",
+            tr!("n 次の近似（1〜6）", "polynomial fit (1-6)"),
+        ),
+        (
+            "fitexp/log/pow(x)",
+            tr!("指数・対数・累乗の近似", "exp / log / power fit"),
+        ),
     ];
     egui::Frame::NONE
         .stroke(egui::Stroke::new(1.0, theme::separator()))

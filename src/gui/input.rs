@@ -742,6 +742,16 @@ impl App {
             ui.close();
             self.open_events(Some(gi));
         }
+        if ui
+            .add_enabled(
+                self.can_trend(gi),
+                egui::Button::new(tr!("近似線を重ねる…", "Add Trend Line...")),
+            )
+            .clicked()
+        {
+            ui.close();
+            self.open_trend(gi);
+        }
         if gi < self.graph_count {
             let log = &mut self.graphs[gi].log_y;
             if ui

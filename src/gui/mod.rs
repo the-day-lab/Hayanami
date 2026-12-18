@@ -18,5 +18,6 @@ pub mod subwin;
 pub mod tabs;
 pub mod theme;
 pub mod tools;
+pub mod trend;
 pub mod widgets;
 pub mod win32;

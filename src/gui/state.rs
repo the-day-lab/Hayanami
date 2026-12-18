@@ -272,6 +272,25 @@ pub struct GraphState {
     /// レイアウトから読んだが、相手のデータがまだ読み込まれていない線。
     /// 同じ名前のファイルを読み込んだときに結び付ける（グラフと一緒に番号を移る）
     pub waiting: Option<WaitingLine>,
+    /// 近似線（線を置き換えたら描かない。レイアウトには保存しない）
+    pub trend: Option<Trend>,
+}
+
+/// グラフに重ねる近似線
+#[derive(Debug, Clone, PartialEq)]
+pub struct Trend {
+    /// 近似したときの線（ソース, 列）。グラフの線が変わったら描かない
+    pub line: (usize, usize),
+    /// 近似した時刻の範囲（ms）。x はその始まりからの経過秒
+    pub span: (f64, f64),
+    pub fit: hayanami::core::fit::Fit,
+}
+
+impl Trend {
+    /// 時刻 t（ms）での近似の値
+    pub fn at(&self, t: f64) -> f64 {
+        self.fit.eval((t - self.span.0) / 1000.0)
+    }
 }
 
 /// 結び付けを待っている線（ファイル名と列名で探す）
@@ -324,6 +343,7 @@ impl Default for GraphState {
             ymin_text: String::new(),
             ymax_text: String::new(),
             waiting: None,
+            trend: None,
         }
     }
 }

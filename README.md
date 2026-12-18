@@ -43,6 +43,7 @@ On exit the app saves the theme, language, display settings, grid line counts, w
 | Undo a change to the graphs | Ctrl+Z (redo with Ctrl+Y): placing columns, reordering, overlays, fields and marks |
 | Look at a given date/time | "View" → "Go to Time Range" (Ctrl+G) |
 | Mark a point of interest | Point at a graph and press M; notes in "Actions" → "Marks" |
+| See the trend with a fitted line | Right-click a graph → "Add Trend Line": linear, polynomial, exponential, log or power, with the formula and R^2. Also `fit([V], 2)` as a calculated column |
 | Find every place a value goes above or below a level | "Actions" → "Find Events" (also on the graph right-click menu): bands on the graphs, jump to each, mark one or all |
 | Rebuild the same screen | "File" → "Save layout" / "Load layout" (`.hylayout`). A `.hylayout` file can also be dropped together with the data |
 | Open a file again | "File" → "Recent files" |

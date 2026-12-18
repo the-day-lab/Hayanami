@@ -4,8 +4,8 @@
 //! ピクセルの中心（+0.5）に引いてにじまないようにする。
 
 use super::state::{
-    DisplaySettings, GRID_AUTO, GraphState, Mark, OverlayMode, Source, XAXIS_AUTO, file_label,
-    graph_line_color, grid_divs, overlay_line_color, used_columns,
+    DisplaySettings, GRID_AUTO, GraphState, Mark, OverlayMode, Source, Trend, XAXIS_AUTO,
+    file_label, graph_line_color, grid_divs, overlay_line_color, used_columns,
 };
 use super::theme;
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
@@ -1611,6 +1611,15 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
                 log,
             );
         }
+        // 近似線（近似したときと同じ線のときだけ）
+        let g = &st.graphs[gi];
+        if let Some(t) = g
+            .trend
+            .as_ref()
+            .filter(|t| g.src.zip(g.col) == Some(t.line))
+        {
+            draw_trend(c, gr, t, (t_min, t_max), (v_min, v_max), log);
+        }
     }
 
     // 差分(A-B)：グラフ 1 にだけ、差分自身の範囲を専用の右軸にして紫で描く
@@ -1711,6 +1720,72 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
         let r = Rect::from_min_max(pos2(left, lr.top()), lr.right_bottom());
         c.text_in(r, Align2::LEFT_CENTER, &s, ui_font(), theme::axis_label());
     }
+}
+
+/// 近似線（近似した範囲と表示範囲の重なりだけ）と、枠の左下に式と決定係数
+fn draw_trend(
+    c: &mut Canvas,
+    gr: Rect,
+    t: &Trend,
+    (t_min, t_max): (f64, f64),
+    (v_min, v_max): (f64, f64),
+    log: bool,
+) {
+    let color = theme::trend();
+    let (a, b) = (t.span.0.max(t_min), t.span.1.min(t_max));
+    let w = f64::from(gr.width());
+    if b > a && t_max > t_min {
+        let (lo, hi) = (scaled(v_min, log), scaled(v_max, log));
+        // 2 ピクセルごとに計算して折れ線にする
+        let steps = ((b - a) / (t_max - t_min) * w / 2.0).ceil().max(1.0) as usize;
+        let mut prev: Option<(f32, f32)> = None;
+        for i in 0..=steps {
+            let tm = a + (b - a) * i as f64 / steps as f64;
+            let v = t.at(tm);
+            let p = (v.is_finite() && !(log && v <= 0.0)).then(|| {
+                let x = gr.left() + ((tm - t_min) / (t_max - t_min) * w) as f32;
+                (x, to_screen_y(scaled(v, log), lo, hi - lo, gr))
+            });
+            if let (Some(p0), Some(p1)) = (prev, p)
+                && let Some((p0, p1)) = clip_y(p0, p1, gr.top(), gr.bottom())
+            {
+                c.line(p0, p1, 1.5, color);
+            }
+            prev = p;
+        }
+    }
+    let text = tr!(
+        format!(
+            "近似（{}）{}   R^2 = {}",
+            t.fit.kind.label(),
+            t.fit.equation(),
+            t.fit.r2_text()
+        ),
+        format!(
+            "Trend ({}) {}   R^2 = {}",
+            t.fit.kind.label(),
+            t.fit.equation(),
+            t.fit.r2_text()
+        )
+    );
+    let text = fit_label(&text, gr.width() - 8.0, |s| c.text_width(s, ui_font()));
+    // データの線と重なっても読めるよう、地の色を薄く敷く
+    let w = c.text_width(&text, ui_font());
+    let back = Rect::from_min_max(
+        pos2(gr.left() + 1.0, gr.bottom() - 20.0),
+        pos2(
+            (gr.left() + w + 8.0).min(gr.right() - 1.0),
+            gr.bottom() - 1.0,
+        ),
+    );
+    c.fill(back, theme::plot_bg().gamma_multiply(0.85));
+    c.text(
+        pos2(gr.left() + 4.0, gr.bottom() - 3.0),
+        Align2::LEFT_BOTTOM,
+        &text,
+        ui_font(),
+        color,
+    );
 }
 
 /// XY 表示の中身（横軸の目盛り・点・しきい値・見出し）。枠の縦軸は呼び出し側が描いている。
