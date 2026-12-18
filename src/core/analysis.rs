@@ -528,7 +528,7 @@ const SPECTROGRAM_FRAMES: usize = 800;
 
 /// 行 [start, end) の区間を短く区切り、区切りごとに FFT してスペクトログラムを作る。
 /// 区切りの長さは区間の点の数から決める（周波数と時間の細かさの釣り合いをとる）。
-/// 欠損は直前値で埋め、区切りごとに平均を引いてから窓関数をかける
+/// 欠損は直前値で埋め、区切りごとに（窓の重みを付けた）平均を引いてから窓関数をかける
 pub fn compute_spectrogram(
     d: &LogData,
     col: usize,
@@ -579,6 +579,7 @@ pub fn compute_spectrogram(
     let nm1 = (nfft - 1) as f64;
     let weights: Vec<f64> = (0..nfft).map(|i| window.weight(i as f64, nm1)).collect();
     let scale = 2.0 / nfft as f64 * window.amp_scale();
+    let weight_sum: f64 = weights.iter().sum();
     let mut db = Vec::with_capacity(frames * bins);
     let mut times = Vec::with_capacity(frames);
     let mut db_max = f32::NEG_INFINITY;
@@ -586,7 +587,9 @@ pub fn compute_spectrogram(
     for f in 0..frames {
         let s = f * hop;
         let part = &filled[s..s + nfft];
-        let mean = part.iter().sum::<f64>() / nfft as f64;
+        // 窓の重みを付けた平均を引く。ただの平均だと窓をかけた後に 0Hz の成分が残り、
+        // 0Hz 付近に縞が出る
+        let mean = part.iter().zip(&weights).map(|(v, w)| v * w).sum::<f64>() / weight_sum;
         for i in 0..nfft {
             re[i] = (part[i] - mean) * weights[i];
             im[i] = 0.0;
@@ -647,6 +650,27 @@ mod tests {
         // 振幅 1 の正弦波は 0 dB 近く
         assert!((-3.0..=1.0).contains(&r.db_max), "{}", r.db_max);
         assert!(compute_spectrogram(&d, 0, 0, 10, FftWindow::Rect).is_err());
+    }
+
+    #[test]
+    fn spectrogram_has_no_stripe_near_zero_hz() {
+        // 5Hz から 200Hz へ上がる波（1kHz で 10 秒）。周波数が 120Hz を超えた 6 秒目からは、0Hz 付近に何も出ない
+        // （直す前は、どの時刻にも -20dB ほどの縞が出ていた）
+        let n = 10_000;
+        let ts: Vec<f64> = (0..n).map(f64::from).collect();
+        let v: Vec<f64> = (0..n)
+            .map(|i| {
+                let t = f64::from(i) / 1000.0;
+                (2.0 * std::f64::consts::PI * (5.0 * t + 9.75 * t * t)).sin()
+            })
+            .collect();
+        let d = LogData::new("x".into(), ts, vec![v], vec!["v".into()]);
+        let r = compute_spectrogram(&d, 0, 0, n as usize, FftWindow::Hanning).unwrap();
+        let worst = (0..r.times.len())
+            .filter(|&f| r.times[f] > 6000.0)
+            .map(|f| r.db[f * r.bins].max(r.db[f * r.bins + 1]))
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(worst < r.db_max - 60.0, "{worst} / {}", r.db_max);
     }
 
     #[test]

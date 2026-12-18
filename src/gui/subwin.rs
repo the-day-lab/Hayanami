@@ -764,6 +764,10 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
                 {
                     w.zoom = None;
                     w.dense_tex = None;
+                    // 矩形のままだと漏れで背景が持ち上がり縦縞も出るので、ハニングにする
+                    if w.spectro && w.window == FftWindow::Rect {
+                        w.window = FftWindow::Hanning;
+                    }
                 }
                 tip(
                     ui.checkbox(&mut w.db, tr!("dB 表示", "dB")),

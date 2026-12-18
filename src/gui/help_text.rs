@@ -338,6 +338,7 @@ const USAGE_JA: &str = concat!(
     "・FFT の窓の「スペクトログラム」で、区間を短く区切って FFT し、時間ごとの周波数の強さを\n",
     "  色で出します（横が時間、縦が周波数、赤いほど強い。色は最大から 80 dB 下まで）。\n",
     "  回転数が上がっていく音や振動など、周波数が時間で変わる様子を見るときに使います。\n",
+    "  チェックを入れたとき窓が「矩形」なら「ハニング」に切り替えます（漏れで背景がにじむため）。\n",
     "  CSV/TSV の保存は、振幅のままです。\n",
     "\n",
     "【16. 右クリックメニュー・XY 表示】\n",
@@ -720,7 +721,8 @@ const USAGE_EN: &str = r#"
 - "dB" in the FFT window shows amplitude in dB (amplitude 1 = 0 dB, 100 dB below the peak).
 - "Spectrogram" in the FFT window splits the range into short pieces and shows the strength
   of each frequency over time in color (time across, frequency up, red is strong, 80 dB range).
-  CSV/TSV output keeps the amplitude.
+  CSV/TSV output keeps the amplitude. Ticking it switches a "Rectangular" window to "Hanning"
+  (the rectangular window smears the background).
 
 [16. Context menu and XY view]
 - Right-click a graph without dragging for a menu: add mark, log Y axis, X axis, show all,
