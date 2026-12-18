@@ -1,4 +1,4 @@
-//! アイコン（res/app.ico）と manifest（res/app.manifest）を exe に埋め込む
+//! アイコン（res/app.ico）・manifest（res/app.manifest）・版数を exe に埋め込む
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -7,7 +7,15 @@ fn main() {
     println!("cargo:rerun-if-changed=res/resource.rc");
     println!("cargo:rerun-if-changed=res/app.ico");
     println!("cargo:rerun-if-changed=res/app.manifest");
-    embed_resource::compile("res/resource.rc", embed_resource::NONE)
+    // 版数は Cargo.toml の version から渡す（プロパティの「ファイル バージョン」など）
+    let version: Vec<String> = ["MAJOR", "MINOR", "PATCH"]
+        .iter()
+        .map(|part| {
+            let value = std::env::var(format!("CARGO_PKG_VERSION_{part}")).unwrap();
+            format!("HY_VER_{part}={value}")
+        })
+        .collect();
+    embed_resource::compile("res/resource.rc", &version)
         .manifest_required()
         .unwrap();
     skip_default_manifest();

@@ -392,8 +392,10 @@ const FEATURES_JA: &str = concat!(
 /// 「基本情報」タブ
 const VERSION_JA: &str = concat!(
     "\n",
-    "Hayanami（波形ビューア）
-",
+    "Hayanami（波形ビューア）\n",
+    "バージョン: ",
+    env!("CARGO_PKG_VERSION"),
+    "\n",
     "\n",
     "複数のデータファイルの時系列データを、グラフとして並べて見比べるための\n",
     "Windows用ビューアーです。\n",
@@ -718,9 +720,11 @@ const FEATURES_EN: &str = r#"
 - Non-numeric columns (text, second and later date columns) are not shown.
 "#;
 
-const VERSION_EN: &str = r#"
-Hayanami (Waveform Viewer)
-
+const VERSION_EN: &str = concat!(
+    "\nHayanami (Waveform Viewer)\nVersion: ",
+    env!("CARGO_PKG_VERSION"),
+    "\n",
+    r#"
 A Windows viewer for comparing time series from multiple data files as graphs.
 Just drag and drop files to draw waveforms, overlay two data sets,
 or compare different columns of the same file.
@@ -731,4 +735,5 @@ Compiler: rustc (GNU toolchain)
 Disclaimer
 The developer accepts no liability for any direct or indirect damage caused by using
 this tool. Treat analysis results as reference values.
-"#;
+"#
+);
