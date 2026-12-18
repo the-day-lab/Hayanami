@@ -388,6 +388,8 @@ const FEATURES_JA: &str = concat!(
     "\n",
     "【対応ファイル形式】\n",
     "・CSV（拡張子 .csv、カンマ区切り）と TSV（拡張子 .tsv、タブ区切り）。\n",
+    "・.csv で、どの行にも同じ数の ; があるものはセミコロン区切りとして読み、\n",
+    "　値の中のカンマは小数点とみなします（21,5 は 21.5、1.013,25 は 1013.25）。\n",
     "・左の列から見て、最初の日付の列が横軸になります。\n",
     "　例：2026/01/31、2026-01-31 12:34、2026/01/31 12:34:56.789、2026-01-31T12:34:56\n",
     "　年が最後の日付（31/01/2026、01.31.2026 など）も読みます。日と月のどちらが先かは\n",
@@ -732,6 +734,8 @@ const FEATURES_EN: &str = r#"
 
 [Supported file formats]
 - CSV (.csv, comma separated) and TSV (.tsv, tab separated).
+- A .csv whose rows all have the same number of semicolons is read as semicolon separated,
+  with commas in values as decimal points (21,5 is 21.5, 1.013,25 is 1013.25).
 - The first date column from the left becomes the X axis.
   e.g. 2026/01/31, 2026-01-31 12:34, 2026/01/31 12:34:56.789, 2026-01-31T12:34:56
   Dates with the year last (31/01/2026, 01.31.2026, ...) are read too. Whether the day or the

@@ -1,4 +1,5 @@
 //! CSV（カンマ区切り）と TSV（タブ区切り）の読み込み。区切りは拡張子で決める。
+//! .csv のうち、どの行にも同じ数の ; があるものはセミコロン区切り（小数点はカンマ）として読む。
 //! 表の開始位置（前置きの行は読み飛ばす）と見出し行は自動で判定する。
 //! 左の列から見て最初の日付の列を横軸にする。日付の列がなければ、見出しが unix・epoch などの
 //! UNIX 時刻の列を横軸にする（現地時刻にする）。どちらもなければ、横軸は行番号になる。
@@ -7,8 +8,8 @@
 use super::data::{LogData, sort_by_time};
 use super::memory::{self, MemoryShortage};
 use super::text::{
-    self, decode, eq_ignore_case, lines, split_csv, split_csv_into, split_tsv, split_tsv_into,
-    strip_bom,
+    self, decode, eq_ignore_case, lines, split_csv, split_csv_by, split_csv_by_into, split_tsv,
+    split_tsv_into, strip_bom,
 };
 use super::time::{day_first_by_default, parse_datetime_to_ms, row_to_ts};
 use crate::tr;
@@ -42,11 +43,70 @@ fn is_blank(line: &[u8]) -> bool {
     line.iter().all(u8::is_ascii_whitespace)
 }
 
-fn split(line: &[u8], tab: bool) -> Vec<&[u8]> {
+/// 区切りと小数点
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Format {
+    /// 区切りの文字（, ; タブ）
+    sep: u8,
+}
+
+impl Format {
+    /// 区切りがセミコロンなら、値の中のカンマは小数点（1,5 は 1.5。1.234,5 は 1234.5）
+    fn decimal_comma(self) -> bool {
+        self.sep == b';'
+    }
+
+    /// 数値として読めるか（空欄は数値ではない）
+    fn number(self, field: &[u8]) -> Option<f64> {
+        if self.decimal_comma() && field.contains(&b',') {
+            let s: Vec<u8> = field
+                .iter()
+                .filter(|&&c| c != b'.')
+                .map(|&c| if c == b',' { b'.' } else { c })
+                .collect();
+            return number(&s);
+        }
+        number(field)
+    }
+}
+
+/// 引用符の外にある sep の数
+fn count_outside_quotes(line: &[u8], sep: u8) -> usize {
+    let mut quoted = false;
+    let mut n = 0;
+    for &c in line {
+        if c == b'"' {
+            quoted = !quoted;
+        } else if c == sep && !quoted {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// 拡張子と先頭の行から区切りを決める。.csv で、最後の行から同じ数（1 つ以上）の ; を含む行が
+/// 2 行以上続けば（1 行だけのファイルならその行が）セミコロン区切り（小数点がカンマの地域の CSV）。
+/// 前置きの行は数が違ってよいので、後ろから数える
+fn sniff(rows: &[&[u8]], tab: bool) -> Format {
     if tab {
-        split_tsv(line)
-    } else {
-        split_csv(line)
+        return Format { sep: b'\t' };
+    }
+    let head = &rows[..rows.len().min(SCAN_LINES)];
+    let count = |l: &&[u8]| count_outside_quotes(l, b';');
+    let semicolon = head.last().is_some_and(|last| {
+        let n = count(last);
+        let run = head.iter().rev().take_while(|l| count(l) == n).count();
+        n > 0 && run >= head.len().min(2)
+    });
+    Format {
+        sep: if semicolon { b';' } else { b',' },
+    }
+}
+fn split(line: &[u8], f: Format) -> Vec<&[u8]> {
+    match f.sep {
+        b'\t' => split_tsv(line),
+        b',' => split_csv(line),
+        sep => split_csv_by(line, sep),
     }
 }
 
@@ -68,6 +128,10 @@ fn datetime(field: &[u8]) -> Option<f64> {
     let mut f = Cow::Borrowed(text);
     if f.get(10..11) == Some("T") {
         f.to_mut().replace_range(10..11, " ");
+    }
+    // 小数点がカンマの地域の秒（12:00:00,5）
+    if let Some(i) = f.find(',') {
+        f.to_mut().replace_range(i..=i, ".");
     }
     match f.matches(':').count() {
         0 if !f.contains(' ') => f.to_mut().push_str(" 00:00:00"),
@@ -188,25 +252,25 @@ fn local_offset_ms(ms: f64) -> f64 {
 }
 
 /// 値の半分より多くが数値か日付なら、データの行とみなす
-fn is_data_row(fields: &[&[u8]]) -> bool {
+fn is_data_row(fields: &[&[u8]], f: Format) -> bool {
     let filled = fields.iter().filter(|f| !f.is_empty()).count();
     let values = fields
         .iter()
-        .filter(|f| number(f).is_some() || any_datetime(f))
+        .filter(|x| f.number(x).is_some() || any_datetime(x))
         .count();
     values > 0 && values * 2 >= filled
 }
 
 /// 先頭の行から表の形を決める。表が見つからなければ None
-fn detect_layout(rows: &[&[u8]], tab: bool) -> Option<Layout> {
+fn detect_layout(rows: &[&[u8]], f: Format) -> Option<Layout> {
     let head = &rows[..rows.len().min(SCAN_LINES)];
-    let fields: Vec<Vec<&[u8]>> = head.iter().map(|l| split(l, tab)).collect();
+    let fields: Vec<Vec<&[u8]>> = head.iter().map(|l| split(l, f)).collect();
     // 同じ列数のデータ行が続く最初の場所（最後の 1 行だけの場合はそれを採る）
     let data = (0..fields.len()).find(|&i| {
-        is_data_row(&fields[i])
+        is_data_row(&fields[i], f)
             && fields
                 .get(i + 1)
-                .is_none_or(|n| n.len() == fields[i].len() && is_data_row(n))
+                .is_none_or(|n| n.len() == fields[i].len() && is_data_row(n, f))
     })?;
     let header = data
         .checked_sub(1)
@@ -247,7 +311,7 @@ pub fn is_loadable(path: &str) -> bool {
         head.truncate(end);
     }
     let rows: Vec<&[u8]> = lines(strip_bom(&head)).filter(|l| !is_blank(l)).collect();
-    detect_layout(&rows, tab).is_some()
+    detect_layout(&rows, sniff(&rows, tab)).is_some()
 }
 
 /// 読み込み中の表
@@ -328,10 +392,11 @@ fn read_file(
         let rows: Vec<&[u8]> = lines(chunk).filter(|l| !is_blank(l)).collect();
         let mut data = &rows[..];
         if columns.is_none() {
-            let Some(layout) = detect_layout(&rows, tab) else {
+            let f = sniff(&rows, tab);
+            let Some(layout) = detect_layout(&rows, f) else {
                 return Ok(());
             };
-            let Some(c) = start_table(&rows, &layout, tab, t) else {
+            let Some(c) = start_table(&rows, &layout, f, t) else {
                 return Ok(());
             };
             columns = Some(c);
@@ -350,12 +415,9 @@ fn read_file(
 }
 
 /// 見出しとデータの最初の行から、列の読み方を決める。続きとして扱えないファイルは None
-fn start_table(rows: &[&[u8]], layout: &Layout, tab: bool, t: &mut Table) -> Option<Columns> {
-    let header = layout
-        .header
-        .map(|h| split(rows[h], tab))
-        .unwrap_or_default();
-    let sample = split(rows[layout.data], tab);
+fn start_table(rows: &[&[u8]], layout: &Layout, f: Format, t: &mut Table) -> Option<Columns> {
+    let header = layout.header.map(|h| split(rows[h], f)).unwrap_or_default();
+    let sample = split(rows[layout.data], f);
     // 本アプリが行番号軸のデータを出力したファイルは、1 列目が行番号
     // 表示言語が違っても読めるよう、日本語版と英語版の両方の見出しを認める
     let row_column = header.first().is_some_and(|h| {
@@ -363,11 +425,11 @@ fn start_table(rows: &[&[u8]], layout: &Layout, tab: bool, t: &mut Table) -> Opt
             || **h == *text::encode_cp932("行番号")
             || eq_ignore_case(h, "Row No.")
     });
-    let time_column = time_column(rows, layout, &header, &sample, tab);
+    let time_column = time_column(rows, layout, &header, &sample, f);
     // 値の列：日付以外で、最初のデータが数値か空欄のもの
     let keep: Vec<usize> = (0..sample.len())
         .filter(|&i| Some(i) != time_column.map(|(c, _)| c) && !(row_column && i == 0))
-        .filter(|&i| sample[i].is_empty() || number(sample[i]).is_some())
+        .filter(|&i| sample[i].is_empty() || f.number(sample[i]).is_some())
         .collect();
     let names: Vec<String> = keep
         .iter()
@@ -396,7 +458,7 @@ fn start_table(rows: &[&[u8]], layout: &Layout, tab: bool, t: &mut Table) -> Opt
         })
         .collect();
     Some(Columns {
-        tab,
+        format: f,
         time: time_column,
         source,
         first_row: t.rows + 1,
@@ -409,11 +471,11 @@ fn time_column(
     layout: &Layout,
     header: &[&[u8]],
     sample: &[&[u8]],
-    tab: bool,
+    f: Format,
 ) -> Option<(usize, TimeKind)> {
     if let Some(c) = (0..sample.len()).find(|&i| any_datetime(sample[i])) {
         let head = rows[layout.data..].iter().take(SCAN_LINES);
-        let fields = head.filter_map(|l| split(l, tab).get(c).map(|f| f.to_vec()));
+        let fields = head.filter_map(|l| split(l, f).get(c).map(|x| x.to_vec()));
         return Some((
             c,
             TimeKind::Date {
@@ -435,7 +497,7 @@ fn time_column(
 
 /// データ行の読み方
 struct Columns {
-    tab: bool,
+    format: Format,
     /// 横軸の列（なければ横軸は行番号）
     time: Option<(usize, TimeKind)>,
     /// 表の列ごとの、ファイル側の列の位置
@@ -459,10 +521,9 @@ fn parse_chunk(
         if n & 0xFFF == 0 && cancel.load(Ordering::Relaxed) {
             break;
         }
-        if columns.tab {
-            split_tsv_into(line, &mut fields);
-        } else {
-            split_csv_into(line, &mut fields);
+        match columns.format.sep {
+            b'\t' => split_tsv_into(line, &mut fields),
+            sep => split_csv_by_into(line, sep, &mut fields),
         }
         ts[count] = match columns.time {
             Some((c, kind)) => match fields.get(c).and_then(|f| kind.read(f)) {
@@ -474,7 +535,7 @@ fn parse_chunk(
         for (col, src) in cols.iter_mut().zip(&columns.source) {
             col[count] = src
                 .and_then(|s| fields.get(s))
-                .and_then(|f| number(f))
+                .and_then(|f| columns.format.number(f))
                 .unwrap_or(f64::NAN);
         }
         count += 1;
@@ -681,6 +742,28 @@ mod tests {
         assert!(!any_datetime(b"04/05/26"));
         assert!(!any_datetime(b"40/40/2026"));
         assert!(!any_datetime(b"1.5"));
+    }
+
+    #[test]
+    fn semicolon_separated_with_decimal_comma() {
+        let at = |s: &str| parse_datetime_to_ms(s.as_bytes());
+        let d = load(
+            "eu.csv",
+            "Messung;Gerät A\nZeit;Temp;Druck\n31.01.2026 10:00:00,5;21,5;1.013,25\n\
+             31.01.2026 10:00:01;-0,25;1013\n",
+        )
+        .unwrap();
+        assert_eq!(d.names, vec!["Temp", "Druck"]);
+        assert_eq!(d.ts[0], at("2026/01/31 10:00:00.500"));
+        assert_eq!(d.cols[0], vec![21.5, -0.25]);
+        assert_eq!(d.cols[1], vec![1013.25, 1013.0]);
+        // カンマ区切りの CSV は今までどおり（; を含む文字の列があっても）
+        let d = load(
+            "us.csv",
+            "time,v,memo\n2026/01/31 10:00:00,1.5,a;b\n2026/01/31 10:00:01,2,c\n",
+        )
+        .unwrap();
+        assert_eq!(d.cols[0], vec![1.5, 2.0]);
     }
 
     #[test]

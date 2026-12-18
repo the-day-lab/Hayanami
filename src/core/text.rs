@@ -44,6 +44,18 @@ pub fn split_csv(line: &[u8]) -> Vec<&[u8]> {
 
 /// split_csv の結果を、呼び出し側の入れ物に入れる（行ごとのメモリ確保を避ける）
 pub fn split_csv_into<'a>(line: &'a [u8], fields: &mut Vec<&'a [u8]>) {
+    split_csv_by_into(line, b',', fields);
+}
+
+/// split_csv の区切りを sep にしたもの（; 区切りの CSV 用）
+pub fn split_csv_by(line: &[u8], sep: u8) -> Vec<&[u8]> {
+    let mut fields = Vec::new();
+    split_csv_by_into(line, sep, &mut fields);
+    fields
+}
+
+/// split_csv_by の結果を、呼び出し側の入れ物に入れる
+pub fn split_csv_by_into<'a>(line: &'a [u8], sep: u8, fields: &mut Vec<&'a [u8]>) {
     fields.clear();
     let line = trim_newline(line);
     let mut p = 0;
@@ -59,17 +71,17 @@ pub fn split_csv_into<'a>(line: &'a [u8], fields: &mut Vec<&'a [u8]>) {
             if p < len {
                 p += 1; // 閉じ引用符
             }
-            if p < len && line[p] == b',' {
+            if p < len && line[p] == sep {
                 p += 1;
             }
         } else {
             let start = p;
-            while p < len && line[p] != b',' {
+            while p < len && line[p] != sep {
                 p += 1;
             }
             fields.push(&line[start..p]);
             if p < len {
-                p += 1; // カンマ
+                p += 1; // 区切り
             }
         }
     }
