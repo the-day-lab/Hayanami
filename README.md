@@ -15,7 +15,7 @@ A Windows app that loads CSV / TSV time series quickly and compares them in many
 - Scatter plot, histogram and FFT
 - Image output to BMP / PNG / PDF / clipboard, export to CSV / TSV
 - Reload with F5 (or follow appended data); load a table copied from Excel with Ctrl+V
-- Time offset per data set; calculated columns (factor and offset, products, rate of change)
+- Time offset per data set; calculated columns (factor and offset, products, powers, rate of change, integral, low-pass)
 - Go to a date/time (Ctrl+G), marks with notes (M), save and load layouts
 - Logarithmic Y axis, FFT in dB
 
@@ -35,7 +35,7 @@ On exit the app saves the theme, language, display settings, grid line counts, w
 | Use another column as the X axis (XY view) | Right-click a graph → "X axis", or "X axis (all graphs)"; "Connect points" draws lines |
 | Open a scatter plot or histogram | Right-click a graph → "Scatter Plot (Graph N)" etc. Zoom the scatter plot with the wheel (X, Y or both); "View" shows 3+ columns (color, several Y, all pairs, 3D); set histogram bins by count, width, min and max |
 | Reach common actions | Right-click a graph (dragging shows statistics) |
-| Convert units or combine columns | "Actions" → "Add Calculated Column", e.g. `[V]*0.001+5`, `[V]*[I]`, `diff([pos])` |
+| Convert units or combine columns | "Actions" → "Add Calculated Column", e.g. `[V]*0.001+5`, `[V]*[I]`, `diff([pos])`, `integ([flow])`, `lpf([V], 10)`, `sqrt([ax]^2+[ay]^2)` |
 | Count threshold violations | Select a graph with thresholds; the count and total time appear at its bottom right |
 | Go back to the previous zoom | Alt+Left / Alt+Right, or the mouse back/forward buttons |
 | Look at a given date/time | "View" → "Go to Time Range" (Ctrl+G) |

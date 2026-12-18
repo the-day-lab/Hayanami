@@ -296,8 +296,11 @@ const USAGE_JA: &str = concat!(
     "  「時差で入力」は、データの時差と表示したい時差を選んで「時差を反映」を押すと、\n",
     "  ずらす量が入ります（夏時間は自動では判定しないので、該当する方を選びます）。\n",
     "・「操作 → 演算列の追加」で、列を計算して新しい列を作ります。列は [列名] で指定します。\n",
-    "  + - * / ( ) と abs sqrt log10 ln exp diff（1 秒あたりの変化量）が使えます。\n",
-    "  例: [V]*0.001+5（係数とオフセット）、[V]*[I]、diff([位置])\n",
+    "  + - * / ^ ( ) と abs sqrt log10 ln exp diff（1 秒あたりの変化量）integ（時間で積分）\n",
+    "  cumsum（上の行からの合計）lpf（x, 遮断周波数 Hz のローパス）min max（2 つの値）\n",
+    "  clamp（x, 下限, 上限）が使えます。\n",
+    "  例: [V]*0.001+5（係数とオフセット）、[V]*[I]、diff([位置])、sqrt([ax]^2+[ay]^2)、\n",
+    "  integ([流量])、lpf([V], 10)\n",
     "  別のデータの列どうしは計算できません。\n",
     "\n",
     "【15. 表示範囲の指定・目印・レイアウト・対数軸】\n",
@@ -651,8 +654,11 @@ const USAGE_EN: &str = r#"
   Choose the time zone of the data and the one to show, then "Apply time zones" to fill
   the offsets. Daylight saving time is not detected: pick the matching entry.
 - "Actions > Add Calculated Column" makes a new column from a formula. Write columns as [name].
-  + - * / ( ) and abs sqrt log10 ln exp diff (change per second) are available.
-  e.g. [V]*0.001+5 (factor and offset), [V]*[I], diff([pos])
+  + - * / ^ ( ) and abs sqrt log10 ln exp diff (change per second), integ (integral over
+  time), cumsum (running sum), lpf (x, cutoff in Hz: low-pass), min max (two values) and
+  clamp (x, low, high) are available.
+  e.g. [V]*0.001+5 (factor and offset), [V]*[I], diff([pos]), sqrt([ax]^2+[ay]^2),
+  integ([flow]), lpf([V], 10)
   Columns of different data sets cannot be combined.
 
 [15. Time range, marks, layout and log axis]

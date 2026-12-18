@@ -477,7 +477,7 @@ impl Modal {
 
 impl App {
     pub(super) fn derived_ui(&mut self, ctx: &egui::Context, s: &mut DerivedDlg) -> bool {
-        dialog(ctx, "derived_column", t_derived(), (480.0, 330.0), |ui| {
+        dialog(ctx, "derived_column", t_derived(), (560.0, 390.0), |ui| {
             s.source = s.source.min(self.sources.len().saturating_sub(1));
             let data = self.sources.get(s.source).and_then(|x| x.data.clone());
             egui::Grid::new("derived_rows")
@@ -485,7 +485,7 @@ impl App {
                 .show(ui, |ui| {
                     ui.label(tr!("データ", "Data"));
                     egui::ComboBox::from_id_salt("derived_source")
-                        .width(340.0)
+                        .width(420.0)
                         .truncate()
                         .selected_text(source_label(&self.sources, s.source))
                         .show_ui(ui, |ui| {
@@ -497,7 +497,7 @@ impl App {
                     ui.end_row();
                     ui.label(tr!("列を式へ", "Insert column"));
                     egui::ComboBox::from_id_salt("derived_insert")
-                        .width(340.0)
+                        .width(420.0)
                         .selected_text(tr!("（選ぶと式の末尾に入る）", "(appends to the formula)"))
                         .show_ui(ui, |ui| {
                             for name in data.iter().flat_map(|d| &d.names) {
@@ -508,13 +508,13 @@ impl App {
                         });
                     ui.end_row();
                     ui.label(tr!("式", "Formula"));
-                    ui.add(TextEdit::singleline(&mut s.formula).desired_width(340.0));
+                    ui.add(TextEdit::singleline(&mut s.formula).desired_width(420.0));
                     ui.end_row();
                     ui.label(tr!("列の名前", "Column name"));
                     ui.add(
                         TextEdit::singleline(&mut s.name)
                             .hint_text(tr!("空欄なら式がそのまま名前", "empty: use the formula"))
-                            .desired_width(340.0),
+                            .desired_width(420.0),
                     );
                     ui.end_row();
                 });
@@ -561,20 +561,32 @@ impl App {
 
 /// 演算列の式で使えるものの早見表（左に演算子、右に関数を並べる）
 fn formula_guide(ui: &mut Ui) {
-    let ops: [(&str, &str); 5] = [
+    let ops: [(&str, &str); 6] = [
         (tr!("[列名]", "[name]"), tr!("列の値", "column values")),
         ("+ - * /", tr!("四則（* / が先）", "arithmetic (* / first)")),
+        ("a^b", tr!("べき乗（いちばん先）", "power (before all)")),
         ("( )", tr!("中を先に計算", "evaluate first")),
         ("-x", tr!("符号を反転", "negate")),
         ("1.5  1e-3", tr!("数値（指数も可）", "numbers")),
     ];
-    let funcs: [(&str, &str); 6] = [
-        ("abs(x)", tr!("絶対値", "absolute value")),
-        ("sqrt(x)", tr!("平方根", "square root")),
-        ("log10(x)", tr!("常用対数", "base-10 log")),
-        ("ln(x)", tr!("自然対数", "natural log")),
-        ("exp(x)", tr!("e の x 乗", "e to the x")),
+    let funcs: [(&str, &str); 8] = [
+        ("abs  sqrt", tr!("絶対値・平方根", "absolute, square root")),
+        ("log10  ln  exp", tr!("対数・e の x 乗", "logs, e to the x")),
         ("diff(x)", tr!("1 秒あたりの変化量", "change per second")),
+        (
+            "integ(x)",
+            tr!("時間で積分（秒）", "integral over time (s)"),
+        ),
+        ("cumsum(x)", tr!("上の行からの合計", "running sum")),
+        (
+            "lpf(x, Hz)",
+            tr!("ローパス（遮断周波数）", "low-pass (cutoff)"),
+        ),
+        (
+            "min/max(a, b)",
+            tr!("小さい方・大きい方", "smaller, larger"),
+        ),
+        ("clamp(x, lo, hi)", tr!("範囲に収める", "limit to a range")),
     ];
     egui::Frame::NONE
         .stroke(egui::Stroke::new(1.0, theme::separator()))
@@ -597,8 +609,8 @@ fn formula_guide(ui: &mut Ui) {
                 });
         });
     ui.label(tr!(
-        "例: [V]*0.001+5 ／ [V]*[I] ／ diff([位置])　0 で割るなど計算できない行は値なし",
-        "e.g. [V]*0.001+5, [V]*[I], diff([pos]). Rows that cannot be computed have no value"
+        "例: [V]*0.001+5 ／ sqrt([ax]^2+[ay]^2) ／ lpf([V], 10)　0 で割るなど計算できない行は値なし",
+        "e.g. [V]*0.001+5, sqrt([ax]^2+[ay]^2), lpf([V], 10). Rows that cannot be computed have no value"
     ));
 }
 

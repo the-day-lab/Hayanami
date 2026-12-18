@@ -1,7 +1,8 @@
 //! 演算列の式（列どうしの計算）。
 //!
-//! 列は `[列名]` で指定する。使えるのは数値、+ - * /、かっこ、
-//! 関数 abs・sqrt・log10・ln・exp・diff（1 秒あたりの変化量。行番号のデータは 1 行あたり）
+//! 列は `[列名]` で指定する。使えるのは数値、+ - * / ^、かっこ、
+//! 関数 abs・sqrt・log10・ln・exp・diff（1 秒あたりの変化量。行番号のデータは 1 行あたり）・
+//! integ（時間積分）・cumsum（累積和）・lpf（1 次ローパス）・min・max・clamp
 
 use super::data::LogData;
 use crate::tr;
@@ -118,6 +119,20 @@ impl<'a> Parser<'a> {
         if self.eat('+') {
             return self.factor();
         }
+        self.power()
+    }
+
+    /// べき乗（右から結び付く。-2^2 は -(2^2)、2^-1 も書ける）
+    fn power(&mut self) -> Result<Value, String> {
+        let base = self.primary()?;
+        if self.eat('^') {
+            let exponent = self.factor()?;
+            return Ok(base.zip(exponent, f64::powf));
+        }
+        Ok(base)
+    }
+
+    fn primary(&mut self) -> Result<Value, String> {
         if self.eat('(') {
             let v = self.sum()?;
             return self.close(v);
@@ -131,19 +146,11 @@ impl<'a> Parser<'a> {
             .unwrap_or(rest.len());
         let name = &rest[..word];
         if name.starts_with(|c: char| c.is_ascii_alphabetic()) {
-            let f: fn(f64) -> f64 = match name {
-                "abs" => f64::abs,
-                "sqrt" => f64::sqrt,
-                "log10" => f64::log10,
-                "ln" => f64::ln,
-                "exp" => f64::exp,
-                "diff" => |v| v,
-                _ => {
-                    return Err(tr!(
-                        format!("知らない名前です: {name}（列は [列名] で指定します）"),
-                        format!("Unknown name: {name} (write columns as [name])")
-                    ));
-                }
+            let Some(arity) = arity(name) else {
+                return Err(tr!(
+                    format!("知らない名前です: {name}（列は [列名] で指定します）"),
+                    format!("Unknown name: {name} (write columns as [name])")
+                ));
             };
             self.pos += word;
             if !self.eat('(') {
@@ -152,15 +159,76 @@ impl<'a> Parser<'a> {
                     format!("( is required after {name}.")
                 ));
             }
-            let v = self.sum()?;
-            let v = self.close(v)?;
-            return Ok(if name == "diff" {
-                self.diff(v)
-            } else {
-                v.map(f)
-            });
+            let mut args = vec![self.sum()?];
+            while self.eat(',') {
+                args.push(self.sum()?);
+            }
+            if !self.eat(')') {
+                return Err(tr!("かっこが閉じていません。", "A parenthesis is not closed.").into());
+            }
+            if args.len() != arity {
+                return Err(tr!(
+                    format!("{name} には値を {arity} つ渡します。"),
+                    format!("{name} takes {arity} value(s).")
+                ));
+            }
+            return self.call(name, args);
         }
         self.number()
+    }
+
+    /// 関数を計算する（引数の数は確かめてある）
+    fn call(&self, name: &str, mut args: Vec<Value>) -> Result<Value, String> {
+        let last = args.pop().unwrap_or(Value::Constant(f64::NAN));
+        let nan_or = |a: f64, b: f64, f: fn(f64, f64) -> f64| {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else {
+                f(a, b)
+            }
+        };
+        Ok(match name {
+            "abs" => last.map(f64::abs),
+            "sqrt" => last.map(f64::sqrt),
+            "log10" => last.map(f64::log10),
+            "ln" => last.map(f64::ln),
+            "exp" => last.map(f64::exp),
+            "diff" => self.diff(last),
+            "integ" => self.integ(last),
+            "cumsum" => self.cumsum(last),
+            "min" => args
+                .pop()
+                .unwrap_or(Value::Constant(f64::NAN))
+                .zip(last, |a, b| nan_or(a, b, f64::min)),
+            "max" => args
+                .pop()
+                .unwrap_or(Value::Constant(f64::NAN))
+                .zip(last, |a, b| nan_or(a, b, f64::max)),
+            "clamp" => {
+                let lo = args.pop().unwrap_or(Value::Constant(f64::NAN));
+                let x = args.pop().unwrap_or(Value::Constant(f64::NAN));
+                x.zip(lo, |a, b| nan_or(a, b, f64::max))
+                    .zip(last, |a, b| nan_or(a, b, f64::min))
+            }
+            "lpf" => {
+                let Value::Constant(fc) = last else {
+                    return Err(tr!(
+                        "lpf の 2 つ目（遮断周波数 Hz）は数値で書きます。",
+                        "The second value of lpf (cutoff in Hz) must be a number."
+                    )
+                    .into());
+                };
+                if !(fc > 0.0 && fc.is_finite()) {
+                    return Err(tr!(
+                        "lpf の遮断周波数は 0 より大きい数にします。",
+                        "The cutoff of lpf must be greater than 0."
+                    )
+                    .into());
+                }
+                self.lpf(args.pop().unwrap_or(Value::Constant(f64::NAN)), fc)
+            }
+            _ => last,
+        })
     }
 
     fn close(&mut self, v: Value) -> Result<Value, String> {
@@ -227,6 +295,72 @@ impl<'a> Parser<'a> {
         Ok(Value::Constant(v))
     }
 
+    /// 時間で積分する（台形。時間は秒、行番号のデータは 1 行 1 秒）。最初の値のある行が 0。
+    /// 値のない行は値なしにし、前後の値のある行の間はつないで足す
+    fn integ(&self, v: Value) -> Value {
+        let v = v.into_rows(self.data.count());
+        let mut acc = 0.0;
+        let mut prev: Option<(f64, f64)> = None;
+        Value::Rows(
+            v.iter()
+                .zip(&self.data.ts)
+                .map(|(&v, &t)| {
+                    if !v.is_finite() {
+                        return f64::NAN;
+                    }
+                    if let Some((pv, pt)) = prev {
+                        acc += (v + pv) / 2.0 * (t - pt) / 1000.0;
+                    }
+                    prev = Some((v, t));
+                    acc
+                })
+                .collect(),
+        )
+    }
+
+    /// 上の行からの合計（値のない行は値なしにし、合計には足さない）
+    fn cumsum(&self, v: Value) -> Value {
+        let mut acc = 0.0;
+        let rows = v.into_rows(self.data.count());
+        Value::Rows(
+            rows.iter()
+                .map(|&v| {
+                    if !v.is_finite() {
+                        return f64::NAN;
+                    }
+                    acc += v;
+                    acc
+                })
+                .collect(),
+        )
+    }
+
+    /// 1 次のローパス（遮断周波数 fc Hz。間隔は時刻から取る。行番号のデータは 1 行 1 秒）
+    fn lpf(&self, v: Value, fc: f64) -> Value {
+        let rc = 1.0 / (2.0 * std::f64::consts::PI * fc);
+        let rows = v.into_rows(self.data.count());
+        let mut state: Option<(f64, f64)> = None;
+        Value::Rows(
+            rows.iter()
+                .zip(&self.data.ts)
+                .map(|(&x, &t)| {
+                    if !x.is_finite() {
+                        return f64::NAN;
+                    }
+                    let y = match state {
+                        Some((y, pt)) => {
+                            let dt = ((t - pt) / 1000.0).max(0.0);
+                            y + dt / (rc + dt) * (x - y)
+                        }
+                        None => x,
+                    };
+                    state = Some((y, t));
+                    y
+                })
+                .collect(),
+        )
+    }
+
     /// 前の値がある行との変化量を、時間（秒）で割る。行番号のデータは 1 行が 1 秒ぶんなので行あたりになる
     fn diff(&self, v: Value) -> Value {
         let v = v.into_rows(self.data.count());
@@ -246,6 +380,16 @@ impl<'a> Parser<'a> {
                 .collect(),
         )
     }
+}
+
+/// 関数の名前と、渡す値の数
+fn arity(name: &str) -> Option<usize> {
+    Some(match name {
+        "abs" | "sqrt" | "log10" | "ln" | "exp" | "diff" | "integ" | "cumsum" => 1,
+        "min" | "max" | "lpf" => 2,
+        "clamp" => 3,
+        _ => return None,
+    })
 }
 
 /// 式を data の全部の行で計算する。数にならない行（0 で割るなど）は値なし（NaN）
@@ -308,8 +452,55 @@ mod tests {
     }
 
     #[test]
+    fn power_and_functions_with_several_values() {
+        assert_eq!(eval("[v]^2"), [1.0, 4.0, 16.0]);
+        assert_eq!(eval("-2^2"), [-4.0; 3]);
+        assert_eq!(eval("2^3^2"), [512.0; 3]);
+        assert_eq!(eval("2^-1"), [0.5; 3]);
+        assert_eq!(eval("sqrt([v]^2 + 3^2)")[2], 5.0);
+        assert_eq!(eval("min([v], 2)"), [1.0, 2.0, 2.0]);
+        assert_eq!(eval("max([v], 2)"), [2.0, 2.0, 4.0]);
+        assert_eq!(eval("clamp([v], 1.5, 3)"), [1.5, 2.0, 3.0]);
+        // 値のない行は値なしのまま
+        assert!(eval("max([temp [C]], 1)")[2].is_nan());
+    }
+
+    #[test]
+    fn integral_sum_and_low_pass() {
+        // 0.5 秒ごとに 1, 2, 4：台形で 0, 0.75, 2.25
+        assert_eq!(eval("integ([v])"), [0.0, 0.75, 2.25]);
+        assert_eq!(eval("cumsum([v])"), [1.0, 3.0, 7.0]);
+        // 値のない行は合計に足さない
+        let c = eval("cumsum([temp [C]])");
+        assert_eq!(&c[..2], [2.0, 2.0]);
+        assert!(c[2].is_nan());
+        // ローパス：最初は同じ値、あとは元の値へ近づく（越えない）
+        let y = eval("lpf([v], 0.5)");
+        assert_eq!(y[0], 1.0);
+        assert!(y[1] > 1.0 && y[1] < 2.0 && y[2] > y[1] && y[2] < 4.0);
+        // 遮断周波数がとても高ければ、ほぼ元の値
+        let y = eval("lpf([v], 1e6)");
+        assert!((y[2] - 4.0).abs() < 1e-3);
+    }
+
+    #[test]
     fn mistakes_are_reported() {
-        for bad in ["", "[x]", "v", "([v]", "[v] [v]", "1 +", "foo(1)", "diff 1"] {
+        for bad in [
+            "",
+            "[x]",
+            "v",
+            "([v]",
+            "[v] [v]",
+            "1 +",
+            "foo(1)",
+            "diff 1",
+            "min(1)",
+            "abs(1, 2)",
+            "lpf([v], [v])",
+            "lpf([v], 0)",
+            "clamp(1, 2",
+            "2^",
+        ] {
             assert!(evaluate(&data(), bad).is_err(), "{bad}");
         }
         let deep = "(".repeat(10_000);
