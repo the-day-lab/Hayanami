@@ -9,7 +9,7 @@ A Windows app that loads CSV / TSV time series quickly and compares them in many
 ![Hayanami screenshot](images/screenshot.png)
 
 ## Features
-- Drag and drop CSV / TSV files, folders or ZIP files (up to 32 sources)
+- Drag and drop CSV / TSV files, folders, ZIP files or gzip files such as `data.csv.gz` (up to 32 sources)
 - Zoom and pan, synced graphs, overlay, difference, thresholds, moving average
 - Statistics, linear fit and A/B comparison of a selected range
 - Scatter plot, histogram and FFT

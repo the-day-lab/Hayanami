@@ -1,4 +1,4 @@
-//! ドロップされたパスの展開（フォルダの再帰探索・ZIP の解凍）
+//! ドロップされたパスの展開（フォルダの再帰探索・ZIP と .gz の解凍）
 
 use super::parser::{is_loadable, table_extension};
 use super::text::decode;
@@ -7,10 +7,36 @@ use std::path::{Component, Path, PathBuf};
 /// フォルダ/ZIP の探索深さ（直下＋2 階層下まで）
 pub const FOLDER_RECURSE_DEPTH: usize = 2;
 
-/// 拡張子が .zip か
+/// 解凍してから読むファイル（.zip か .gz）か
 pub fn is_zip(path: &Path) -> bool {
     path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip") || is_gz(path))
+}
+
+/// 拡張子が .gz か
+fn is_gz(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("gz"))
+}
+
+/// .gz を一時フォルダへ解凍する。data.csv.gz は data.csv になる
+fn extract_gz(gz_path: &Path) -> Option<(PathBuf, Vec<String>)> {
+    let name = gz_path.file_stem()?.to_str()?;
+    let name = inside_path(name.trim_end_matches([' ', '.']))?;
+    let f = std::fs::File::open(gz_path).ok()?;
+    let temp = unique_temp_dir()?;
+    let out = temp.join(name);
+    // 複数の部分をつないだ .gz も最後まで読む
+    let mut r = flate2::read::MultiGzDecoder::new(std::io::BufReader::new(f));
+    let ok = std::fs::File::create(&out)
+        .and_then(|mut w| std::io::copy(&mut r, &mut w))
+        .is_ok();
+    let files = if ok && table_extension(&out).is_some() {
+        vec![out.to_string_lossy().into_owned()]
+    } else {
+        Vec::new()
+    };
+    Some((temp, files))
 }
 
 /// フォルダ内のファイルを名前順にたどる（名前が '.' で始まるものは飛ばす）。
@@ -65,6 +91,9 @@ pub fn expand_paths(paths: &[PathBuf]) -> (Vec<String>, Vec<PathBuf>) {
 /// ZIP を一時フォルダへ解凍し、中のデータファイル（csv/tsv/txt/log、2 階層下まで）を返す。
 /// 戻り値は (一時フォルダ, ファイルのパス)。失敗時は None
 pub fn extract_zip(zip_path: &Path) -> Option<(PathBuf, Vec<String>)> {
+    if is_gz(zip_path) {
+        return extract_gz(zip_path);
+    }
     let f = std::fs::File::open(zip_path).ok()?;
     let mut archive = zip::ZipArchive::new(f).ok()?;
     let temp = unique_temp_dir()?;
@@ -266,6 +295,32 @@ mod tests {
         let names: Vec<&str> = files.iter().map(|f| base_name(f)).collect();
         assert_eq!(names, vec!["表.csv"]);
         let _ = std::fs::remove_dir_all(&temp);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gz_is_extracted_under_its_own_name() {
+        let dir = std::env::temp_dir().join(format!("波形ビューア_gz_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let gz = dir.join("記録.CSV.gz");
+        let mut w = flate2::write::GzEncoder::new(
+            std::fs::File::create(&gz).unwrap(),
+            flate2::Compression::default(),
+        );
+        w.write_all(b"time,v\n2026/01/01 00:00:00,1\n2026/01/01 00:00:01,2\n")
+            .unwrap();
+        w.finish().unwrap();
+        assert!(is_zip(&gz));
+        let (temp, files) = extract_zip_loadable(&gz).unwrap();
+        let names: Vec<&str> = files.iter().map(|f| base_name(f)).collect();
+        assert_eq!(names, vec!["記録.CSV"]);
+        // 中身が壊れた .gz は、読み込むファイルなしで終わる
+        std::fs::write(&gz, b"not gzip").unwrap();
+        let (temp2, files) = extract_zip_loadable(&gz).unwrap();
+        assert!(files.is_empty());
+        let _ = std::fs::remove_dir_all(&temp);
+        let _ = std::fs::remove_dir_all(&temp2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

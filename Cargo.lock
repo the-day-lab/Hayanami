@@ -936,6 +936,7 @@ dependencies = [
  "egui",
  "embed-resource",
  "encoding_rs",
+ "flate2",
  "png",
  "raw-window-handle",
  "rfd",

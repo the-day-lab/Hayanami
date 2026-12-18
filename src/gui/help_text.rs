@@ -24,6 +24,7 @@ const USAGE_JA: &str = concat!(
     "・フォルダをドロップすると、フォルダ内（2階層下まで）のデータファイルをまとめて読み込みます。\n",
     "・ZIPファイルをそのまま渡すと、自動的に解凍してパースします\n",
     "  （ZIP内のフォルダも2階層下まで探索します）。\n",
+    "・gzip で圧縮したファイル（例：data.csv.gz）も、そのまま渡せば解凍して読み込みます。\n",
     "・名前の末尾の「_数字」を除いて同じファイルは、1つのデータにつなぎます。\n",
     "  同じファイル名が複数のフォルダにあるときは、フォルダごとに分けます。\n",
     "・対応フォーマット：CSV（カンマ区切り）、TSV（タブ区切り）\n",
@@ -425,6 +426,7 @@ const USAGE_EN: &str = r#"
 - Drop a folder to load all data files in it (up to 2 levels deep).
 - Pass a ZIP file as it is and it is extracted and parsed automatically
   (folders inside the ZIP are also searched up to 2 levels).
+- gzip-compressed files (e.g. data.csv.gz) are also decompressed and loaded.
 - Files whose names differ only in a trailing "_number" are joined into one data set.
   When the same file name exists in several folders, each folder is kept separate.
 - Supported formats: CSV (comma separated), TSV (tab separated)
