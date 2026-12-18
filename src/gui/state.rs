@@ -233,7 +233,7 @@ impl Default for DisplaySettings {
 }
 
 /// グラフ 1 つ分の状態
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GraphState {
     pub src: Option<usize>,
     pub col: Option<usize>,

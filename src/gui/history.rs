@@ -1,7 +1,7 @@
-//! 表示範囲の履歴（戻る・進む）。
+//! 操作の履歴（戻る・進む）。表示範囲の履歴と、取り消し（Ctrl+Z）の両方に使う。
 //!
-//! 毎フレーム今の表示範囲を見て、動きが SETTLE だけ止まったら 1 手として記録する。
-//! ホイールを続けて回したズームや、ドラッグ中の細かな動きは 1 手にまとまる。
+//! 毎フレーム今の状態を見て、変化が SETTLE だけ止まったら 1 手として記録する。
+//! ホイールを続けて回したズームや、ドラッグ中の細かな動き、入力欄への 1 文字ずつの入力は 1 手にまとまる。
 
 use std::time::{Duration, Instant};
 
@@ -13,20 +13,38 @@ pub const SETTLE: Duration = Duration::from_millis(400);
 /// 戻れる手数
 const MAX_STEPS: usize = 50;
 
-#[derive(Default)]
-pub struct ViewHistory {
-    back: Vec<Views>,
-    forward: Vec<Views>,
-    /// 最後に記録した（または戻る・進むで移った）表示範囲
-    stable: Option<Views>,
-    /// 記録する前の、最後に見た表示範囲と、それに変わった時刻
-    seen: Option<(Views, Instant)>,
+/// 表示範囲の履歴
+pub type ViewHistory = History<Views>;
+
+pub struct History<T> {
+    back: Vec<T>,
+    forward: Vec<T>,
+    /// 最後に記録した（または戻る・進むで移った）状態
+    stable: Option<T>,
+    /// 記録する前の、最後に見た状態と、それに変わった時刻
+    seen: Option<(T, Instant)>,
 }
 
-impl ViewHistory {
+impl<T> Default for History<T> {
+    fn default() -> Self {
+        Self {
+            back: Vec::new(),
+            forward: Vec::new(),
+            stable: None,
+            seen: None,
+        }
+    }
+}
+
+impl<T: Clone + PartialEq> History<T> {
+    /// 履歴を消す（次に見た状態から記録し直す）
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     /// 毎フレーム呼ぶ。busy（ドラッグ中など）の間は記録しない。
     /// 記録を待っているときは、次に見直すまでの時間を返す（その時間後に描き直してもらう）
-    pub fn observe(&mut self, cur: &Views, busy: bool, now: Instant) -> Option<Duration> {
+    pub fn observe(&mut self, cur: &T, busy: bool, now: Instant) -> Option<Duration> {
         let Some(stable) = &self.stable else {
             self.stable = Some(cur.clone());
             return None;
@@ -46,8 +64,9 @@ impl ViewHistory {
         if busy || waited < SETTLE {
             return Some(SETTLE.saturating_sub(waited).max(Duration::from_millis(50)));
         }
-        let old = self.stable.replace(cur.clone()).unwrap_or_default();
-        self.back.push(old);
+        if let Some(old) = self.stable.replace(cur.clone()) {
+            self.back.push(old);
+        }
         if self.back.len() > MAX_STEPS {
             self.back.remove(0);
         }
@@ -56,8 +75,8 @@ impl ViewHistory {
         None
     }
 
-    /// 1 手戻る。移る先の表示範囲を返す（戻れなければ None）
-    pub fn back(&mut self, cur: &Views) -> Option<Views> {
+    /// 1 手戻る。移る先の状態を返す（戻れなければ None）
+    pub fn back(&mut self, cur: &T) -> Option<T> {
         let stable = self.stable.clone()?;
         self.seen = None;
         if *cur != stable {
@@ -71,8 +90,8 @@ impl ViewHistory {
         Some(prev)
     }
 
-    /// 1 手進む。移る先の表示範囲を返す（進めなければ None）
-    pub fn forward(&mut self, cur: &Views) -> Option<Views> {
+    /// 1 手進む。移る先の状態を返す（進めなければ None）
+    pub fn forward(&mut self, cur: &T) -> Option<T> {
         let stable = self.stable.clone()?;
         // 戻ったあとに動かしたら、進む先は無い
         if *cur != stable {

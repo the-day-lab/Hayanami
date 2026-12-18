@@ -191,7 +191,18 @@ pub struct App {
     recent: Vec<PathBuf>,
     /// 表示範囲の履歴（Alt+← / Alt+→、マウスの戻る・進むボタン）
     view_history: super::history::ViewHistory,
+    /// 取り消し（Ctrl+Z）の履歴と、記録を始めたときのソースの並び（変わったら履歴を消す）
+    undo: super::history::History<UndoState>,
+    undo_sources: Vec<u64>,
     pub ctx: egui::Context,
+}
+
+/// 取り消しで戻す内容（グラフの並び・列・入力欄・目印）。表示範囲は含めない（表示範囲の履歴が受け持つ）
+#[derive(Clone, PartialEq)]
+pub struct UndoState {
+    graphs: Vec<GraphState>,
+    graph_count: usize,
+    marks: Vec<Mark>,
 }
 
 impl App {
@@ -269,6 +280,8 @@ impl App {
             window: config.window,
             recent: config.recent,
             view_history: super::history::ViewHistory::default(),
+            undo: super::history::History::default(),
+            undo_sources: Vec::new(),
             ctx,
         }
     }
@@ -427,6 +440,51 @@ impl App {
             .iter()
             .map(|g| (g.view_min, g.view_max))
             .collect()
+    }
+
+    /// 取り消しの履歴に残す今の状態（表示範囲は除く）
+    fn undo_state(&self) -> UndoState {
+        UndoState {
+            graphs: self
+                .graphs
+                .iter()
+                .map(|g| GraphState {
+                    view_min: 0.0,
+                    view_max: 0.0,
+                    ..g.clone()
+                })
+                .collect(),
+            graph_count: self.graph_count,
+            marks: self.marks.clone(),
+        }
+    }
+
+    /// 操作を 1 手取り消す（redo ならやり直す）。動けなければ音で知らせる。
+    /// 表示範囲は今のままにする
+    pub fn step_undo(&mut self, redo: bool) {
+        let cur = self.undo_state();
+        let to = if redo {
+            self.undo.forward(&cur)
+        } else {
+            self.undo.back(&cur)
+        };
+        let Some(to) = to else {
+            super::win32::beep();
+            return;
+        };
+        for (i, mut g) in to.graphs.into_iter().enumerate() {
+            if let Some(old) = self.graphs.get(i) {
+                (g.view_min, g.view_max) = (old.view_min, old.view_max);
+            }
+            match self.graphs.get_mut(i) {
+                Some(slot) => *slot = g,
+                None => self.graphs.push(g),
+            }
+        }
+        self.graph_count = to.graph_count;
+        self.marks = to.marks;
+        let count = self.graph_count;
+        self.selected.retain(|&g| g < count);
     }
 
     /// 表示範囲を 1 手戻す（forward なら進める）。動けなければ音で知らせる
@@ -1794,6 +1852,15 @@ impl App {
                     ui.close();
                     self.reset_view();
                 }
+                for (label, redo) in [
+                    (tr!("元に戻す (Ctrl+Z)", "Undo (Ctrl+Z)"), false),
+                    (tr!("やり直す (Ctrl+Y)", "Redo (Ctrl+Y)"), true),
+                ] {
+                    if ui.button(label).clicked() {
+                        ui.close();
+                        self.step_undo(redo);
+                    }
+                }
                 for (label, forward) in [
                     (
                         tr!("表示範囲を戻る (Alt+←)", "Previous view (Alt+Left)"),
@@ -1995,6 +2062,18 @@ impl eframe::App for App {
             if back || forward {
                 self.step_view_history(forward);
             }
+            // 取り消し：Ctrl+Z、やり直し：Ctrl+Y か Ctrl+Shift+Z（入力欄の中では、その欄の取り消し）
+            let (undo, redo) = ctx.input_mut(|i| {
+                let redo = i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)
+                    || i.consume_key(
+                        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                        egui::Key::Z,
+                    );
+                (i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z), redo)
+            });
+            if undo || redo {
+                self.step_undo(redo);
+            }
         }
         if !modal_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::G)) {
             self.open_range_dialog();
@@ -2088,6 +2167,21 @@ impl eframe::App for App {
             .view_history
             .observe(&views, busy, std::time::Instant::now())
         {
+            ctx.request_repaint_after(wait);
+        }
+        // グラフの並び・列・入力欄・目印の変化も、止まったら取り消しの 1 手として残す。
+        // データを読み込んだり消したりしたら、前の手は列の番号が合わなくなるので消す
+        let ids: Vec<u64> = self
+            .sources
+            .iter()
+            .map(|s| if s.data.is_some() { s.id } else { 0 })
+            .collect();
+        if ids != self.undo_sources {
+            self.undo.reset();
+            self.undo_sources = ids;
+        }
+        let state = self.undo_state();
+        if let Some(wait) = self.undo.observe(&state, busy, std::time::Instant::now()) {
             ctx.request_repaint_after(wait);
         }
 

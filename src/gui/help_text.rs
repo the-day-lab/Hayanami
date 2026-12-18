@@ -132,6 +132,8 @@ const USAGE_JA: &str = concat!(
     "  （Shift併用で細かい刻み幅） / Homeキー: スケールリセットと同じく全体表示に戻す\n",
     "  Ctrl+←→キー: 次/前のしきい値超過区間へジャンプ（「超過区間ジャンプ」ボタンと同じ）\n",
     "  Alt+←→キー（マウスの戻る・進むボタン）: 拡大・移動の前の表示範囲へ戻る／進む\n",
+    "  Ctrl+Z / Ctrl+Y : グラフへの列の配置・並べ替え・重ね・入力欄・目印の変更を取り消す／やり直す\n",
+    "                    （表示範囲は Alt+← で戻します。データを読み込むと、それより前には戻れません）\n",
     "\n",
     "【4. ツールチップ・クロスヘア】\n",
     "・グラフエリアにマウスを乗せると、全グラフを貫く垂直のガイド線が表示されます。\n",
@@ -541,6 +543,8 @@ const USAGE_EN: &str = r#"
   Left/Right: pan / +,-: zoom (finer steps with Shift) / Home: show all
   Ctrl+Left/Right: jump to the previous or next threshold violation
   Alt+Left/Right (mouse back/forward buttons): previous or next view after zoom and pan
+  Ctrl+Z / Ctrl+Y: undo or redo changes to columns in graphs, order, overlays, fields and
+                   marks (views go back with Alt+Left; loading data clears the undo steps)
 
 [4. Tooltip and crosshair]
 - Hovering over the graph area shows a vertical guide line across all graphs.

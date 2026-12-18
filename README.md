@@ -39,6 +39,7 @@ On exit the app saves the theme, language, display settings, grid line counts, w
 | Convert units or combine columns | "Actions" → "Add Calculated Column", e.g. `[V]*0.001+5`, `[V]*[I]`, `diff([pos])`, `integ([flow])`, `lpf([V], 10)`, `sqrt([ax]^2+[ay]^2)` |
 | Count threshold violations | Select a graph with thresholds; the count and total time appear at its bottom right |
 | Go back to the previous zoom | Alt+Left / Alt+Right, or the mouse back/forward buttons |
+| Undo a change to the graphs | Ctrl+Z (redo with Ctrl+Y): placing columns, reordering, overlays, fields and marks |
 | Look at a given date/time | "View" → "Go to Time Range" (Ctrl+G) |
 | Mark a point of interest | Point at a graph and press M; notes in "Actions" → "Marks" |
 | Find every place a value goes above or below a level | "Actions" → "Find Events": list them, jump to each, or mark them all |
