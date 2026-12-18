@@ -6,6 +6,8 @@ English | [日本語](README.ja.md)
 
 A Windows app that loads CSV / TSV time series quickly and compares them in many graphs (up to 50 by default).
 
+![Hayanami screenshot](images/screenshot.png)
+
 ## Features
 - Drag and drop CSV / TSV files, folders or ZIP files (up to 32 sources)
 - Zoom and pan, synced graphs, overlay, difference, thresholds, moving average
@@ -55,6 +57,8 @@ On exit the app saves the theme, language, display settings, grid line counts, w
 | Columns | The column list. Lists the loaded columns; "Source" and "Filter" narrow it |
 | Side panel | Its fields apply to the selected graph only (click a graph to select it; orange frame). "ALL" copies a value to every graph |
 | G1 ... | The graphs. One per column placed, and columns can be overlaid. The number of graphs and of columns per graph are limited in Display Settings (default 50) |
+
+![Dragging columns from the list to place and overlay graphs](images/demo.gif)
 
 - Click a graph to select it; Ctrl+click selects several. Esc or a click on an empty part of the column list clears the selection. With several selected, a changed field is set in all of them.
 - Double-click a row of the column list to overlay it onto the selected graph (with none selected: a new graph).
