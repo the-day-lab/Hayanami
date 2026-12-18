@@ -95,6 +95,7 @@ pub enum Modal {
     Range(super::tools::RangeDlg),
     Derived(super::tools::DerivedDlg),
     Marks,
+    Events(super::tools::EventsDlg),
 }
 
 // 窓の題名（Win32 の持ち主・無効化の設定で、窓を題名で見分けるのにも使う）。
@@ -156,6 +157,7 @@ impl Modal {
             Modal::Range(_) => vec![super::tools::t_range()],
             Modal::Derived(_) => vec![super::tools::t_derived()],
             Modal::Marks => vec![super::tools::t_marks()],
+            Modal::Events(_) => vec![super::tools::t_events()],
         }
     }
     pub fn stats(graph_idx: usize, column: String, text: String, stats: SelectionStats) -> Self {
@@ -268,6 +270,7 @@ impl App {
                 Modal::Marks => self.marks_ui(ctx).then_some(Modal::Marks),
                 Modal::Range(mut s) => self.range_ui(ctx, &mut s).then_some(Modal::Range(s)),
                 Modal::Derived(mut s) => self.derived_ui(ctx, &mut s).then_some(Modal::Derived(s)),
+                Modal::Events(mut s) => self.events_ui(ctx, &mut s).then_some(Modal::Events(s)),
             };
             // 統計・比較の後続処理で別のモーダルが設定されていれば、そちらを優先する
             if self.modal.is_none() {

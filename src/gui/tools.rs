@@ -1,10 +1,11 @@
-//! 追加の道具のダイアログ（時間ずらし・表示範囲の指定・演算列・目印）
+//! 追加の道具のダイアログ（時間ずらし・表示範囲の指定・演算列・目印・条件で探す）
 
 use super::app::App;
 use super::dialogs::{Modal, dialog_builder};
-use super::state::{Source, source_label};
+use super::state::{Source, add_mark, format_elapsed, source_label};
 use super::theme;
 use egui::{ScrollArea, TextEdit, Ui, ViewportId};
+use hayanami::core::stats::{Event, find_events};
 use hayanami::core::time::{format_timestamp_full_into, format_timestamp_ms, parse_input_time};
 use hayanami::tr;
 
@@ -22,6 +23,10 @@ pub fn t_derived() -> &'static str {
 
 pub fn t_marks() -> &'static str {
     tr!("目印の一覧", "Marks")
+}
+
+pub fn t_events() -> &'static str {
+    tr!("条件で探す", "Find Events")
 }
 
 /// ダイアログを 1 枚出す。閉じるボタン（×）か Esc で false
@@ -676,5 +681,256 @@ impl App {
             let half = (b - a) / 2.0;
             self.graphs[gi].set_view(ts - half, ts + half);
         }
+    }
+}
+
+/// 条件で探すときに一覧へ出す件数の上限
+const EVENTS_MAX: usize = 1000;
+
+/// 条件で探す画面の入力と結果
+pub struct EventsDlg {
+    source: usize,
+    column: usize,
+    /// 真なら「より大きい」、偽なら「より小さい」
+    above: bool,
+    level: String,
+    /// 最短の長さ（秒。行番号のデータは行）
+    min_len: String,
+    /// 見つけた区間と、探したときの条件の文言（目印のメモに使う）
+    found: Vec<Event>,
+    condition: String,
+    row_axis: bool,
+    message: Option<(bool, String)>,
+}
+
+impl Modal {
+    /// 選んでいるグラフの列があれば、それを初めから選んでおく
+    pub fn events(src: Option<usize>, col: Option<usize>) -> Self {
+        Modal::Events(EventsDlg {
+            source: src.unwrap_or(0),
+            column: col.unwrap_or(0),
+            above: true,
+            level: String::new(),
+            min_len: "0".into(),
+            found: Vec::new(),
+            condition: String::new(),
+            row_axis: false,
+            message: None,
+        })
+    }
+}
+
+/// 区間の長さの文言（行番号のデータは行数）
+fn length_text(ms: f64, row_axis: bool) -> String {
+    if row_axis {
+        tr!(
+            format!("{:.0}行", ms / 1000.0),
+            format!("{:.0} rows", ms / 1000.0)
+        )
+    } else {
+        format_elapsed(ms / 1000.0)
+    }
+}
+
+impl App {
+    pub(super) fn events_ui(&mut self, ctx: &egui::Context, s: &mut EventsDlg) -> bool {
+        dialog(ctx, "events", t_events(), (560.0, 470.0), |ui| {
+            s.source = s.source.min(self.sources.len().saturating_sub(1));
+            let data = self.sources.get(s.source).and_then(|x| x.data.clone());
+            let names: &[String] = data.as_ref().map_or(&[], |d| &d.names);
+            s.column = s.column.min(names.len().saturating_sub(1));
+            let unit = if data.as_ref().is_some_and(|d| d.is_row_axis()) {
+                tr!("行", "rows")
+            } else {
+                tr!("秒", "s")
+            };
+            egui::Grid::new("event_inputs")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    ui.label(tr!("データ", "Data"));
+                    egui::ComboBox::from_id_salt("event_source")
+                        .width(420.0)
+                        .truncate()
+                        .selected_text(source_label(&self.sources, s.source))
+                        .show_ui(ui, |ui| {
+                            for i in 0..self.sources.len() {
+                                let name = source_label(&self.sources, i);
+                                ui.selectable_value(&mut s.source, i, name);
+                            }
+                        });
+                    ui.end_row();
+                    ui.label(tr!("列", "Column"));
+                    egui::ComboBox::from_id_salt("event_column")
+                        .width(420.0)
+                        .truncate()
+                        .selected_text(names.get(s.column).map_or("", String::as_str))
+                        .show_ui(ui, |ui| {
+                            for (i, name) in names.iter().enumerate() {
+                                ui.selectable_value(&mut s.column, i, name);
+                            }
+                        });
+                    ui.end_row();
+                    ui.label(tr!("条件", "Condition"));
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            TextEdit::singleline(&mut s.level)
+                                .hint_text(tr!("値", "value"))
+                                .desired_width(100.0),
+                        );
+                        ui.radio_value(&mut s.above, true, tr!("より大きい", "or above (>)"));
+                        ui.radio_value(&mut s.above, false, tr!("より小さい", "or below (<)"));
+                    });
+                    ui.end_row();
+                    ui.label(tr!("最短の長さ", "Shortest"));
+                    ui.horizontal(|ui| {
+                        ui.add(TextEdit::singleline(&mut s.min_len).desired_width(100.0));
+                        ui.label(tr!(
+                            format!("{unit}（これより短い区間は除く）"),
+                            format!("{unit} (shorter ones are left out)")
+                        ));
+                    });
+                    ui.end_row();
+                });
+            ui.add_space(4.0);
+            if ui.button(tr!("探す", "Find")).clicked() {
+                self.find_events(s, data.as_deref());
+            }
+            if let Some((ok, text)) = &s.message {
+                let color = if *ok {
+                    theme::text()
+                } else {
+                    theme::threshold()
+                };
+                ui.colored_label(color, text);
+            }
+            let mut jump = None;
+            let peak_label = if s.above {
+                tr!("最大値", "Max")
+            } else {
+                tr!("最小値", "Min")
+            };
+            egui::Frame::NONE
+                .stroke(egui::Stroke::new(1.0, theme::separator()))
+                .inner_margin(egui::Margin::symmetric(6, 4))
+                .show(ui, |ui| {
+                    ScrollArea::vertical()
+                        .max_height(220.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            egui::Grid::new("event_rows")
+                                .num_columns(5)
+                                .striped(true)
+                                .show(ui, |ui| {
+                                    ui.strong("#");
+                                    ui.strong(tr!("始まり", "Start"));
+                                    ui.strong(tr!("長さ", "Length"));
+                                    ui.strong(peak_label);
+                                    ui.label("");
+                                    ui.end_row();
+                                    for (i, e) in s.found.iter().enumerate() {
+                                        ui.label(format!("{}", i + 1));
+                                        ui.label(format_timestamp_ms(e.start));
+                                        ui.label(length_text(e.end - e.start, s.row_axis));
+                                        ui.label(format!("{:.6}", e.peak));
+                                        if ui.button(tr!("移動", "Go")).clicked() {
+                                            jump = Some(e.start);
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                });
+            if let Some(ts) = jump {
+                self.show_time(ts);
+            }
+            ui.add_space(8.0);
+            let mut keep = true;
+            ui.horizontal(|ui| {
+                let can_mark = !s.found.is_empty();
+                if ui
+                    .add_enabled(
+                        can_mark,
+                        egui::Button::new(tr!("すべて目印にする", "Mark all")),
+                    )
+                    .clicked()
+                {
+                    for e in &s.found {
+                        add_mark(&mut self.marks, e.start, s.condition.clone());
+                    }
+                    s.message = Some((
+                        true,
+                        tr!(
+                            format!(
+                                "{} 件を目印にしました。「目印の一覧」で確かめられます。",
+                                s.found.len()
+                            ),
+                            format!("Marked {} event(s). See \"Marks\".", s.found.len())
+                        ),
+                    ));
+                    s.found.clear();
+                }
+                keep = !ui.button(tr!("閉じる", "Close")).clicked();
+            });
+            keep
+        })
+    }
+
+    /// 入力どおりに探し、結果を s へ入れる
+    fn find_events(&self, s: &mut EventsDlg, data: Option<&hayanami::core::data::LogData>) {
+        s.found.clear();
+        let Some(d) = data else {
+            s.message = Some((false, tr!("データがありません。", "No data.").into()));
+            return;
+        };
+        let Some(vals) = d.cols.get(s.column) else {
+            return;
+        };
+        let Ok(level) = s.level.trim().parse::<f64>() else {
+            s.message = Some((
+                false,
+                tr!(
+                    "値を数値で入れてください。",
+                    "Enter a number for the value."
+                )
+                .into(),
+            ));
+            return;
+        };
+        let min_len = match s.min_len.trim() {
+            "" => 0.0,
+            t => match t.parse::<f64>() {
+                Ok(v) if v >= 0.0 => v * 1000.0,
+                _ => {
+                    s.message = Some((
+                        false,
+                        tr!(
+                            "最短の長さは 0 以上の数値で入れてください。",
+                            "Enter 0 or more for the shortest length."
+                        )
+                        .into(),
+                    ));
+                    return;
+                }
+            },
+        };
+        s.row_axis = d.is_row_axis();
+        s.found = find_events(&d.ts, vals, s.above, level, min_len, EVENTS_MAX);
+        let op = if s.above { ">" } else { "<" };
+        s.condition = format!("{} {op} {}", d.names[s.column], s.level.trim());
+        let n = s.found.len();
+        s.message = Some((
+            true,
+            if n >= EVENTS_MAX {
+                tr!(
+                    format!("{n} 件見つかりました（多いので先頭の {EVENTS_MAX} 件まで）。"),
+                    format!("Found {n} events (only the first {EVENTS_MAX})."),
+                )
+            } else {
+                tr!(
+                    format!("{n} 件見つかりました。"),
+                    format!("Found {n} event(s).")
+                )
+            },
+        ));
     }
 }

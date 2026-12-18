@@ -645,6 +645,66 @@ pub fn build_comparison_text(a: &RegionSnapshot, b: &RegionSnapshot) -> String {
     c
 }
 
+/// 条件を満たした区間（ts と同じ単位）
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Event {
+    pub start: f64,
+    pub end: f64,
+    /// 区間の中でいちばん条件から遠い値（「より大きい」なら最大値）
+    pub peak: f64,
+}
+
+/// 値が level より大きい（above が偽なら小さい）区間を探す。長さが min_len 未満の区間は除き、
+/// 多くても limit 件まで。区間の終わりは、条件を外れた最初の点（値がなければ最後に満たした点）。
+/// 長さ 0 の区間（1 点だけ）は min_len が 0 のときだけ残す
+pub fn find_events(
+    ts: &[f64],
+    vals: &[f64],
+    above: bool,
+    level: f64,
+    min_len: f64,
+    limit: usize,
+) -> Vec<Event> {
+    let hit = |v: f64| v.is_finite() && if above { v > level } else { v < level };
+    let farther = |a: f64, b: f64| if above { a.max(b) } else { a.min(b) };
+    let mut out = Vec::new();
+    let mut open: Option<Event> = None;
+    let push = |e: Event, out: &mut Vec<Event>| {
+        if e.end - e.start >= min_len && out.len() < limit {
+            out.push(e);
+        }
+    };
+    for (&t, &v) in ts.iter().zip(vals) {
+        if hit(v) {
+            match &mut open {
+                Some(e) => {
+                    e.end = t;
+                    e.peak = farther(e.peak, v);
+                }
+                None => {
+                    open = Some(Event {
+                        start: t,
+                        end: t,
+                        peak: v,
+                    });
+                }
+            }
+        } else if let Some(mut e) = open.take() {
+            if v.is_finite() {
+                e.end = t;
+            }
+            push(e, &mut out);
+            if out.len() >= limit {
+                return out;
+            }
+        }
+    }
+    if let Some(e) = open {
+        push(e, &mut out);
+    }
+    out
+}
+
 /// しきい値を超えた区間の数と、超えていた時間の合計（ts と同じ単位）。
 /// 区間は、超えた最初の点から、範囲内に戻った最初の点まで（最後まで戻らなければ最後の点まで）。
 /// 値のない点（NaN）では区間を切る
@@ -681,6 +741,55 @@ pub fn breach_runs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_above_and_below_a_level() {
+        let ts = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+        let v = [0.0, 5.0, 7.0, 0.0, 6.0, f64::NAN, 9.0, 9.5];
+        let e = find_events(&ts, &v, true, 4.0, 0.0, 100);
+        assert_eq!(
+            e,
+            vec![
+                Event {
+                    start: 1.0,
+                    end: 3.0,
+                    peak: 7.0
+                },
+                Event {
+                    start: 4.0,
+                    end: 4.0,
+                    peak: 6.0
+                },
+                Event {
+                    start: 6.0,
+                    end: 7.0,
+                    peak: 9.5
+                },
+            ]
+        );
+        // 短い区間を除く・件数の上限
+        let e = find_events(&ts, &v, true, 4.0, 1.5, 100);
+        assert_eq!(e.len(), 1);
+        assert_eq!(find_events(&ts, &v, true, 4.0, 0.0, 2).len(), 2);
+        // より小さい
+        let e = find_events(&ts, &v, false, 1.0, 0.0, 100);
+        assert_eq!(
+            e[0],
+            Event {
+                start: 0.0,
+                end: 1.0,
+                peak: 0.0
+            }
+        );
+        assert_eq!(
+            e[1],
+            Event {
+                start: 3.0,
+                end: 4.0,
+                peak: 0.0
+            }
+        );
+    }
 
     #[test]
     fn selection_stats_linear() {

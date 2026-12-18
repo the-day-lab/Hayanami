@@ -40,6 +40,7 @@ On exit the app saves the theme, language, display settings, grid line counts, w
 | Go back to the previous zoom | Alt+Left / Alt+Right, or the mouse back/forward buttons |
 | Look at a given date/time | "View" → "Go to Time Range" (Ctrl+G) |
 | Mark a point of interest | Point at a graph and press M; notes in "Actions" → "Marks" |
+| Find every place a value goes above or below a level | "Actions" → "Find Events": list them, jump to each, or mark them all |
 | Rebuild the same screen | "File" → "Save layout" / "Load layout" (`.hylayout`). A `.hylayout` file can also be dropped together with the data |
 | Open a file again | "File" → "Recent files" |
 | See values of very different size | "View" → "Logarithmic Y axis", "dB" in the FFT window |

@@ -310,6 +310,9 @@ const USAGE_JA: &str = concat!(
     "・グラフを指して M キーを押すと、その時刻に目印（青い点線）を付けます。\n",
     "  「操作 → 目印の一覧」で、メモの入力、移動、削除ができます。画像の保存にも残ります。\n",
     "  データクリアで目印も消えます。\n",
+    "・「操作 → 条件で探す」で、列の値が指定より大きい（小さい）区間を一覧にできます。\n",
+    "  短い区間は「最短の長さ」で除けます。「移動」でその区間を表示し、\n",
+    "  「すべて目印にする」で区間の始まりに条件をメモした目印を付けます。\n",
     "・「ファイル → レイアウトを保存」で、グラフの並び・列の選択・しきい値・Y 範囲・同期・\n",
     "  目印・演算列をファイル（.hylayout）に保存します。「レイアウトを読み込む」を選ぶと、\n",
     "  同じファイル名（なければ同じ列名）を選び直します。データより先に読み込んでもよく、\n",
@@ -674,6 +677,9 @@ const USAGE_EN: &str = r#"
   "Center on start" keeps the width and centers the start time.
 - Point at a graph and press M to put a mark (blue dotted line) at that time.
   "Actions > Marks" edits notes, jumps to and deletes marks. Marks appear in saved images.
+- "Actions > Find Events" lists the stretches where a column is above (or below) a value.
+  "Shortest" leaves out short ones. "Go" shows one; "Mark all" puts a mark with the
+  condition as its note at the start of each.
   "Clear Data" also removes them.
 - "File > Save layout" saves the graph arrangement, columns, thresholds, Y ranges, sync,
   marks and calculated columns to a .hylayout file. "Load layout" finds the data again by

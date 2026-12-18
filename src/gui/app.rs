@@ -1692,6 +1692,17 @@ impl App {
                     ui.close();
                     self.modal = Some(Modal::marks());
                 }
+                if ui
+                    .button(tr!("条件で探す（→目印）", "Find Events (to marks)"))
+                    .clicked()
+                {
+                    ui.close();
+                    if self.check_can_manage() {
+                        let g = self.selected_graphs().first().map(|&g| &self.graphs[g]);
+                        self.modal =
+                            Some(Modal::events(g.and_then(|g| g.src), g.and_then(|g| g.col)));
+                    }
+                }
                 ui.separator();
                 for (label, forward) in [
                     (tr!("前の超過区間", "Previous violation"), false),
