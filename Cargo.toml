@@ -47,7 +47,7 @@ windows-sys = { version = "0.61", features = [
 # メイン画面の HWND を eframe::Frame から取り出す（eframe・rfd が使っているのと同じ版）
 raw-window-handle = "0.6"
 # ZIP の解凍
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [build-dependencies]
 # アイコンと manifest を exe に埋め込む（res/resource.rc を GNU 版の windres でコンパイル）
