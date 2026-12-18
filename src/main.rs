@@ -207,14 +207,14 @@ fn main() -> eframe::Result {
             setup_fonts(&cc.egui_ctx);
             setup_style(&cc.egui_ctx);
             let mut app = gui::app::App::new(cc, config);
-            // 起動時に渡されたファイル・フォルダ・ZIP を読み込む（exe へのドラッグ＆ドロップ）
+            // 起動時に渡されたファイル・フォルダ・ZIP・レイアウトを読み込む（exe へのドラッグ＆ドロップ）
             let files: Vec<std::path::PathBuf> = args
                 .iter()
                 .skip(1)
                 .filter(|a| !a.starts_with("--"))
                 .map(std::path::PathBuf::from)
                 .collect();
-            app.load_paths(files);
+            app.open_paths(files);
             Ok(Box::new(app))
         }),
     )

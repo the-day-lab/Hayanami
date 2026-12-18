@@ -38,7 +38,8 @@ On exit the app saves the theme, language, display settings, grid line counts, w
 | Convert units or combine columns | "Actions" → "Add Calculated Column", e.g. `[V]*0.001+5`, `[V]*[I]`, `diff([pos])` |
 | Look at a given date/time | "View" → "Go to Time Range" (Ctrl+G) |
 | Mark a point of interest | Point at a graph and press M; notes in "Actions" → "Marks" |
-| Rebuild the same screen | "File" → "Save layout" / "Load layout" (`.hylayout`) |
+| Rebuild the same screen | "File" → "Save layout" / "Load layout" (`.hylayout`). A `.hylayout` file can also be dropped together with the data |
+| Open a file again | "File" → "Recent files" |
 | See values of very different size | "View" → "Logarithmic Y axis", "dB" in the FFT window |
 
 ## Screen layout

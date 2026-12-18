@@ -20,6 +20,7 @@ const USAGE_JA: &str = concat!(
     "【1. 基本的な使い方】\n",
     "・メニュー「ファイル → ファイルを開く」からデータファイルを読み込みます。\n",
     "・または、グラフエリアにファイルをドラッグ＆ドロップしてください。\n",
+    "・前に開いたファイル・フォルダ・レイアウトは「ファイル → 最近使ったファイル」から開けます（10 件）。\n",
     "・フォルダをドロップすると、フォルダ内（2階層下まで）のデータファイルをまとめて読み込みます。\n",
     "・ZIPファイルをそのまま渡すと、自動的に解凍してパースします\n",
     "  （ZIP内のフォルダも2階層下まで探索します）。\n",
@@ -307,6 +308,7 @@ const USAGE_JA: &str = concat!(
     "  目印・演算列をファイル（.hylayout）に保存します。「レイアウトを読み込む」を選ぶと、\n",
     "  同じファイル名（なければ同じ列名）を選び直します。データより先に読み込んでもよく、\n",
     "  その線は同じ名前のファイルを読み込んだときに表示されます。\n",
+    "  .hylayout は、データと一緒にドロップしたり exe に渡したりしても読み込めます。\n",
     "・「表示 → Y軸を対数にする」で、グラフごとに対数の目盛りにできます。0 以下の値は\n",
     "  下端の外になります。「実数値共有」「正規化」で重ねた線の右の軸は対数になりません。\n",
     "・FFT の窓の「dB 表示」で、振幅を dB（振幅 1 が 0 dB、表示は最大から 100 dB 下まで）にします。\n",
@@ -414,6 +416,7 @@ const USAGE_EN: &str = r#"
 [1. Basics]
 - Load data files from the menu "File > Open file".
 - Or drag and drop files onto the graph area.
+- Files, folders and layouts opened before are in "File > Recent files" (10 entries).
 - Drop a folder to load all data files in it (up to 2 levels deep).
 - Pass a ZIP file as it is and it is extracted and parsed automatically
   (folders inside the ZIP are also searched up to 2 levels).
@@ -656,7 +659,8 @@ const USAGE_EN: &str = r#"
 - "File > Save layout" saves the graph arrangement, columns, thresholds, Y ranges, sync,
   marks and calculated columns to a .hylayout file. "Load layout" finds the data again by
   file name (or else by column name). It may also be loaded before the data: those lines
-  appear when a file with the same name is loaded.
+  appear when a file with the same name is loaded. A .hylayout file can also be dropped or
+  passed to the exe together with the data.
 - "View > Logarithmic Y axis" switches each graph to a log scale. Values of 0 or less fall
   below the bottom edge. Right axes of "Right axis" and "Normalized" overlays stay linear.
 - "dB" in the FFT window shows amplitude in dB (amplitude 1 = 0 dB, 100 dB below the peak).

@@ -15,6 +15,9 @@ use std::path::PathBuf;
 
 const FILE_NAME: &str = "Hayanami.ini";
 
+/// 「最近使ったファイル」に残す数
+pub const RECENT_MAX: usize = 10;
+
 /// 表示言語の選び方
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LanguageMode {
@@ -47,6 +50,8 @@ pub struct Config {
     pub grid_y: usize,
     /// None は初回（画面の中央に出す）
     pub window: Option<WindowPlace>,
+    /// 最近開いたファイル・フォルダ・レイアウト（新しい順）
+    pub recent: Vec<PathBuf>,
 }
 
 impl Default for Config {
@@ -59,6 +64,7 @@ impl Default for Config {
             grid_x: GRID_AUTO,
             grid_y: GRID_AUTO,
             window: None,
+            recent: Vec::new(),
         }
     }
 }
@@ -155,6 +161,10 @@ impl Config {
                 "grid_y" => c.grid_y = number(v, GRID_AUTO..=GRID_LINES_MAX).unwrap_or(c.grid_y),
                 "window" => window = rect(v),
                 "maximized" => maximized = flag(v).unwrap_or(false),
+                // 同じキーを何行でも書ける（上が新しい）
+                "recent" if !v.is_empty() && c.recent.len() < RECENT_MAX => {
+                    c.recent.push(PathBuf::from(v));
+                }
                 _ => {}
             }
         }
@@ -199,6 +209,9 @@ impl Config {
             lines.push(format!("window={l},{t},{r},{b}"));
             lines.push(format!("maximized={}", u8::from(w.maximized)));
         }
+        for p in &self.recent {
+            lines.push(format!("recent={}", p.display()));
+        }
         lines.join("\r\n") + "\r\n"
     }
 }
@@ -229,6 +242,10 @@ mod tests {
                 rect: [-1920, 0, -720, 680],
                 maximized: true,
             }),
+            recent: vec![
+                PathBuf::from(r"D:\データ\a b.csv"),
+                PathBuf::from("layout.hylayout"),
+            ],
         };
         assert_eq!(Config::parse(&c.to_text()), c);
         assert_eq!(

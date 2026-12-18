@@ -187,6 +187,8 @@ pub struct App {
     language: LanguageMode,
     /// 今の窓の位置と大きさ（終了時に保存する。起動直後は前回の値）
     window: Option<super::win32::WindowPlace>,
+    /// 最近開いたファイル・フォルダ・レイアウト（新しい順。設定ファイルに保存する）
+    recent: Vec<PathBuf>,
     pub ctx: egui::Context,
 }
 
@@ -263,6 +265,7 @@ impl App {
             window_bg_dark: None,
             language: config.language,
             window: config.window,
+            recent: config.recent,
             ctx,
         }
     }
@@ -428,15 +431,41 @@ impl App {
 
     /// ドロップ・ファイル選択されたパスを読み込む
     pub fn load_paths(&mut self, paths: Vec<PathBuf>) {
-        if paths.is_empty() {
-            return;
+        let (layouts, data): (Vec<PathBuf>, Vec<PathBuf>) =
+            paths.into_iter().partition(|p| layout::is_layout_path(p));
+        if !data.is_empty() {
+            let (logs, zips) = expand_paths(&data);
+            for z in zips {
+                self.import.start_zip(z);
+            }
+            self.reset_view();
+            self.load_file_groups(logs);
         }
-        let (logs, zips) = expand_paths(&paths);
-        for z in zips {
-            self.import.start_zip(z);
+        // レイアウトはデータを積んだあとに当てはめる（読み込み中のデータへは、届いたときに線を結び付ける）。
+        // いくつも渡されたら最後のもの
+        if let Some(path) = layouts.last() {
+            self.load_layout(path);
         }
-        self.reset_view();
-        self.load_file_groups(logs);
+    }
+
+    /// 利用者が開いたファイル（ドロップ・ファイルを開く・起動時の引数・履歴）を読み込み、履歴に残す
+    pub fn open_paths(&mut self, paths: Vec<PathBuf>) {
+        for p in paths.iter().rev() {
+            // レイアウトは読めたときだけ残す（load_layout の中で）
+            if !layout::is_layout_path(p) {
+                self.remember(p);
+            }
+        }
+        self.load_paths(paths);
+    }
+
+    /// 「最近使ったファイル」の先頭に入れる（同じものは前の位置から外す）
+    fn remember(&mut self, path: &std::path::Path) {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let same = |p: &PathBuf| p.as_os_str().eq_ignore_ascii_case(path.as_os_str());
+        self.recent.retain(|p| !same(p));
+        self.recent.insert(0, path);
+        self.recent.truncate(config::RECENT_MAX);
     }
 
     /// 貼り付けた表の文字を一時ファイルに書いて読み込む（Excel などからのコピーはタブ区切り）
@@ -1210,6 +1239,7 @@ impl App {
             ));
             return;
         };
+        self.remember(path);
         let missing = self.apply_layout(layout);
         self.status = if missing == 0 {
             tr!("レイアウトを読み込みました", "Layout loaded").to_string()
@@ -1495,6 +1525,7 @@ impl App {
             grid_x: self.graphs[0].grid_x,
             grid_y: self.graphs[0].grid_y,
             window: self.window,
+            recent: self.recent.clone(),
         }
     }
 
@@ -1516,6 +1547,7 @@ impl App {
                     ui.close();
                     self.open_requested = true;
                 }
+                self.recent_menu(ui);
                 if ui
                     .button(tr!(
                         "クリップボードから読み込み (Ctrl+V)",
@@ -1765,6 +1797,47 @@ impl App {
         });
     }
 
+    /// 「ファイル → 最近使ったファイル」（新しい順。名前にマウスを乗せると場所が出る）
+    fn recent_menu(&mut self, ui: &mut egui::Ui) {
+        let recent = self.recent.clone();
+        ui.add_enabled_ui(!recent.is_empty(), |ui| {
+            ui.menu_button(tr!("最近使ったファイル", "Recent files"), |ui| {
+                for (i, path) in recent.iter().enumerate() {
+                    let name = path.file_name().map_or_else(
+                        || path.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    );
+                    if ui
+                        .button(format!("{} {name}", i + 1))
+                        .on_hover_text(path.display().to_string())
+                        .clicked()
+                    {
+                        ui.close();
+                        self.open_recent(path);
+                    }
+                }
+                ui.separator();
+                if ui.button(tr!("一覧を消す", "Clear list")).clicked() {
+                    ui.close();
+                    self.recent.clear();
+                }
+            });
+        });
+    }
+
+    /// 履歴から開く。もう無いものは知らせて一覧から外す
+    fn open_recent(&mut self, path: &std::path::Path) {
+        if !path.exists() {
+            self.recent.retain(|p| p != path);
+            platform::warn(&tr!(
+                format!("見つかりません（一覧から外しました）。\n{}", path.display()),
+                format!("Not found (removed from the list).\n{}", path.display())
+            ));
+            return;
+        }
+        self.open_paths(vec![path.to_path_buf()]);
+    }
+
     fn status_bar(&self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(self.status_text());
@@ -1848,7 +1921,7 @@ impl eframe::App for App {
                 .collect()
         });
         if !dropped.is_empty() && !modal_open {
-            self.load_paths(dropped);
+            self.open_paths(dropped);
         }
 
         // F5：読み込み直し
@@ -1948,7 +2021,7 @@ impl eframe::App for App {
         // ファイル選択はメイン画面を持ち主にするため、frame を受け取れるここで開く
         if std::mem::take(&mut self.open_requested) {
             let files = platform::open_file_dialog(frame);
-            self.load_paths(files);
+            self.open_paths(files);
         }
         if let Some(save) = self.layout_request.take() {
             if save {

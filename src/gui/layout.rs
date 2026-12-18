@@ -7,6 +7,12 @@ use super::state::{
 
 /// 保存するファイルの拡張子
 pub const EXTENSION: &str = "hylayout";
+
+/// レイアウトのファイルか（拡張子で見分ける。大文字でもよい）
+pub fn is_layout_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION))
+}
 /// 1 行目の見出し
 const HEADER: &str = "[HayanamiLayout]";
 
@@ -342,5 +348,14 @@ mod tests {
             (Some(0), Some(1))
         );
         assert_eq!(resolve(&sources, &graph(1, "z.csv", "v")), (None, None));
+    }
+
+    #[test]
+    fn layout_files_are_told_by_extension() {
+        use std::path::Path;
+        assert!(is_layout_path(Path::new(r"C:\a\b.hylayout")));
+        assert!(is_layout_path(Path::new("B.HYLAYOUT")));
+        assert!(!is_layout_path(Path::new("b.csv")));
+        assert!(!is_layout_path(Path::new("hylayout")));
     }
 }
