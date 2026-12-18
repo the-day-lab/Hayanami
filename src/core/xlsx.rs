@@ -16,7 +16,8 @@ pub fn is_xlsx(path: &Path) -> bool {
 }
 
 /// シートを CSV にして out_dir へ書き出し、書き出したファイルを返す。
-/// ファイル名は「ブック名.csv」（シートが 2 枚以上なら「ブック名 [シート名].csv」）
+/// ファイル名は「ブック.xlsx.csv」（シートが 2 枚以上なら「ブック.xlsx [シート名].csv」）。
+/// 画面には末尾の .csv を除いて出す（sheet_display_name）
 pub fn xlsx_to_csv(path: &Path, out_dir: &Path) -> Option<Vec<PathBuf>> {
     let f = std::fs::File::open(path).ok()?;
     let mut zip = zip::ZipArchive::new(std::io::BufReader::new(f)).ok()?;
@@ -31,14 +32,14 @@ pub fn xlsx_to_csv(path: &Path, out_dir: &Path) -> Option<Vec<PathBuf>> {
     let strings = read("xl/sharedStrings.xml").map_or_else(Vec::new, |s| shared_strings(&s));
     let dates = read("xl/styles.xml").map_or_else(Vec::new, |s| date_styles(&s));
     let sheets = sheet_list(&workbook, &rels);
-    let stem = path.file_stem()?.to_string_lossy().into_owned();
+    let book = path.file_name()?.to_string_lossy().into_owned();
     let mut out = Vec::new();
     for (name, target) in &sheets {
         let Some(xml) = read(target) else { continue };
         let file = if sheets.len() == 1 {
-            format!("{stem}.csv")
+            format!("{book}.csv")
         } else {
-            format!("{stem} [{}].csv", safe_name(name))
+            format!("{book} [{}].csv", safe_name(name))
         };
         let dest = out_dir.join(file);
         let csv = sheet_to_csv(&xml, &strings, &dates);
@@ -50,6 +51,16 @@ pub fn xlsx_to_csv(path: &Path, out_dir: &Path) -> Option<Vec<PathBuf>> {
         }
     }
     Some(out)
+}
+
+/// xlsx_to_csv が書き出したシートの CSV なら、画面に出す名前（末尾の .csv を除いた「ブック.xlsx [シート]」）
+pub fn sheet_display_name(name: &str) -> Option<&str> {
+    let lower = name.to_ascii_lowercase();
+    let rest = lower.strip_suffix(".csv")?;
+    let book = |ext: &str| {
+        rest.ends_with(ext) || (rest.contains(&format!("{ext} [")) && rest.ends_with(']'))
+    };
+    (book(".xlsx") || book(".xlsm")).then(|| &name[..rest.len()])
 }
 
 /// ファイル名に使えない文字を _ にする
@@ -483,7 +494,14 @@ mod tests {
             .iter()
             .map(|f| f.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, vec!["ブック [記録].csv", "ブック [メモ_2].csv"]);
+        assert_eq!(
+            names,
+            vec!["ブック.xlsx [記録].csv", "ブック.xlsx [メモ_2].csv"]
+        );
+        assert_eq!(sheet_display_name(&names[0]), Some("ブック.xlsx [記録]"));
+        assert_eq!(sheet_display_name("ブック.XLSM.csv"), Some("ブック.XLSM"));
+        assert_eq!(sheet_display_name("data.csv"), None);
+        assert_eq!(sheet_display_name("a [b].csv"), None);
         let path = files[0].to_string_lossy().into_owned();
         let d: LogData = parse_files(&[path], &AtomicBool::new(false))
             .unwrap()

@@ -90,9 +90,10 @@ impl LogData {
         self.cols.len()
     }
 
-    /// コンボ等に出す表示名（パスの最後の要素）
+    /// コンボ等に出す表示名（パスの最後の要素。Excel のシートは末尾の .csv を除く）
     pub fn display_name(&self) -> &str {
-        crate::core::text::base_name(&self.filepath)
+        let name = crate::core::text::base_name(&self.filepath);
+        crate::core::xlsx::sheet_display_name(name).unwrap_or(name)
     }
 
     pub fn first_ts(&self) -> Option<f64> {

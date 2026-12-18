@@ -106,7 +106,7 @@ pub fn source_label(sources: &[Source], i: usize) -> String {
 /// フォルダ名まで同じとき（同じファイルを複数読んだときを含む）は、2 つ目以降に番号を付ける
 pub fn file_label(sources: &[Source], data: &LogData) -> String {
     let path = data.filepath.as_str();
-    let name = text::base_name(path);
+    let name = data.display_name();
     // 毎フレーム呼ぶので、小文字にした文字列は作らずに比べる
     let same_text = |a: &str, b: &str| {
         a.chars()
