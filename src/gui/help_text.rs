@@ -129,6 +129,7 @@ const USAGE_JA: &str = concat!(
     "  ←→キー: 左右にスクロール（パン） / +－キー: ズームイン・アウト\n",
     "  （Shift併用で細かい刻み幅） / Homeキー: スケールリセットと同じく全体表示に戻す\n",
     "  Ctrl+←→キー: 次/前のしきい値超過区間へジャンプ（「超過区間ジャンプ」ボタンと同じ）\n",
+    "  Alt+←→キー（マウスの戻る・進むボタン）: 拡大・移動の前の表示範囲へ戻る／進む\n",
     "\n",
     "【4. ツールチップ・クロスヘア】\n",
     "・グラフエリアにマウスを乗せると、全グラフを貫く垂直のガイド線が表示されます。\n",
@@ -520,6 +521,7 @@ const USAGE_EN: &str = r#"
 - After clicking a graph once, the keyboard also works.
   Left/Right: pan / +,-: zoom (finer steps with Shift) / Home: show all
   Ctrl+Left/Right: jump to the previous or next threshold violation
+  Alt+Left/Right (mouse back/forward buttons): previous or next view after zoom and pan
 
 [4. Tooltip and crosshair]
 - Hovering over the graph area shows a vertical guide line across all graphs.

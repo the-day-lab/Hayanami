@@ -5,6 +5,7 @@ pub mod config;
 pub mod dialogs;
 pub mod graph;
 pub mod help_text;
+pub mod history;
 pub mod icon;
 pub mod import;
 pub mod input;

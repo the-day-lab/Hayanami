@@ -189,6 +189,8 @@ pub struct App {
     window: Option<super::win32::WindowPlace>,
     /// 最近開いたファイル・フォルダ・レイアウト（新しい順。設定ファイルに保存する）
     recent: Vec<PathBuf>,
+    /// 表示範囲の履歴（Alt+← / Alt+→、マウスの戻る・進むボタン）
+    view_history: super::history::ViewHistory,
     pub ctx: egui::Context,
 }
 
@@ -266,6 +268,7 @@ impl App {
             language: config.language,
             window: config.window,
             recent: config.recent,
+            view_history: super::history::ViewHistory::default(),
             ctx,
         }
     }
@@ -415,6 +418,31 @@ impl App {
     pub fn reset_view(&mut self) {
         for g in &mut self.graphs {
             g.set_view(0.0, 0.0);
+        }
+    }
+
+    /// 全グラフの表示範囲（履歴に使う）
+    fn views(&self) -> super::history::Views {
+        self.graphs
+            .iter()
+            .map(|g| (g.view_min, g.view_max))
+            .collect()
+    }
+
+    /// 表示範囲を 1 手戻す（forward なら進める）。動けなければ音で知らせる
+    pub fn step_view_history(&mut self, forward: bool) {
+        let cur = self.views();
+        let to = if forward {
+            self.view_history.forward(&cur)
+        } else {
+            self.view_history.back(&cur)
+        };
+        let Some(to) = to else {
+            super::win32::beep();
+            return;
+        };
+        for (g, (a, b)) in self.graphs.iter_mut().zip(to) {
+            g.set_view(a, b);
         }
     }
 
@@ -1755,6 +1783,18 @@ impl App {
                     ui.close();
                     self.reset_view();
                 }
+                for (label, forward) in [
+                    (
+                        tr!("表示範囲を戻る (Alt+←)", "Previous view (Alt+Left)"),
+                        false,
+                    ),
+                    (tr!("表示範囲を進む (Alt+→)", "Next view (Alt+Right)"), true),
+                ] {
+                    if ui.button(label).clicked() {
+                        ui.close();
+                        self.step_view_history(forward);
+                    }
+                }
                 if ui
                     .button(tr!("グラフ高さリセット", "Reset Heights"))
                     .clicked()
@@ -1929,6 +1969,20 @@ impl eframe::App for App {
             self.reload_all();
         }
         self.poll_follow(&ctx);
+        // 表示範囲の履歴：Alt+← / Alt+→ とマウスの戻る・進むボタン
+        if !modal_open && !ctx.text_edit_focused() {
+            let (back, forward) = ctx.input_mut(|i| {
+                (
+                    i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowLeft)
+                        || i.pointer.button_pressed(egui::PointerButton::Extra1),
+                    i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowRight)
+                        || i.pointer.button_pressed(egui::PointerButton::Extra2),
+                )
+            });
+            if back || forward {
+                self.step_view_history(forward);
+            }
+        }
         if !modal_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::G)) {
             self.open_range_dialog();
         }
@@ -2012,6 +2066,17 @@ impl eframe::App for App {
 
         self.show_dialogs(&ctx);
         self.show_sub_windows(&ctx);
+
+        // 表示範囲が動いて止まったら、履歴に 1 手として残す（ドラッグ中は待つ）
+        let busy =
+            self.drag.is_some() || self.right_drag.is_some() || ctx.input(|i| i.pointer.any_down());
+        let views = self.views();
+        if let Some(wait) = self
+            .view_history
+            .observe(&views, busy, std::time::Instant::now())
+        {
+            ctx.request_repaint_after(wait);
+        }
 
         // 読込中・出力中はステータスの経過時間を更新し続ける
         if self.import.is_busy() || self.export.is_some() {
