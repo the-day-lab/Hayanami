@@ -159,6 +159,8 @@ pub struct App {
     pub shape_cache: Option<(String, Vec<egui::Shape>)>,
 
     pub modal: Option<Modal>,
+    /// 条件で探す窓（モーダルではない。開いたままメイン画面を操作できる）
+    pub events: Option<super::tools::EventsDlg>,
     pub help_open: Option<usize>,
     pub subs: SubWindows,
     pub region_a: Option<RegionSnapshot>,
@@ -264,6 +266,7 @@ impl App {
             draw_caches: DrawCaches::default(),
             shape_cache: None,
             modal: None,
+            events: None,
             help_open: None,
             subs: SubWindows::default(),
             region_a: None,
@@ -1818,11 +1821,7 @@ impl App {
                     .clicked()
                 {
                     ui.close();
-                    if self.check_can_manage() {
-                        let g = self.selected_graphs().first().map(|&g| &self.graphs[g]);
-                        self.modal =
-                            Some(Modal::events(g.and_then(|g| g.src), g.and_then(|g| g.col)));
-                    }
+                    self.open_events(None);
                 }
                 ui.separator();
                 for (label, forward) in [

@@ -2381,6 +2381,31 @@ pub fn draw_marks(c: &mut Canvas, area: Rect, st: &DrawState, marks: &[Mark]) {
 // 毎フレーム重ねる要素（クロスヘア・基準点・ツールチップ・選択矩形）
 // ------------------------------------------------------------
 
+/// 条件で探した区間の仮の帯（目印と同じく、横軸が時刻か行番号のグラフすべてに出す）
+pub fn draw_event_spans(p: &Painter, area: Rect, st: &DrawState, spans: &[(f64, f64)]) {
+    let fill = theme::cursor2().gamma_multiply(0.22);
+    for gi in 0..st.graph_count {
+        let row = row_rect(area, gi, st.graphs, st.graph_count);
+        let Some((a, b)) = st.axis_range(gi).filter(|_| st.xy(gi).is_none()) else {
+            continue;
+        };
+        let plot = st.plot_of(gi, row);
+        if row.height() <= 0.0 || plot.width() <= 0.0 || plot.height() <= 0.0 || b <= a {
+            continue;
+        }
+        let to_x = |t: f64| plot.left() + ((t - a) / (b - a) * f64::from(plot.width())) as f32;
+        for &(s, e) in spans {
+            if e < a || s > b {
+                continue;
+            }
+            // 1 点だけの区間も見えるよう、幅は 2 以上にする
+            let x0 = to_x(s).max(plot.left());
+            let x1 = to_x(e).min(plot.right()).max(x0 + 2.0);
+            p.rect_filled(Rect::from_x_y_ranges(x0..=x1, plot.y_range()), 0.0, fill);
+        }
+    }
+}
+
 /// クロスヘア（灰の点線）
 pub fn draw_crosshair(p: &Painter, gr: Rect, x: f32) {
     if x < gr.left() || x > gr.right() || gr.height() <= 0.0 {

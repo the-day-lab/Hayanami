@@ -314,14 +314,19 @@ const USAGE_JA: &str = concat!(
     "・「表示 → 表示範囲の指定」（Ctrl+G）で、開始と終了の日時を入力して移動できます。\n",
     "  「開始へ移動」は、今の表示幅のまま開始の日時を中央にします。\n",
     "・グラフを指して M キーを押すと、その時刻に目印（青い点線）を付けます。\n",
-    "  「操作 → 目印の一覧」で、メモの入力、移動、削除ができます。画像の保存にも残ります。\n",
+    "  「操作 → 目印の一覧」で、メモの入力、移動、削除（すべて削除も）ができます。\n",
+    "  画像の保存にも残ります。消しすぎたときは、一覧を閉じて Ctrl+Z で戻せます。\n",
     "  データクリアで目印も消えます。\n",
     "・「表示 → ビューを追加」で、グラフの並びを別に持つタブを作れます（タブが 2 つ以上のとき、\n",
     "  グラフの上にタブが出ます）。同じデータを別の組み合わせで見比べるときに使います。\n",
     "  タブを右クリックすると閉じられます。レイアウトの保存は、今のタブの並びだけを保存します。\n",
-    "・「操作 → 条件で探す」で、列の値が指定より大きい（小さい）区間を一覧にできます。\n",
-    "  短い区間は「最短の長さ」で除けます。「移動」でその区間を表示し、\n",
-    "  「すべて目印にする」で区間の始まりに条件をメモした目印を付けます。\n",
+    "・「操作 → 条件で探す」（グラフの右クリックからも開けます）で、列の値が指定より\n",
+    "  大きい（小さい）区間を一覧にできます。右クリックで開くと、そのグラフの列と\n",
+    "  しきい値が初めから入ります。短い区間は「最短の長さ」で除けます。\n",
+    "  見つけた区間はグラフに青い帯で出ます（チェックを外すと消えます）。\n",
+    "  この窓を開いたままグラフを拡大・移動できます。「移動」でその区間を表示し、\n",
+    "  「目印にする／目印を外す」で 1 件ずつ、「すべて目印にする／すべて外す」でまとめて、\n",
+    "  区間の始まりに条件をメモした目印を付け外しします。\n",
     "・「ファイル → レイアウトを保存」で、グラフの並び・列の選択・しきい値・Y 範囲・同期・\n",
     "  目印・演算列をファイル（.hylayout）に保存します。「レイアウトを読み込む」を選ぶと、\n",
     "  同じファイル名（なければ同じ列名）を選び直します。データより先に読み込んでもよく、\n",
@@ -694,14 +699,17 @@ const USAGE_EN: &str = r#"
 - "View > Go to Time Range" (Ctrl+G) shows the start and end you enter.
   "Center on start" keeps the width and centers the start time.
 - Point at a graph and press M to put a mark (blue dotted line) at that time.
-  "Actions > Marks" edits notes, jumps to and deletes marks. Marks appear in saved images.
+  "Actions > Marks" edits notes, jumps to and deletes marks (or all of them; Ctrl+Z after
+  closing brings them back). Marks appear in saved images. "Clear Data" also removes them.
 - "View > Add View" makes a tab with its own set of graphs (tabs appear above the graphs
   when there are two or more). Right-click a tab to close it. Saving a layout saves the
   current tab only.
-- "Actions > Find Events" lists the stretches where a column is above (or below) a value.
-  "Shortest" leaves out short ones. "Go" shows one; "Mark all" puts a mark with the
-  condition as its note at the start of each.
-  "Clear Data" also removes them.
+- "Actions > Find Events" (also on the graph right-click menu, which fills in that graph's
+  column and threshold) lists the stretches where a column is above (or below) a value.
+  "Shortest" leaves out short ones. Found ranges show as blue bands on the graphs (untick
+  to hide), and the main window stays usable while it is open. "Go" shows one;
+  "Mark"/"Unmark" and "Mark all"/"Unmark all" put or remove a mark with the condition as
+  its note at the start of each.
 - "File > Save layout" saves the graph arrangement, columns, thresholds, Y ranges, sync,
   marks and calculated columns to a .hylayout file. "Load layout" finds the data again by
   file name (or else by column name). It may also be loaded before the data: those lines

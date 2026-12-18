@@ -2,7 +2,7 @@
 
 use super::app::App;
 use super::dialogs::{Modal, dialog_builder};
-use super::state::{Source, add_mark, format_elapsed, source_label};
+use super::state::{Mark, Source, add_mark, format_elapsed, source_label};
 use super::theme;
 use egui::{ScrollArea, TextEdit, Ui, ViewportId};
 use hayanami::core::lag::estimate_lag;
@@ -851,7 +851,24 @@ impl App {
                 self.marks.remove(i);
             }
             ui.add_space(8.0);
-            !ui.button(tr!("閉じる", "Close")).clicked()
+            let mut keep = true;
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        !self.marks.is_empty(),
+                        egui::Button::new(tr!("すべて削除", "Delete all")),
+                    )
+                    .on_hover_text(tr!(
+                        "閉じてから Ctrl+Z で戻せます",
+                        "Ctrl+Z after closing brings them back"
+                    ))
+                    .clicked()
+                {
+                    self.marks.clear();
+                }
+                keep = !ui.button(tr!("閉じる", "Close")).clicked();
+            });
+            keep
         })
     }
 
@@ -886,26 +903,26 @@ pub struct EventsDlg {
     min_len: String,
     /// 見つけた区間と、探したときの条件の文言（目印のメモに使う）
     found: Vec<Event>,
+    /// 見つけたときのソースの番号（ソースが消えたら一覧を空にする）
+    found_id: u64,
     condition: String,
     row_axis: bool,
     message: Option<(bool, String)>,
+    /// 見つけた区間をグラフに仮の帯で出す
+    preview: bool,
 }
 
-impl Modal {
-    /// 選んでいるグラフの列があれば、それを初めから選んでおく
-    pub fn events(src: Option<usize>, col: Option<usize>) -> Self {
-        Modal::Events(EventsDlg {
-            source: src.unwrap_or(0),
-            column: col.unwrap_or(0),
-            above: true,
-            level: String::new(),
-            min_len: "0".into(),
-            found: Vec::new(),
-            condition: String::new(),
-            row_axis: false,
-            message: None,
-        })
+impl EventsDlg {
+    /// グラフに出す仮の帯（始まり, 終わり）。出さないときは None
+    pub fn preview_spans(&self) -> Option<Vec<(f64, f64)>> {
+        (self.preview && !self.found.is_empty())
+            .then(|| self.found.iter().map(|e| (e.start, e.end)).collect())
     }
+}
+
+/// 区間 e の始まりにある目印の位置
+fn mark_at(marks: &[Mark], e: &Event) -> Option<usize> {
+    marks.iter().position(|m| (m.ts - e.start).abs() < 0.5)
 }
 
 /// 区間の長さの文言（行番号のデータは行数）
@@ -921,8 +938,48 @@ fn length_text(ms: f64, row_axis: bool) -> String {
 }
 
 impl App {
+    /// 条件で探す窓を開く（メイン画面を操作したまま使える）。
+    /// グラフ gi（None なら選んでいるグラフ）の列としきい値を、初めから入れておく
+    pub(super) fn open_events(&mut self, gi: Option<usize>) {
+        if !self.check_can_manage() {
+            return;
+        }
+        let gi = gi
+            .filter(|&g| g < self.graph_count)
+            .or_else(|| self.selected_graphs().first().copied());
+        let g = gi.map(|g| &self.graphs[g]);
+        let mut s = EventsDlg {
+            source: g.and_then(|g| g.src).unwrap_or(0),
+            column: g.and_then(|g| g.col).unwrap_or(0),
+            above: true,
+            level: String::new(),
+            min_len: "0".into(),
+            found: Vec::new(),
+            found_id: 0,
+            condition: String::new(),
+            row_axis: false,
+            message: None,
+            preview: true,
+        };
+        if let Some(g) = g {
+            let (up, lo) = (g.th_upper_text.trim(), g.th_lower_text.trim());
+            if up.parse::<f64>().is_ok() {
+                s.level = up.into();
+            } else if lo.parse::<f64>().is_ok() {
+                s.above = false;
+                s.level = lo.into();
+            }
+        }
+        self.events = Some(s);
+    }
+
     pub(super) fn events_ui(&mut self, ctx: &egui::Context, s: &mut EventsDlg) -> bool {
-        dialog(ctx, "events", t_events(), (560.0, 425.0), |ui| {
+        // 読み込み直し・データクリアで探した元のソースが無くなったら、一覧と帯を消す
+        if !s.found.is_empty() && !self.sources.iter().any(|x| x.id == s.found_id) {
+            s.found.clear();
+            s.message = None;
+        }
+        dialog(ctx, "events", t_events(), (620.0, 430.0), |ui| {
             s.source = s.source.min(self.sources.len().saturating_sub(1));
             let data = self.sources.get(s.source).and_then(|x| x.data.clone());
             let names: &[String] = data.as_ref().map_or(&[], |d| &d.names);
@@ -980,9 +1037,21 @@ impl App {
                     ui.end_row();
                 });
             ui.add_space(4.0);
-            if ui.button(tr!("探す", "Find")).clicked() {
-                self.find_events(s, data.as_deref());
-            }
+            ui.horizontal(|ui| {
+                if ui.button(tr!("探す", "Find")).clicked() {
+                    self.find_events(s, data.as_deref());
+                    if let Some(x) = self.sources.get(s.source) {
+                        s.found_id = x.id;
+                    }
+                }
+                ui.checkbox(
+                    &mut s.preview,
+                    tr!(
+                        "見つけた区間をグラフに帯で出す",
+                        "Show found ranges on graphs"
+                    ),
+                );
+            });
             if let Some((ok, text)) = &s.message {
                 let color = if *ok {
                     theme::text()
@@ -992,6 +1061,7 @@ impl App {
                 ui.colored_label(color, text);
             }
             let mut jump = None;
+            let mut toggle = None;
             let peak_label = if s.above {
                 tr!("最大値", "Max")
             } else {
@@ -1006,13 +1076,14 @@ impl App {
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             egui::Grid::new("event_rows")
-                                .num_columns(5)
+                                .num_columns(6)
                                 .striped(true)
                                 .show(ui, |ui| {
                                     ui.strong("#");
                                     ui.strong(tr!("始まり", "Start"));
                                     ui.strong(tr!("長さ", "Length"));
                                     ui.strong(peak_label);
+                                    ui.label("");
                                     ui.label("");
                                     ui.end_row();
                                     for (i, e) in s.found.iter().enumerate() {
@@ -1023,6 +1094,14 @@ impl App {
                                         if ui.button(tr!("移動", "Go")).clicked() {
                                             jump = Some(e.start);
                                         }
+                                        let label = if mark_at(&self.marks, e).is_some() {
+                                            tr!("目印を外す", "Unmark")
+                                        } else {
+                                            tr!("目印にする", "Mark")
+                                        };
+                                        if ui.button(label).clicked() {
+                                            toggle = Some(i);
+                                        }
                                         ui.end_row();
                                     }
                                 });
@@ -1031,31 +1110,57 @@ impl App {
             if let Some(ts) = jump {
                 self.show_time(ts);
             }
+            if let Some(e) = toggle.and_then(|i| s.found.get(i)) {
+                match mark_at(&self.marks, e) {
+                    Some(m) => {
+                        self.marks.remove(m);
+                    }
+                    None => {
+                        add_mark(&mut self.marks, e.start, s.condition.clone());
+                    }
+                }
+            }
             ui.add_space(8.0);
             let mut keep = true;
             ui.horizontal(|ui| {
-                let can_mark = !s.found.is_empty();
+                let any = !s.found.is_empty();
                 if ui
-                    .add_enabled(
-                        can_mark,
-                        egui::Button::new(tr!("すべて目印にする", "Mark all")),
-                    )
+                    .add_enabled(any, egui::Button::new(tr!("すべて目印にする", "Mark all")))
                     .clicked()
                 {
+                    let mut n = 0;
                     for e in &s.found {
-                        add_mark(&mut self.marks, e.start, s.condition.clone());
+                        if mark_at(&self.marks, e).is_none() {
+                            add_mark(&mut self.marks, e.start, s.condition.clone());
+                            n += 1;
+                        }
                     }
                     s.message = Some((
                         true,
                         tr!(
-                            format!(
-                                "{} 件を目印にしました。「目印の一覧」で確かめられます。",
-                                s.found.len()
-                            ),
-                            format!("Marked {} event(s). See \"Marks\".", s.found.len())
+                            format!("{n} 件を目印にしました（Ctrl+Z で戻せます）。"),
+                            format!("Marked {n} event(s) (Ctrl+Z undoes)."),
                         ),
                     ));
-                    s.found.clear();
+                }
+                if ui
+                    .add_enabled(any, egui::Button::new(tr!("すべて外す", "Unmark all")))
+                    .clicked()
+                {
+                    let before = self.marks.len();
+                    for e in &s.found {
+                        if let Some(m) = mark_at(&self.marks, e) {
+                            self.marks.remove(m);
+                        }
+                    }
+                    let n = before - self.marks.len();
+                    s.message = Some((
+                        true,
+                        tr!(
+                            format!("{n} 件の目印を外しました。"),
+                            format!("Removed {n} mark(s).")
+                        ),
+                    ));
                 }
                 keep = !ui.button(tr!("閉じる", "Close")).clicked();
             });

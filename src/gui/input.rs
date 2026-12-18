@@ -732,6 +732,16 @@ impl App {
             ui.close();
             self.add_mark_at(Some(p));
         }
+        if ui
+            .add_enabled(
+                gi < self.graph_count,
+                egui::Button::new(tr!("条件で探す（→目印）", "Find Events (to marks)")),
+            )
+            .clicked()
+        {
+            ui.close();
+            self.open_events(Some(gi));
+        }
         if gi < self.graph_count {
             let log = &mut self.graphs[gi].log_y;
             if ui
@@ -1085,6 +1095,10 @@ impl App {
                 let row_axis = st.data_col(s).is_some_and(|(d, _)| d.is_row_axis());
                 graph::draw_breach_summary(&painter, self.row_of(s), count, total, row_axis);
             }
+        }
+        // 条件で探した区間の仮の帯（画像には残さない）
+        if let Some(spans) = self.events.as_ref().and_then(|e| e.preview_spans()) {
+            graph::draw_event_spans(&painter, area, &self.draw_state(), &spans);
         }
         if self.list_drag.is_some() {
             self.handle_list_drop(ui, &painter);
