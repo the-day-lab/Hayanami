@@ -773,6 +773,21 @@ impl DrawState<'_> {
         Some((d.ts[found?], b - a))
     }
 
+    /// しきい値を超えた区間の数と合計時間（データ全体。しきい値がなければ None）
+    pub fn breach_summary(&self, gi: usize) -> Option<(usize, f64)> {
+        let (upper, lower) = self.thresholds(gi);
+        if upper.is_none() && lower.is_none() {
+            return None;
+        }
+        let (d, col) = self.data_col(gi)?;
+        Some(hayanami::core::stats::breach_runs(
+            &d.ts,
+            &d.cols[col],
+            upper,
+            lower,
+        ))
+    }
+
     /// 横の目盛り線の位置。重ねた線と差分の右の目盛りも、同じ線の所に数値を出す
     fn y_fracs(&self, gi: usize, gr: Rect) -> Vec<f64> {
         let grid_y = self.graphs[gi].grid_y;
@@ -2393,6 +2408,31 @@ pub fn draw_cursor2(p: &Painter, gr: Rect, x: f32) {
         6.0,
         4.0,
     ));
+}
+
+/// しきい値を超えた回数と合計時間を、グラフの右下（横軸の目盛りの上）に出す。row_axis は行番号のデータ
+pub fn draw_breach_summary(p: &Painter, row: Rect, count: usize, total_ms: f64, row_axis: bool) {
+    let total = if row_axis {
+        tr!(
+            format!("{:.0}行", total_ms / 1000.0),
+            format!("{:.0} rows", total_ms / 1000.0)
+        )
+    } else {
+        super::state::format_elapsed(total_ms / 1000.0)
+    };
+    let text = tr!(
+        format!("超過 {count} 回・計 {total}"),
+        format!("{count} violation(s), {total} in total")
+    );
+    let font = FontId::proportional(12.0);
+    let galley = p.layout_no_wrap(text, font, theme::threshold());
+    let at = pos2(
+        row.right() - galley.size().x - 8.0,
+        row.bottom() - galley.size().y - 26.0,
+    );
+    let bg = Rect::from_min_size(at, galley.size()).expand(2.0);
+    p.rect_filled(bg, 2.0, theme::plot_bg().gamma_multiply(0.85));
+    p.galley(at, galley, theme::threshold());
 }
 
 /// 選択矩形（青い点線）

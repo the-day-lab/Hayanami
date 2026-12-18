@@ -72,6 +72,7 @@ const USAGE_JA: &str = concat!(
     "・しきい値を設定したグラフでは、「＜超過」「超過＞」ボタン（またはグラフクリック後に\n",
     "  Ctrl+←→キー）で、画面外にある超過区間へ表示位置をジャンプできます。対象は\n",
     "  マウスが乗っているグラフ、なければ選んでいるグラフです。\n",
+    "・選んでいるグラフの右下には、データ全体でしきい値を超えた回数と、超えていた時間の合計が出ます。\n",
     "・「Y軸範囲」（最大・最小）に数値を入力すると、そのグラフのY軸の上端・下端が\n",
     "  指定した値に固定されます。片方だけでも有効で、空欄の側は自動調整のままです\n",
     "  （指定した値が自動の範囲の外にあるときは、自動の範囲と同じ幅で表示します）。\n",
@@ -465,6 +466,8 @@ const USAGE_EN: &str = r#"
 - With thresholds set, "< Prev" and "Next >" (or Ctrl+Left/Right after clicking a graph)
   jump to violations outside the view. The target is the graph under the mouse, or else
   the selected graph.
+- A selected graph shows at its bottom right how many times the whole data crossed the
+  thresholds and for how long in total.
 - "Y range" (max and min) fixes the top or bottom of the Y axis. One side alone also works;
   the empty side stays automatic (if the value is outside the automatic range, the same
   span is shown). Fixed values take priority, also while overlaying.

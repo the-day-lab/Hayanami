@@ -1078,6 +1078,14 @@ impl App {
         for s in self.selected_graphs() {
             graph::draw_selected_frame(&painter, self.row_of(s));
         }
+        // 選んでいるグラフは、しきい値を超えた回数と合計時間も出す（データ全体を数えるので選んだものだけ）
+        for s in self.selected_graphs() {
+            let st = self.draw_state();
+            if let Some((count, total)) = st.breach_summary(s) {
+                let row_axis = st.data_col(s).is_some_and(|(d, _)| d.is_row_axis());
+                graph::draw_breach_summary(&painter, self.row_of(s), count, total, row_axis);
+            }
+        }
         if self.list_drag.is_some() {
             self.handle_list_drop(ui, &painter);
             return;

@@ -645,6 +645,39 @@ pub fn build_comparison_text(a: &RegionSnapshot, b: &RegionSnapshot) -> String {
     c
 }
 
+/// しきい値を超えた区間の数と、超えていた時間の合計（ts と同じ単位）。
+/// 区間は、超えた最初の点から、範囲内に戻った最初の点まで（最後まで戻らなければ最後の点まで）。
+/// 値のない点（NaN）では区間を切る
+pub fn breach_runs(
+    ts: &[f64],
+    vals: &[f64],
+    upper: Option<f64>,
+    lower: Option<f64>,
+) -> (usize, f64) {
+    let out =
+        |v: f64| v.is_finite() && (upper.is_some_and(|u| v > u) || lower.is_some_and(|l| v < l));
+    let mut count = 0;
+    let mut total = 0.0;
+    let mut start: Option<f64> = None;
+    let mut last = 0.0;
+    for (&t, &v) in ts.iter().zip(vals) {
+        if out(v) {
+            if start.is_none() {
+                start = Some(t);
+                count += 1;
+            }
+            last = t;
+        } else if let Some(s) = start.take() {
+            // 戻った点までを超えていた時間とする（値がないなら最後に超えていた点まで）
+            total += if v.is_finite() { t - s } else { last - s };
+        }
+    }
+    if let Some(s) = start {
+        total += last - s;
+    }
+    (count, total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -744,5 +777,19 @@ mod tests {
         let st = calculate_selection_stats(&d, 0, r, r, 0.0, 99_000.0, lo, hi, |v| v).unwrap();
         assert!((st.slope - 0.001).abs() < 1e-6, "{}", st.slope);
         assert!((st.r_squared - 1.0).abs() < 1e-6, "{}", st.r_squared);
+    }
+
+    #[test]
+    fn breach_runs_counts_spans_and_their_length() {
+        let ts = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
+        let v = [0.0, 5.0, 6.0, 0.0, f64::NAN, -5.0, 0.0, 9.0];
+        // 上 4・下 -4：1〜3（2）、5〜6（1）、7〜7（0）の 3 区間
+        assert_eq!(breach_runs(&ts, &v, Some(4.0), Some(-4.0)), (3, 3.0));
+        // 上だけ
+        assert_eq!(breach_runs(&ts, &v, Some(4.0), None), (2, 2.0));
+        // しきい値ちょうどは超えていない。NaN は区間を切る
+        let v2 = [4.0, 5.0, f64::NAN, 5.0, 4.0, 0.0, 0.0, 0.0];
+        assert_eq!(breach_runs(&ts, &v2, Some(4.0), None), (2, 1.0));
+        assert_eq!(breach_runs(&ts, &v2, None, None), (0, 0.0));
     }
 }

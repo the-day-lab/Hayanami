@@ -23,7 +23,7 @@ A Windows app that loads CSV / TSV time series quickly and compares them in many
 The UI is Japanese when the Windows display language is Japanese, and English otherwise. You can also switch it in "View" → "Language", or pass `--lang=ja` / `--lang=en` at startup (that run only).
 
 ## Saved settings
-On exit the app saves the theme, language, display settings, grid line counts, whether the column list and side panel are open, and window position and size to `Hayanami.ini` next to the exe, and restores them at the next start. Loaded files, column choices, limits and Y ranges are not saved. Delete the file to restore the defaults. In a folder that is not writable, the app runs without saving.
+On exit the app saves the theme, language, display settings, grid line counts, whether the column list and side panel are open, window position and size, and recent files to `Hayanami.ini` next to the exe, and restores them at the next start. Loaded files, column choices, limits and Y ranges are not saved. Delete the file to restore the defaults. In a folder that is not writable, the app runs without saving.
 
 ## Adjusting data and tools
 | Goal | How |
@@ -36,6 +36,7 @@ On exit the app saves the theme, language, display settings, grid line counts, w
 | Open a scatter plot or histogram | Right-click a graph → "Scatter Plot (Graph N)" etc. Zoom the scatter plot with the wheel (X, Y or both); "View" shows 3+ columns (color, several Y, all pairs, 3D); set histogram bins by count, width, min and max |
 | Reach common actions | Right-click a graph (dragging shows statistics) |
 | Convert units or combine columns | "Actions" → "Add Calculated Column", e.g. `[V]*0.001+5`, `[V]*[I]`, `diff([pos])` |
+| Count threshold violations | Select a graph with thresholds; the count and total time appear at its bottom right |
 | Go back to the previous zoom | Alt+Left / Alt+Right, or the mouse back/forward buttons |
 | Look at a given date/time | "View" → "Go to Time Range" (Ctrl+G) |
 | Mark a point of interest | Point at a graph and press M; notes in "Actions" → "Marks" |
