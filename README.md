@@ -89,8 +89,8 @@ To separate an overlaid graph, drag its legend entry (`G2 …`) and drop it betw
 |---|---|
 | Format | `.csv` (comma separated), `.tsv` (tab separated) |
 | Encoding | UTF-8, Shift_JIS (CP932) |
-| X axis | The first date column from the left, otherwise the row number |
-| Date format | `2026/01/31`, `2026-01-31 12:34`, `2026/01/31 12:34:56.789` (year first) |
+| X axis | The first date column from the left, else a UNIX time column (header contains `unix` / `epoch`, shown in local time), else the row number |
+| Date format | `2026/01/31`, `2026-01-31 12:34`, `2026/01/31 12:34:56.789`, `2026-01-31T12:34:56`, and year last such as `31/01/2026` or `01.31.2026` (day or month first is chosen in Display Settings when unclear) |
 | Header row | Used for column names if present; lines before the table are skipped |
 | Columns | Up to 1,024 |
 | Numbered files | Files that differ only in a trailing `_number` are joined; the same name in different folders is kept separate |

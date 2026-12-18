@@ -1,6 +1,8 @@
 //! CSV（カンマ区切り）と TSV（タブ区切り）の読み込み。区切りは拡張子で決める。
 //! 表の開始位置（前置きの行は読み飛ばす）と見出し行は自動で判定する。
-//! 左の列から見て最初の日付の列を横軸にする。日付の列がなければ、横軸は行番号になる。
+//! 左の列から見て最初の日付の列を横軸にする。日付の列がなければ、見出しが unix・epoch などの
+//! UNIX 時刻の列を横軸にする（現地時刻にする）。どちらもなければ、横軸は行番号になる。
+//! 日付は「年/月/日」のほか、年が最後の「月/日/年」「日/月/年」も読む。
 
 use super::data::{LogData, sort_by_time};
 use super::memory::{self, MemoryShortage};
@@ -8,7 +10,7 @@ use super::text::{
     self, decode, eq_ignore_case, lines, split_csv, split_csv_into, split_tsv, split_tsv_into,
     strip_bom,
 };
-use super::time::{parse_datetime_to_ms, row_to_ts};
+use super::time::{day_first_by_default, parse_datetime_to_ms, row_to_ts};
 use crate::tr;
 use std::borrow::Cow;
 use std::fs::File;
@@ -76,12 +78,121 @@ fn datetime(field: &[u8]) -> Option<f64> {
     (ms != 0.0).then_some(ms)
 }
 
+/// 年が最後の日付（「月/日/年」「日/月/年」。区切りは / - .）の、前の 2 つの数と年より後ろ
+fn year_last_parts(text: &str) -> Option<(u32, u32, &str, &str)> {
+    let b = text.as_bytes();
+    let digits = |from: usize| b[from..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let n1 = digits(0);
+    let sep = *b.get(n1)?;
+    if !(1..=2).contains(&n1) || !matches!(sep, b'/' | b'-' | b'.') {
+        return None;
+    }
+    let n2 = digits(n1 + 1);
+    let at = n1 + 1 + n2;
+    if !(1..=2).contains(&n2) || b.get(at) != Some(&sep) || digits(at + 1) != 4 {
+        return None;
+    }
+    let a = text[..n1].parse().ok()?;
+    let c = text[n1 + 1..at].parse().ok()?;
+    Some((a, c, &text[at + 1..at + 5], &text[at + 5..]))
+}
+
+/// 年が最後の日付を読む。day_first なら「日/月/年」、偽なら「月/日/年」
+fn year_last(field: &[u8], day_first: bool) -> Option<f64> {
+    let text = std::str::from_utf8(field).ok()?.trim();
+    let (a, b, year, rest) = year_last_parts(text)?;
+    let (mon, day) = if day_first { (b, a) } else { (a, b) };
+    if !(1..=12).contains(&mon) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let rest = rest.strip_prefix(['T', ' ']).unwrap_or(rest);
+    datetime(
+        format!("{year}/{mon:02}/{day:02} {rest}")
+            .trim_end()
+            .as_bytes(),
+    )
+}
+
+/// どれかの形の日付として読めるか（表の判定用。並びは問わない）
+fn any_datetime(field: &[u8]) -> bool {
+    datetime(field).is_some()
+        || year_last(field, false).is_some()
+        || year_last(field, true).is_some()
+}
+
+/// 横軸にする列の読み方
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum TimeKind {
+    /// 日付の文字列。年が最後の日付なら、日が先か
+    Date { day_first: bool },
+    /// UNIX 時刻の数値。値に掛けてミリ秒にする倍率と、現地時刻へのずれ（ミリ秒）
+    Unix { scale: f64, offset: f64 },
+}
+
+impl TimeKind {
+    fn read(self, field: &[u8]) -> Option<f64> {
+        match self {
+            TimeKind::Date { day_first } => datetime(field).or_else(|| year_last(field, day_first)),
+            TimeKind::Unix { scale, offset } => number(field)
+                .map(|v| v * scale + offset)
+                .filter(|ms| *ms > 0.0),
+        }
+    }
+}
+
+/// 年が最後の日付の並び。12 より大きい数が前にあれば「日/月/年」、後ろにあれば「月/日/年」。
+/// どちらとも決められなければ、設定に従う
+fn date_order(fields: impl Iterator<Item = Vec<u8>>) -> bool {
+    for f in fields {
+        let Ok(text) = std::str::from_utf8(&f) else {
+            continue;
+        };
+        if let Some((a, b, _, _)) = year_last_parts(text.trim()) {
+            if a > 12 {
+                return true;
+            }
+            if b > 12 {
+                return false;
+            }
+        }
+    }
+    day_first_by_default()
+}
+
+/// UNIX 時刻の列の見出しか（unix・epoch・posix を含むか、timestamp）
+fn is_unix_header(h: &[u8]) -> bool {
+    let h = String::from_utf8_lossy(h).trim().to_ascii_lowercase();
+    ["unix", "epoch", "posix"].iter().any(|k| h.contains(k)) || h == "timestamp"
+}
+
+/// UNIX 時刻の値の大きさから単位を決め、ミリ秒にする倍率を返す（秒・ミリ秒・マイクロ秒・ナノ秒）
+fn unix_scale(v: f64) -> Option<f64> {
+    match v {
+        v if v >= 1e17 => Some(1e-6),
+        v if v >= 1e14 => Some(1e-3),
+        v if v >= 1e11 => Some(1.0),
+        v if v >= 1e8 => Some(1000.0),
+        _ => None,
+    }
+}
+
+/// UNIX 時刻（ミリ秒）の時点での、現地時刻と UTC の差（ミリ秒）
+fn local_offset_ms(ms: f64) -> f64 {
+    use chrono::{Local, Offset, TimeZone};
+    Local
+        .timestamp_millis_opt(ms as i64)
+        .single()
+        .map_or(0.0, |t| {
+            f64::from(t.offset().fix().local_minus_utc()) * 1000.0
+        })
+}
+
 /// 値の半分より多くが数値か日付なら、データの行とみなす
 fn is_data_row(fields: &[&[u8]]) -> bool {
     let filled = fields.iter().filter(|f| !f.is_empty()).count();
     let values = fields
         .iter()
-        .filter(|f| number(f).is_some() || datetime(f).is_some())
+        .filter(|f| number(f).is_some() || any_datetime(f))
         .count();
     values > 0 && values * 2 >= filled
 }
@@ -252,10 +363,10 @@ fn start_table(rows: &[&[u8]], layout: &Layout, tab: bool, t: &mut Table) -> Opt
             || **h == *text::encode_cp932("行番号")
             || eq_ignore_case(h, "Row No.")
     });
-    let time_column = (0..sample.len()).find(|&i| datetime(sample[i]).is_some());
+    let time_column = time_column(rows, layout, &header, &sample, tab);
     // 値の列：日付以外で、最初のデータが数値か空欄のもの
     let keep: Vec<usize> = (0..sample.len())
-        .filter(|&i| Some(i) != time_column && !(row_column && i == 0))
+        .filter(|&i| Some(i) != time_column.map(|(c, _)| c) && !(row_column && i == 0))
         .filter(|&i| sample[i].is_empty() || number(sample[i]).is_some())
         .collect();
     let names: Vec<String> = keep
@@ -292,11 +403,41 @@ fn start_table(rows: &[&[u8]], layout: &Layout, tab: bool, t: &mut Table) -> Opt
     })
 }
 
+/// 横軸にする列と読み方。左から見て最初の日付の列、なければ UNIX 時刻の列
+fn time_column(
+    rows: &[&[u8]],
+    layout: &Layout,
+    header: &[&[u8]],
+    sample: &[&[u8]],
+    tab: bool,
+) -> Option<(usize, TimeKind)> {
+    if let Some(c) = (0..sample.len()).find(|&i| any_datetime(sample[i])) {
+        let head = rows[layout.data..].iter().take(SCAN_LINES);
+        let fields = head.filter_map(|l| split(l, tab).get(c).map(|f| f.to_vec()));
+        return Some((
+            c,
+            TimeKind::Date {
+                day_first: date_order(fields),
+            },
+        ));
+    }
+    let c = (0..sample.len()).find(|&i| header.get(i).is_some_and(|h| is_unix_header(h)))?;
+    let v = number(sample[c])?;
+    let scale = unix_scale(v)?;
+    Some((
+        c,
+        TimeKind::Unix {
+            scale,
+            offset: local_offset_ms(v * scale),
+        },
+    ))
+}
+
 /// データ行の読み方
 struct Columns {
     tab: bool,
-    /// 日付の列（なければ横軸は行番号）
-    time: Option<usize>,
+    /// 横軸の列（なければ横軸は行番号）
+    time: Option<(usize, TimeKind)>,
     /// 表の列ごとの、ファイル側の列の位置
     source: Vec<Option<usize>>,
     /// 次に読む行の行番号（行番号軸のときに使う）
@@ -324,7 +465,7 @@ fn parse_chunk(
             split_csv_into(line, &mut fields);
         }
         ts[count] = match columns.time {
-            Some(c) => match fields.get(c).and_then(|f| datetime(f)) {
+            Some((c, kind)) => match fields.get(c).and_then(|f| kind.read(f)) {
                 Some(ms) => ms,
                 None => continue,
             },
@@ -512,6 +653,55 @@ mod tests {
         assert!(!d.is_row_axis());
         assert_eq!(d.ts[1] - d.ts[0], 250.0);
         assert!(d.cols[1][1].is_nan());
+    }
+
+    #[test]
+    fn dates_with_the_year_last() {
+        let at = |s: &str| parse_datetime_to_ms(s.as_bytes());
+        // 13 以上の日が前にあるので「日/月/年」と決まる（04.05 は 5 月 4 日）
+        let d = load(
+            "dmy.csv",
+            "date,v\n04.05.2026 10:00,1\n25.05.2026 10:00:30.5,2\n",
+        )
+        .unwrap();
+        assert_eq!(
+            d.ts,
+            vec![at("2026/05/04 10:00:00"), at("2026/05/25 10:00:30.500")]
+        );
+        // 13 以上の日が後ろにあるので「月/日/年」
+        let d = load("mdy.csv", "date,v\n04/05/2026,1\n12/31/2026T23:59:59,2\n").unwrap();
+        assert_eq!(
+            d.ts,
+            vec![at("2026/04/05 00:00:00"), at("2026/12/31 23:59:59")]
+        );
+        // 決められないときは設定に従う（既定は「月/日/年」）
+        let d = load("ambiguous.csv", "date,v\n04-05-2026 01:02:03,1\n").unwrap();
+        assert_eq!(d.ts, vec![at("2026/04/05 01:02:03")]);
+        // 年が 4 桁でないもの・月や日がありえないものは日付ではない
+        assert!(!any_datetime(b"04/05/26"));
+        assert!(!any_datetime(b"40/40/2026"));
+        assert!(!any_datetime(b"1.5"));
+    }
+
+    #[test]
+    fn unix_time_column_by_header() {
+        // 2026/01/01 00:00:00 UTC
+        let s = 1_767_225_600.0;
+        let offset = local_offset_ms(s * 1000.0);
+        for (text, next) in [
+            ("1767225600", "1767225601.5"),
+            ("1767225600000", "1767225601500"),
+            ("1767225600000000", "1767225601500000"),
+        ] {
+            let d = load("unix.csv", &format!("Unix Time,v\n{text},1\n{next},2\n")).unwrap();
+            assert_eq!(d.names, vec!["v"], "{text}");
+            assert!(!d.is_row_axis());
+            assert_eq!(d.ts[0], s * 1000.0 + offset, "{text}");
+            assert!((d.ts[1] - d.ts[0] - 1500.0).abs() < 1.0, "{text}");
+        }
+        // 見出しが違う数値の列は横軸にしない
+        let d = load("plain.csv", "count,v\n1767225600,1\n").unwrap();
+        assert!(d.is_row_axis());
     }
 
     #[test]

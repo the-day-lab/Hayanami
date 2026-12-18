@@ -1935,6 +1935,8 @@ pub(super) fn size_grip(ui: &mut egui::Ui) {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // 読み込みは別スレッドなので、次に読むファイルのために設定を渡しておく
+        hayanami::core::time::set_day_first_by_default(self.settings.day_first);
         self.poll_events(super::win32::main_hwnd(frame));
         self.poll_confirm();
         let ctx = ui.ctx().clone();

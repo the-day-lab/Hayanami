@@ -632,13 +632,14 @@ impl App {
         let mut open = true;
         let mut cancel = false;
         // 高さ＝中身 398px（Yu Gothic UI で実測。ボタンの下端まで。明るさの選択 52px を含む）
-        // ＋グラフの数の上限の欄 60px（見出し・入力欄・間の空き）＋下の余白 10px（左右の余白と同じ）
+        // ＋グラフの数の上限の欄 60px（見出し・入力欄・間の空き）＋日付の読み方の欄 52px
+        // ＋下の余白 10px（左右の余白と同じ）
         let builder = dialog_builder(
             ctx,
             ViewportId::from_hash_of("display_settings"),
             t_display(),
             360.0,
-            468.0,
+            520.0,
             false,
         );
         ctx.show_viewport_immediate(
@@ -842,6 +843,30 @@ impl App {
                                 );
                             }
                         });
+                        ui.add_space(14.0);
+                        ui.label(tr!(
+                            "年が最後の日付（04/05/2026 など）の読み方",
+                            "Dates with the year last (e.g. 04/05/2026)"
+                        ));
+                        let order = |day_first: bool| {
+                            if day_first {
+                                tr!("日/月/年（4 月 5 日なら 05/04）", "Day/Month/Year")
+                            } else {
+                                tr!("月/日/年（4 月 5 日なら 04/05）", "Month/Day/Year")
+                            }
+                        };
+                        egui::ComboBox::from_id_salt("date_order")
+                            .width(w - 8.0)
+                            .selected_text(order(self.settings.day_first))
+                            .show_ui(ui, |ui| {
+                                for day_first in [false, true] {
+                                    ui.selectable_value(
+                                        &mut self.settings.day_first,
+                                        day_first,
+                                        order(day_first),
+                                    );
+                                }
+                            });
                         ui.add_space(14.0);
                         ui.horizontal(|ui| {
                             let bw = (w - 8.0) / 2.0;

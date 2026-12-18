@@ -4,6 +4,21 @@
 //! 同じ扱いにするため、画面・出力ファイルの日時文字列は入力と一致する
 
 use crate::tr;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// 年が最後で、日と月のどちらが先か決められない日付（04/05/2026 など）を「日/月/年」と読むか。
+/// 偽なら「月/日/年」。画面の設定から変える
+static DAY_FIRST: AtomicBool = AtomicBool::new(false);
+
+/// 決められない日付の読み方を設定する
+pub fn set_day_first_by_default(day_first: bool) {
+    DAY_FIRST.store(day_first, Ordering::Relaxed);
+}
+
+/// 決められない日付を「日/月/年」と読むか
+pub fn day_first_by_default() -> bool {
+    DAY_FIRST.load(Ordering::Relaxed)
+}
 // ------------------------------------------------------------
 // 行番号軸（日時の列がない CSV）
 // ------------------------------------------------------------

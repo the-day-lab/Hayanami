@@ -389,7 +389,11 @@ const FEATURES_JA: &str = concat!(
     "【対応ファイル形式】\n",
     "・CSV（拡張子 .csv、カンマ区切り）と TSV（拡張子 .tsv、タブ区切り）。\n",
     "・左の列から見て、最初の日付の列が横軸になります。\n",
-    "　例：2026/01/31、2026-01-31 12:34、2026/01/31 12:34:56.789\n",
+    "　例：2026/01/31、2026-01-31 12:34、2026/01/31 12:34:56.789、2026-01-31T12:34:56\n",
+    "　年が最後の日付（31/01/2026、01.31.2026 など）も読みます。日と月のどちらが先かは\n",
+    "　13 以上の数の位置で決め、決められないときは「表示設定」の「年が最後の日付の読み方」に従います。\n",
+    "・日付の列がなく、見出しが unix・epoch・posix を含む（または timestamp の）数値の列があれば、\n",
+    "　UNIX 時刻（秒・ミリ秒・マイクロ秒・ナノ秒は値の大きさで判別）として現地時刻で横軸にします。\n",
     "・日付の列がなければ、横軸は行番号（データの1行目が1）になります。\n",
     "　このとき統計の時間当たりの値は「1行当たり」、FFTの周波数は「回/行」です。\n",
     "　日付のあるデータとは、日時同期・差分・散布図で対応づけられません。\n",
@@ -729,7 +733,11 @@ const FEATURES_EN: &str = r#"
 [Supported file formats]
 - CSV (.csv, comma separated) and TSV (.tsv, tab separated).
 - The first date column from the left becomes the X axis.
-  e.g. 2026/01/31, 2026-01-31 12:34, 2026/01/31 12:34:56.789
+  e.g. 2026/01/31, 2026-01-31 12:34, 2026/01/31 12:34:56.789, 2026-01-31T12:34:56
+  Dates with the year last (31/01/2026, 01.31.2026, ...) are read too. Whether the day or the
+  month comes first is decided by a number above 12; otherwise "Display Settings" decides.
+- Without a date column, a numeric column whose header contains unix, epoch or posix (or is
+  timestamp) is read as UNIX time (s, ms, us or ns by size) and shown in local time.
 - Without a date column, the X axis is the row number (first data row = 1).
   Rates are then "per row" and FFT frequencies "cycles/row". Such data cannot be matched
   with dated data in date/time sync, difference or scatter plot.

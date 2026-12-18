@@ -157,6 +157,9 @@ fn main() -> eframe::Result {
     if args.get(1).map(String::as_str) == Some("--export-all") && args.len() >= 4 {
         let system = || gui::config::LanguageMode::System.is_english();
         hayanami::core::lang::set_english(english.unwrap_or_else(system));
+        // 日付の読み方は画面と同じ設定に従う
+        let day_first = gui::config::load().settings.day_first;
+        hayanami::core::time::set_day_first_by_default(day_first);
         let code = match hayanami::core::batch::export_all(&args[2], &args[3..]) {
             Ok(()) => 0,
             Err(e) => {

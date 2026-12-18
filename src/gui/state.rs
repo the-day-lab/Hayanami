@@ -212,6 +212,8 @@ pub struct DisplaySettings {
     pub max_frames: usize,
     /// グラフ 1 つに入れる線の数の上限（1〜LINES_CAP）
     pub max_lines: usize,
+    /// 年が最後で日と月を決められない日付（04/05/2026 など）を「日/月/年」と読む（偽なら「月/日/年」）
+    pub day_first: bool,
 }
 
 impl Default for DisplaySettings {
@@ -225,6 +227,7 @@ impl Default for DisplaySettings {
             break_gaps: false,
             max_frames: FRAMES_CAP,
             max_lines: LINES_CAP,
+            day_first: false,
         }
     }
 }
