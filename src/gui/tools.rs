@@ -198,7 +198,7 @@ impl Modal {
 
 impl App {
     pub(super) fn shift_ui(&mut self, ctx: &egui::Context, s: &mut ShiftDlg) -> bool {
-        dialog(ctx, "time_shift", t_shift(), (520.0, 600.0), |ui| {
+        dialog(ctx, "time_shift", t_shift(), (520.0, 480.0), |ui| {
             ui.label(tr!(
                 "ずらす量（秒。＋で後ろへ。行番号のデータは行数）",
                 "Offset (seconds, + moves later; rows for row-number data)"
@@ -922,7 +922,7 @@ fn length_text(ms: f64, row_axis: bool) -> String {
 
 impl App {
     pub(super) fn events_ui(&mut self, ctx: &egui::Context, s: &mut EventsDlg) -> bool {
-        dialog(ctx, "events", t_events(), (560.0, 470.0), |ui| {
+        dialog(ctx, "events", t_events(), (560.0, 425.0), |ui| {
             s.source = s.source.min(self.sources.len().saturating_sub(1));
             let data = self.sources.get(s.source).and_then(|x| x.data.clone());
             let names: &[String] = data.as_ref().map_or(&[], |d| &d.names);
