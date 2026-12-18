@@ -6,6 +6,7 @@ pub mod export;
 pub mod expr;
 pub mod grouping;
 pub mod image;
+pub mod lag;
 pub mod lang;
 pub mod memory;
 pub mod numfmt;

@@ -5,6 +5,7 @@ use super::dialogs::{Modal, dialog_builder};
 use super::state::{Source, add_mark, format_elapsed, source_label};
 use super::theme;
 use egui::{ScrollArea, TextEdit, Ui, ViewportId};
+use hayanami::core::lag::estimate_lag;
 use hayanami::core::stats::{Event, find_events};
 use hayanami::core::time::{format_timestamp_full_into, format_timestamp_ms, parse_input_time};
 use hayanami::tr;
@@ -68,6 +69,41 @@ pub struct ShiftDlg {
     zone_target: Option<u64>,
     zone_from: i32,
     zone_to: i32,
+    /// 波形で合わせるときの基準と合わせる側（ソースの位置, 列）、探すずれの上限（秒）、結果の文言
+    lag_ref: (usize, usize),
+    lag_tgt: (usize, usize),
+    lag_max: String,
+    lag_msg: Option<(bool, String)>,
+}
+
+/// データと列を選ぶ 2 つの欄（横に並べる）
+fn column_picker(ui: &mut Ui, id: &str, sources: &[Source], pick: &mut (usize, usize)) {
+    pick.0 = pick.0.min(sources.len().saturating_sub(1));
+    let names: Vec<String> = sources
+        .get(pick.0)
+        .and_then(|s| s.data.as_ref())
+        .map_or_else(Vec::new, |d| d.names.clone());
+    pick.1 = pick.1.min(names.len().saturating_sub(1));
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt(format!("{id}_src"))
+            .width(190.0)
+            .truncate()
+            .selected_text(source_label(sources, pick.0))
+            .show_ui(ui, |ui| {
+                for i in 0..sources.len() {
+                    ui.selectable_value(&mut pick.0, i, source_label(sources, i));
+                }
+            });
+        egui::ComboBox::from_id_salt(format!("{id}_col"))
+            .width(150.0)
+            .truncate()
+            .selected_text(names.get(pick.1).map_or("", String::as_str))
+            .show_ui(ui, |ui| {
+                for (i, name) in names.iter().enumerate() {
+                    ui.selectable_value(&mut pick.1, i, name);
+                }
+            });
+    });
 }
 
 /// 時差の選択肢（UTC との差を分で表した値と、主な地域）
@@ -148,6 +184,10 @@ impl Modal {
             zone_target: None,
             zone_from: 0,
             zone_to: 540,
+            lag_ref: (0, 0),
+            lag_tgt: (1.min(sources.len().saturating_sub(1)), 0),
+            lag_max: String::new(),
+            lag_msg: None,
             rows: sources
                 .iter()
                 .map(|s| (s.id, offset_text(s.offset_ms)))
@@ -158,7 +198,7 @@ impl Modal {
 
 impl App {
     pub(super) fn shift_ui(&mut self, ctx: &egui::Context, s: &mut ShiftDlg) -> bool {
-        dialog(ctx, "time_shift", t_shift(), (460.0, 440.0), |ui| {
+        dialog(ctx, "time_shift", t_shift(), (520.0, 600.0), |ui| {
             ui.label(tr!(
                 "ずらす量（秒。＋で後ろへ。行番号のデータは行数）",
                 "Offset (seconds, + moves later; rows for row-number data)"
@@ -201,6 +241,8 @@ impl App {
             });
             ui.separator();
             apply |= self.zone_ui(ui, s);
+            ui.separator();
+            self.lag_ui(ui, s);
             ui.separator();
             let was_sync = self.sync_time;
             ui.checkbox(
@@ -280,6 +322,152 @@ impl App {
             }
         }
         pressed
+    }
+
+    /// 波形の形から時間のずれを求めて、合わせる側の欄へ入れる
+    fn lag_ui(&self, ui: &mut Ui, s: &mut ShiftDlg) {
+        ui.label(tr!(
+            "波形の形で合わせる（相互相関でずれを求める）",
+            "Line up by waveform (cross-correlation)"
+        ));
+        egui::Grid::new("lag_rows").num_columns(2).show(ui, |ui| {
+            ui.label(tr!("基準", "Reference"));
+            column_picker(ui, "lag_ref", &self.sources, &mut s.lag_ref);
+            ui.end_row();
+            ui.label(tr!("合わせる側", "Move"));
+            column_picker(ui, "lag_tgt", &self.sources, &mut s.lag_tgt);
+            ui.end_row();
+            ui.label(tr!("探す範囲", "Search"));
+            ui.horizontal(|ui| {
+                ui.label("±");
+                ui.add(
+                    TextEdit::singleline(&mut s.lag_max)
+                        .hint_text(tr!("自動", "auto"))
+                        .desired_width(70.0),
+                );
+                ui.label(tr!(
+                    "秒（空欄なら短い方のデータの長さの半分）",
+                    "s (empty: half the shorter data)"
+                ));
+            });
+            ui.end_row();
+        });
+        if ui
+            .button(tr!("ずれを求めて欄へ入れる", "Find the offset"))
+            .clicked()
+        {
+            s.lag_msg = Some(self.find_lag(s));
+        }
+        if let Some((ok, text)) = &s.lag_msg {
+            let color = if *ok {
+                theme::text()
+            } else {
+                theme::threshold()
+            };
+            ui.colored_label(color, text);
+        }
+    }
+
+    /// 相互相関でずれを求め、合わせる側の欄を書き換える。結果の文言を返す（成功なら真）
+    fn find_lag(&self, s: &mut ShiftDlg) -> (bool, String) {
+        let get = |(i, c): (usize, usize)| {
+            let src = self.sources.get(i)?;
+            let d = src.data.as_ref()?;
+            d.cols.get(c)?;
+            Some((src, d, c))
+        };
+        let (Some((_, rd, rc)), Some((tsrc, td, tc))) = (get(s.lag_ref), get(s.lag_tgt)) else {
+            return (
+                false,
+                tr!("データか列がありません。", "No data or column.").into(),
+            );
+        };
+        if s.lag_ref.0 == s.lag_tgt.0 {
+            return (
+                false,
+                tr!(
+                    "基準と合わせる側には別のデータを選んでください。",
+                    "Pick different data for the two."
+                )
+                .into(),
+            );
+        }
+        if rd.is_row_axis() != td.is_row_axis() {
+            return (
+                false,
+                tr!(
+                    "日時のデータと行番号のデータは合わせられません。",
+                    "Dated and row-number data cannot be lined up."
+                )
+                .into(),
+            );
+        }
+        let span = |d: &hayanami::core::data::LogData| {
+            d.last_ts().zip(d.first_ts()).map_or(0.0, |(b, a)| b - a)
+        };
+        let max = match s.lag_max.trim() {
+            "" => span(rd).min(span(td)) / 2.0,
+            t => match t.parse::<f64>() {
+                Ok(v) if v > 0.0 => v * 1000.0,
+                _ => {
+                    return (
+                        false,
+                        tr!(
+                            "探す範囲は 0 より大きい数値で入れてください。",
+                            "Enter a number above 0 for the search range."
+                        )
+                        .into(),
+                    );
+                }
+            },
+        };
+        let Some(lag) = estimate_lag(&rd.ts, &rd.cols[rc], &td.ts, &td.cols[tc], max) else {
+            return (
+                false,
+                tr!(
+                    "ずれを求められませんでした（重なる所が少ないか、値が一定です）。",
+                    "Could not find an offset (too little overlap, or flat values)."
+                )
+                .into(),
+            );
+        };
+        let total = tsrc.offset_ms + lag.shift;
+        if let Some((_, text)) = s.rows.iter_mut().find(|(id, _)| *id == tsrc.id) {
+            *text = offset_text(total);
+        }
+        let unit = if td.is_row_axis() {
+            tr!("行", " rows")
+        } else {
+            tr!("秒", " s")
+        };
+        let shift = offset_text(lag.shift);
+        let weak = lag.corr < 0.5;
+        (
+            !weak,
+            if weak {
+                tr!(
+                    format!(
+                        "ずれ {shift}{unit}（相関 {:.2}。形があまり似ていないので確かめてください）。「適用」で反映します。",
+                        lag.corr
+                    ),
+                    format!(
+                        "Offset {shift}{unit} (correlation {:.2}, weak: please check). Press Apply.",
+                        lag.corr
+                    )
+                )
+            } else {
+                tr!(
+                    format!(
+                        "ずれ {shift}{unit}（相関 {:.2}）。「適用」で反映します。",
+                        lag.corr
+                    ),
+                    format!(
+                        "Offset {shift}{unit} (correlation {:.2}). Press Apply.",
+                        lag.corr
+                    )
+                )
+            },
+        )
     }
 
     /// 先頭の時刻を、一覧のいちばん上のソースにそろえる量を欄へ入れる（横軸の種類が違うものは変えない）

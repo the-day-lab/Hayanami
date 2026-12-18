@@ -31,6 +31,7 @@ On exit the app saves the theme, language, display settings, grid line counts, w
 | Re-read files that grew | F5, or "File" → "Follow appended data" |
 | View a copied table | Copy it with its header row, then Ctrl+V |
 | Compare data with different start times | "Actions" → "Time Offset" → "Align starts" (turn on "Sync date/time") |
+| Line up two recordings of the same event | "Actions" → "Time Offset" → "Line up by waveform" finds the offset by cross-correlation |
 | Convert between time zones | "Actions" → "Time Offset" → "Set from time zones" |
 | Use another column as the X axis (XY view) | Right-click a graph → "X axis", or "X axis (all graphs)"; "Connect points" draws lines |
 | Open a scatter plot or histogram | Right-click a graph → "Scatter Plot (Graph N)" etc. Zoom the scatter plot with the wheel (X, Y or both); "View" shows 3+ columns (color, several Y, all pairs, 3D); set histogram bins by count, width, min and max |

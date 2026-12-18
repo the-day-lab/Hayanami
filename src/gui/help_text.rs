@@ -296,6 +296,8 @@ const USAGE_JA: &str = concat!(
     "  重ねて比べるときは「日時同期」をオンにしてください。\n",
     "  「時差で入力」は、データの時差と表示したい時差を選んで「時差を反映」を押すと、\n",
     "  ずらす量が入ります（夏時間は自動では判定しないので、該当する方を選びます）。\n",
+    "  「波形の形で合わせる」は、基準と合わせる側の列を選んで「ずれを求めて欄へ入れる」を押すと、\n",
+    "  形がいちばん重なるずれ（相互相関）を求めて欄に入れます。相関が 1 に近いほど確かです。\n",
     "・「操作 → 演算列の追加」で、列を計算して新しい列を作ります。列は [列名] で指定します。\n",
     "  + - * / ^ ( ) と abs sqrt log10 ln exp diff（1 秒あたりの変化量）integ（時間で積分）\n",
     "  cumsum（上の行からの合計）lpf（x, 遮断周波数 Hz のローパス）min max（2 つの値）\n",
@@ -664,6 +666,8 @@ const USAGE_EN: &str = r#"
   Turn on "Sync date/time" to compare them on one axis.
   Choose the time zone of the data and the one to show, then "Apply time zones" to fill
   the offsets. Daylight saving time is not detected: pick the matching entry.
+  "Line up by waveform": pick a reference column and one to move, then "Find the offset"
+  fills in the offset where the shapes match best (cross-correlation; nearer 1 is surer).
 - "Actions > Add Calculated Column" makes a new column from a formula. Write columns as [name].
   + - * / ^ ( ) and abs sqrt log10 ln exp diff (change per second), integ (integral over
   time), cumsum (running sum), lpf (x, cutoff in Hz: low-pass), min max (two values) and
