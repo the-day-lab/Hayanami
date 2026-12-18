@@ -9,7 +9,7 @@ A Windows app that loads CSV / TSV time series quickly and compares them in many
 ![Hayanami screenshot](images/screenshot.png)
 
 ## Features
-- Drag and drop CSV / TSV files, folders, ZIP files or gzip files such as `data.csv.gz` (up to 32 sources)
+- Drag and drop CSV / TSV files, folders, ZIP files, gzip files such as `data.csv.gz` or Excel `.xlsx` (up to 32 sources)
 - Zoom and pan, synced graphs, overlay, difference, thresholds, moving average
 - Statistics, linear fit and A/B comparison of a selected range
 - Scatter plot, histogram, FFT and spectrogram
@@ -91,7 +91,7 @@ To separate an overlaid graph, drag its legend entry (`G2 …`) and drop it betw
 ## Supported data
 | Item | Details |
 |---|---|
-| Format | `.csv` (comma separated, or semicolon separated with decimal commas such as `21,5`), `.tsv` (tab separated), also inside `.zip` / `.gz` |
+| Format | `.csv` (comma separated, or semicolon separated with decimal commas such as `21,5`), `.tsv` (tab separated), also inside `.zip` / `.gz`; Excel `.xlsx` / `.xlsm` (each sheet is one data set) |
 | Encoding | UTF-8, Shift_JIS (CP932) |
 | X axis | The first date column from the left, else a UNIX time column (header contains `unix` / `epoch`, shown in local time), else the row number |
 | Date format | `2026/01/31`, `2026-01-31 12:34`, `2026/01/31 12:34:56.789`, `2026-01-31T12:34:56`, and year last such as `31/01/2026` or `01.31.2026` (day or month first is chosen in Display Settings when unclear) |

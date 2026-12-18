@@ -25,6 +25,8 @@ const USAGE_JA: &str = concat!(
     "・ZIPファイルをそのまま渡すと、自動的に解凍してパースします\n",
     "  （ZIP内のフォルダも2階層下まで探索します）。\n",
     "・gzip で圧縮したファイル（例：data.csv.gz）も、そのまま渡せば解凍して読み込みます。\n",
+    "・Excel のファイル（.xlsx・.xlsm）は、シートごとに 1 つのデータとして読み込みます\n",
+    "  （式は計算済みの値を使います。日付の書式のセルは日時として読みます。古い .xls は読めません）。\n",
     "・名前の末尾の「_数字」を除いて同じファイルは、1つのデータにつなぎます。\n",
     "  同じファイル名が複数のフォルダにあるときは、フォルダごとに分けます。\n",
     "・対応フォーマット：CSV（カンマ区切り）、TSV（タブ区切り）\n",
@@ -446,6 +448,8 @@ const USAGE_EN: &str = r#"
 - Pass a ZIP file as it is and it is extracted and parsed automatically
   (folders inside the ZIP are also searched up to 2 levels).
 - gzip-compressed files (e.g. data.csv.gz) are also decompressed and loaded.
+- Excel files (.xlsx, .xlsm) load each sheet as one data set (formulas use their saved
+  values; cells with a date format are read as dates; old .xls files are not supported).
 - Files whose names differ only in a trailing "_number" are joined into one data set.
   When the same file name exists in several folders, each folder is kept separate.
 - Supported formats: CSV (comma separated), TSV (tab separated)

@@ -16,3 +16,4 @@ pub mod stats;
 pub mod text;
 pub mod ticks;
 pub mod time;
+pub mod xlsx;

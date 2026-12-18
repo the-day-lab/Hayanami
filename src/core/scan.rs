@@ -1,16 +1,17 @@
-//! ドロップされたパスの展開（フォルダの再帰探索・ZIP と .gz の解凍）
+//! ドロップされたパスの展開（フォルダの再帰探索・ZIP と .gz の解凍・.xlsx の CSV への書き出し）
 
 use super::parser::{is_loadable, table_extension};
 use super::text::decode;
+use super::xlsx::{is_xlsx, xlsx_to_csv};
 use std::path::{Component, Path, PathBuf};
 
 /// フォルダ/ZIP の探索深さ（直下＋2 階層下まで）
 pub const FOLDER_RECURSE_DEPTH: usize = 2;
 
-/// 解凍してから読むファイル（.zip か .gz）か
+/// 一時フォルダへ展開してから読むファイル（.zip・.gz・.xlsx）か
 pub fn is_zip(path: &Path) -> bool {
     path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("zip") || is_gz(path))
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip") || is_gz(path) || is_xlsx(path))
 }
 
 /// 拡張子が .gz か
@@ -93,6 +94,15 @@ pub fn expand_paths(paths: &[PathBuf]) -> (Vec<String>, Vec<PathBuf>) {
 pub fn extract_zip(zip_path: &Path) -> Option<(PathBuf, Vec<String>)> {
     if is_gz(zip_path) {
         return extract_gz(zip_path);
+    }
+    if is_xlsx(zip_path) {
+        let temp = unique_temp_dir()?;
+        let files = xlsx_to_csv(zip_path, &temp).unwrap_or_default();
+        let files = files
+            .iter()
+            .map(|f| f.to_string_lossy().into_owned())
+            .collect();
+        return Some((temp, files));
     }
     let f = std::fs::File::open(zip_path).ok()?;
     let mut archive = zip::ZipArchive::new(f).ok()?;

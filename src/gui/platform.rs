@@ -115,11 +115,15 @@ pub fn saved_message(path: &std::path::Path) -> String {
 /// ファイルを開くダイアログ（Windows 標準の「開く」画面。複数選択可）。
 /// parent はメイン画面で、閉じるまでメイン画面は操作できない。キャンセル時は空
 pub fn open_file_dialog(parent: &eframe::Frame) -> Vec<PathBuf> {
-    let tables: Vec<&str> = EXTENSIONS.iter().copied().chain(["zip", "gz"]).collect();
+    let tables: Vec<&str> = EXTENSIONS
+        .iter()
+        .copied()
+        .chain(["zip", "gz", "xlsx", "xlsm"])
+        .collect();
     rfd::FileDialog::new()
         .set_parent(parent)
         .add_filter(
-            tr!("CSV/TSV/ZIP/GZファイル", "CSV/TSV/ZIP/GZ files"),
+            tr!("CSV/TSV/ZIP/GZ/Excelファイル", "CSV/TSV/ZIP/GZ/Excel files"),
             &tables,
         )
         .add_filter(tr!("すべてのファイル", "All files"), &["*"])
