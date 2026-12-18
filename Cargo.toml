@@ -1,8 +1,8 @@
 [package]
 name = "hayanami"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-description = "CSV/TSV の時系列データを、最大 10 個のグラフに並べて比較する Windows 用 GUI ツール"
+description = "CSV/TSV の時系列データを、たくさんのグラフ（既定で最大 50 個）に並べて比較する Windows 用 GUI ツール"
 publish = false
 build = "build.rs"
 
