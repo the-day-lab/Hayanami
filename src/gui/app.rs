@@ -194,6 +194,8 @@ pub struct App {
     /// 取り消し（Ctrl+Z）の履歴と、記録を始めたときのソースの並び（変わったら履歴を消す）
     undo: super::history::History<UndoState>,
     undo_sources: Vec<u64>,
+    /// ビューのタブ（グラフの並びを別々に持つ）
+    pub tabs: super::tabs::ViewTabs,
     pub ctx: egui::Context,
 }
 
@@ -282,6 +284,7 @@ impl App {
             view_history: super::history::ViewHistory::default(),
             undo: super::history::History::default(),
             undo_sources: Vec::new(),
+            tabs: super::tabs::ViewTabs::default(),
             ctx,
         }
     }
@@ -440,6 +443,66 @@ impl App {
             .iter()
             .map(|g| (g.view_min, g.view_max))
             .collect()
+    }
+
+    /// グラフの番号で持っている計算済みの値と、取り消し・表示範囲の履歴を捨てる（ビューを切り替えたとき）
+    pub(super) fn forget_graph_caches(&mut self) {
+        self.draw_caches = DrawCaches::default();
+        self.shape_cache = None;
+        self.undo.reset();
+        self.view_history.reset();
+        self.subs.sources_changed();
+    }
+
+    /// ビューのタブの帯（タブが 2 つ以上のときだけ出す）。中身の `CentralPanel` より先に呼ぶ
+    fn view_tabs_bar(&mut self, ui: &mut egui::Ui, modal_open: bool) {
+        if self.tabs.list.len() < 2 {
+            return;
+        }
+        egui::Panel::top("view_tabs")
+            .frame(
+                egui::Frame::NONE
+                    .fill(super::theme::btnface())
+                    .inner_margin(egui::Margin::symmetric(6, 3)),
+            )
+            .show(ui, |ui| {
+                ui.add_enabled_ui(!modal_open, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut go = None;
+                        let mut close = None;
+                        for (i, tab) in self.tabs.list.iter().enumerate() {
+                            let r = ui
+                                .selectable_label(i == self.tabs.current, &tab.name)
+                                .on_hover_text(tr!("右クリックで閉じる", "Right-click to close"));
+                            if r.clicked() {
+                                go = Some(i);
+                            }
+                            r.context_menu(|ui| {
+                                if ui
+                                    .button(tr!("このビューを閉じる", "Close this view"))
+                                    .clicked()
+                                {
+                                    ui.close();
+                                    close = Some(i);
+                                }
+                            });
+                        }
+                        if ui
+                            .small_button("+")
+                            .on_hover_text(tr!("ビューを追加", "Add a view"))
+                            .clicked()
+                        {
+                            self.add_view_tab();
+                        }
+                        if let Some(i) = go {
+                            self.switch_view_tab(i);
+                        }
+                        if let Some(i) = close {
+                            self.close_view_tab(i);
+                        }
+                    });
+                });
+            });
     }
 
     /// 取り消しの履歴に残す今の状態（表示範囲は除く）
@@ -1852,6 +1915,24 @@ impl App {
                     ui.close();
                     self.reset_view();
                 }
+                if ui
+                    .button(tr!("ビューを追加（別の並びのタブ）", "Add View (tab)"))
+                    .clicked()
+                {
+                    ui.close();
+                    self.add_view_tab();
+                }
+                if ui
+                    .add_enabled(
+                        self.tabs.list.len() > 1,
+                        egui::Button::new(tr!("このビューを閉じる", "Close This View")),
+                    )
+                    .clicked()
+                {
+                    ui.close();
+                    self.close_view_tab(self.tabs.current);
+                }
+                ui.separator();
                 for (label, redo) in [
                     (tr!("元に戻す (Ctrl+Z)", "Undo (Ctrl+Z)"), false),
                     (tr!("やり直す (Ctrl+Y)", "Redo (Ctrl+Y)"), true),
@@ -2151,6 +2232,7 @@ impl eframe::App for App {
         }
         // 操作パネルで間引きを変えた直後のフレームでも、新しい指定で描く
         // （描画の保存分は欄の値で作り直すので、古い写しで描くとそのまま残ってしまう）
+        self.view_tabs_bar(ui, modal_open);
         self.refresh_thinned();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(super::theme::btnface()))

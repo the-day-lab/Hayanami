@@ -314,6 +314,9 @@ const USAGE_JA: &str = concat!(
     "・グラフを指して M キーを押すと、その時刻に目印（青い点線）を付けます。\n",
     "  「操作 → 目印の一覧」で、メモの入力、移動、削除ができます。画像の保存にも残ります。\n",
     "  データクリアで目印も消えます。\n",
+    "・「表示 → ビューを追加」で、グラフの並びを別に持つタブを作れます（タブが 2 つ以上のとき、\n",
+    "  グラフの上にタブが出ます）。同じデータを別の組み合わせで見比べるときに使います。\n",
+    "  タブを右クリックすると閉じられます。レイアウトの保存は、今のタブの並びだけを保存します。\n",
     "・「操作 → 条件で探す」で、列の値が指定より大きい（小さい）区間を一覧にできます。\n",
     "  短い区間は「最短の長さ」で除けます。「移動」でその区間を表示し、\n",
     "  「すべて目印にする」で区間の始まりに条件をメモした目印を付けます。\n",
@@ -685,6 +688,9 @@ const USAGE_EN: &str = r#"
   "Center on start" keeps the width and centers the start time.
 - Point at a graph and press M to put a mark (blue dotted line) at that time.
   "Actions > Marks" edits notes, jumps to and deletes marks. Marks appear in saved images.
+- "View > Add View" makes a tab with its own set of graphs (tabs appear above the graphs
+  when there are two or more). Right-click a tab to close it. Saving a layout saves the
+  current tab only.
 - "Actions > Find Events" lists the stretches where a column is above (or below) a value.
   "Shortest" leaves out short ones. "Go" shows one; "Mark all" puts a mark with the
   condition as its note at the start of each.

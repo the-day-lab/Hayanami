@@ -15,6 +15,7 @@ pub mod panel;
 pub mod platform;
 pub mod state;
 pub mod subwin;
+pub mod tabs;
 pub mod theme;
 pub mod tools;
 pub mod widgets;
