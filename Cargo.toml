@@ -1,6 +1,6 @@
 [package]
 name = "hayanami"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 description = "CSV/TSV の時系列データを、たくさんのグラフ（既定で最大 50 個）に並べて比較する Windows 用 GUI ツール"
 publish = false
