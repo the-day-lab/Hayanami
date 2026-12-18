@@ -28,8 +28,8 @@ use hayanami::tr;
 
 use hayanami::core::analysis::{
     BinError, BinSpec, FftResult, FftWindow, HG_BINS_DEFAULT, HG_BINS_MAX, HG_BINS_MIN,
-    HistogramResult, MultiResult, ScatterResult, auto_bin_count, compute_fft, compute_histogram,
-    compute_multi, compute_scatter,
+    HistogramResult, MultiResult, ScatterResult, SpectrogramResult, auto_bin_count, compute_fft,
+    compute_histogram, compute_multi, compute_scatter, compute_spectrogram,
 };
 use hayanami::core::data::LogData;
 use hayanami::core::export::write_table;
@@ -114,6 +114,8 @@ enum Output {
     Scatter(ScatterResult),
     Histogram(Result<HistogramResult, BinError>),
     Fft(Result<FftResult, String>),
+    /// FFT の窓で「スペクトログラム」を選んだとき
+    Spectrogram(Result<SpectrogramResult, String>),
     /// 散布図の 3 列以上の見せ方（どの見せ方の結果かも持つ）
     Multi(ScatterMode, MultiResult),
     Empty,
@@ -182,6 +184,8 @@ pub struct SubWin {
     window: FftWindow,
     /// FFT の振幅を dB で表示する
     db: bool,
+    /// FFT の窓で、時間ごとの周波数の強さ（スペクトログラム）を出す
+    spectro: bool,
     // 集計
     /// 実行中の集計（開始時刻と結果の受け口）
     job: Option<(Instant, Receiver<Rebuilt>)>,
@@ -231,6 +235,7 @@ impl SubWin {
             sc_y: None,
             window: FftWindow::Rect,
             db: false,
+            spectro: false,
             job: None,
             pending: false,
             last_req: None,
@@ -401,6 +406,7 @@ impl App {
             _ => (0.0, 0.0),
         };
         let (kind, x_col, y_col, window) = (w.kind, w.x_col, w.y_col, w.window);
+        let spectro = w.spectro;
         let (spec, (lo, hi)) = (w.bin_spec(), w.bounds());
         let (mode, vars) = (w.mode, selected_vars(w, &self.sources));
         let same = xi.is_some() && xi == yi;
@@ -441,7 +447,11 @@ impl App {
                         } else {
                             (0, d.count())
                         };
-                        Output::Fft(compute_fft(&d, c, s, e, window))
+                        if spectro {
+                            Output::Spectrogram(compute_spectrogram(&d, c, s, e, window))
+                        } else {
+                            Output::Fft(compute_fft(&d, c, s, e, window))
+                        }
                     }
                     _ => Output::Empty,
                 },
@@ -465,7 +475,7 @@ impl App {
             Some(self.resolve_range(i, d))
         });
         let key = format!(
-            "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}",
+            "{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{:?}{}",
             index_of(&self.sources, w.x_src),
             w.x_col,
             index_of(&self.sources, w.y_src),
@@ -475,7 +485,8 @@ impl App {
             w.bounds(),
             w.window,
             w.mode,
-            w.extra.map(|(s, c)| (index_of(&self.sources, s), c))
+            w.extra.map(|(s, c)| (index_of(&self.sources, s), c)),
+            w.spectro
         );
         if w.last_req.as_deref() == Some(key.as_str()) {
             return;
@@ -551,6 +562,9 @@ impl App {
                             paint_scatter(ui, &painter, plot, w);
                         }
                         SubKind::Histogram => paint_histogram(&painter, plot, w),
+                        SubKind::Fft if w.spectro => {
+                            paint_spectrogram(ui, &painter, plot, w, capture.is_none());
+                        }
                         SubKind::Fft => {
                             fft_input(ui, plot, w);
                             // 保存ボタンを押したフレームの画面が取り込まれるので、重ね描きを消す
@@ -611,7 +625,11 @@ fn status_text(w: &SubWin) -> String {
             format!("準備完了　スペクトル点数: {}件", r.freq.len()),
             format!("Ready   Spectrum points: {}", r.freq.len())
         ),
-        Output::Fft(Err(e)) => e.clone(),
+        Output::Fft(Err(e)) | Output::Spectrogram(Err(e)) => e.clone(),
+        Output::Spectrogram(Ok(r)) => tr!(
+            format!("準備完了　区切り: {}件", r.times.len()),
+            format!("Ready   Segments: {}", r.times.len())
+        ),
         Output::Multi(_, r) => tr!(
             format!("準備完了　点数: {}件", r.cols[0].len()),
             format!("Ready   Points: {}", r.cols[0].len())
@@ -731,6 +749,21 @@ fn controls(ui: &mut Ui, w: &mut SubWin, sources: &[Source], capture: &mut Optio
                 .clicked()
                 {
                     w.zoom = None;
+                }
+                let spectro = ui.checkbox(&mut w.spectro, tr!("スペクトログラム", "Spectrogram"));
+                if tip(
+                    spectro,
+                    tr!(
+                        "区間を短く区切って FFT し、時間ごとの周波数の強さを色で出す\n\
+                         （横が時間、縦が周波数。赤いほど強い）",
+                        "Splits the range into short pieces and shows the strength of each\n\
+                         frequency over time (time across, frequency up, red is strong)"
+                    ),
+                )
+                .changed()
+                {
+                    w.zoom = None;
+                    w.dense_tex = None;
                 }
                 tip(
                     ui.checkbox(&mut w.db, tr!("dB 表示", "dB")),
@@ -1232,6 +1265,24 @@ fn info_label(w: &SubWin) -> String {
             format!("点数: {}件", r.cols[0].len()),
             format!("Points: {}", r.cols[0].len())
         ),
+        Output::Spectrogram(Ok(r)) => tr!(
+            format!(
+                "サンプリング周波数: {} {}　区切りの点数: {}（{} 点ずつずらす）　色: 最大から {} dB 下まで",
+                fmt_g(r.fs, 4),
+                spectro_unit(r),
+                r.nfft,
+                r.hop,
+                SPECTRO_DB_RANGE
+            ),
+            format!(
+                "Sampling frequency: {} {}   Segment: {} points (step {})   Colors: top {} dB",
+                fmt_g(r.fs, 4),
+                spectro_unit(r),
+                r.nfft,
+                r.hop,
+                SPECTRO_DB_RANGE
+            )
+        ),
         Output::Fft(Ok(r)) if !r.freq.is_empty() => tr!(
             format!(
                 "サンプリング周波数: {} {}　FFT点数(N): {}　スペクトル点数: {}",
@@ -1328,6 +1379,28 @@ fn save_table(w: &SubWin, is_csv: bool) {
                     .iter()
                     .zip(&r.amp)
                     .map(|(f, a)| vec![fmt_g(*f, 6), fmt_g(*a, 6)]),
+                is_csv,
+            ),
+            Output::Spectrogram(Ok(r)) => write_table(
+                &mut bw,
+                &[
+                    tr!("時刻", "Time"),
+                    &tr!(
+                        format!("周波数({})", spectro_unit(r)),
+                        format!("Frequency ({})", spectro_unit(r))
+                    ),
+                    tr!("強さ(dB)", "Level (dB)"),
+                ],
+                r.times.iter().enumerate().flat_map(|(f, &t)| {
+                    let time = format_timestamp_ms(t);
+                    (0..r.bins).map(move |i| {
+                        vec![
+                            time.clone(),
+                            fmt_g(i as f64 * r.max_freq / r.bins as f64, 6),
+                            fmt_g(f64::from(r.db[f * r.bins + i]), 4),
+                        ]
+                    })
+                }),
                 is_csv,
             ),
             _ => write_table(&mut bw, &[], std::iter::empty(), is_csv),
@@ -1882,6 +1955,119 @@ fn fft_input(ui: &Ui, plot: Rect, w: &mut SubWin) {
 
 /// dB 表示で出す縦の幅
 const DB_RANGE: f64 = 100.0;
+
+/// スペクトログラムで色を付ける幅（最大から何 dB 下まで）
+const SPECTRO_DB_RANGE: f32 = 80.0;
+
+/// スペクトログラムの周波数の単位
+fn spectro_unit(r: &SpectrogramResult) -> &'static str {
+    if r.per_row {
+        tr!("回/行", "cycles/row")
+    } else {
+        "Hz"
+    }
+}
+
+/// スペクトログラム。横は区間の始めからの時間（秒。行番号のデータは行）、縦は周波数、色は強さ
+fn paint_spectrogram(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, overlays: bool) {
+    let r = match &w.out {
+        Output::Spectrogram(Ok(r)) if !r.times.is_empty() && r.bins > 0 => r,
+        Output::Spectrogram(Err(e)) => {
+            empty_message(p, plot, e);
+            return;
+        }
+        _ => {
+            empty_message(p, plot, tr!("列を選択してください", "Select a column"));
+            return;
+        }
+    };
+    let area = plot_area(plot);
+    if area.width() <= 0.0 || area.height() <= 0.0 {
+        return;
+    }
+    let (t0, t1) = (r.times[0], r.times[r.times.len() - 1]);
+    let span = ((t1 - t0) / 1000.0).max(1e-9);
+    let ticks = sub_ticks(w, area, (0.0, span), (0.0, r.max_freq), 0.0);
+    frame_and_grid(p, area, w, &ticks);
+    if w.dense_tex.as_ref().is_none_or(|(k, _)| k != "spectrogram") {
+        let (fw, fh) = (r.times.len(), r.bins);
+        let low = r.db_max - SPECTRO_DB_RANGE;
+        let mut img = egui::ColorImage::filled([fw, fh], Color32::TRANSPARENT);
+        for f in 0..fw {
+            for i in 0..fh {
+                let v = r.db[f * fh + i];
+                let t = f64::from(((v - low) / SPECTRO_DB_RANGE).clamp(0.0, 1.0));
+                // 低い周波数を下に置く
+                img.pixels[(fh - 1 - i) * fw + f] = multi::heat(t);
+            }
+        }
+        let tex = ui
+            .ctx()
+            .load_texture("spectrogram", img, egui::TextureOptions::LINEAR);
+        w.dense_tex = Some(("spectrogram".into(), tex));
+    }
+    if let Some((_, tex)) = &w.dense_tex {
+        p.image(
+            tex.id(),
+            area.shrink(1.0),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    }
+    let unit = spectro_unit(r);
+    let x_unit = if r.per_row { tr!("行", "rows") } else { "s" };
+    axis_labels(
+        p,
+        area,
+        &ticks,
+        AxisText {
+            lo: &format_timestamp_ms(t0),
+            hi: &format_timestamp_ms(t1),
+            // 行番号のデータは 1 行が 1000（＝1 秒ぶん）なので、秒の値がそのまま行数になる
+            mid: &|v| fmt_g(v, 3),
+            unit: x_unit,
+        },
+        AxisText {
+            lo: &format!("0 {unit}"),
+            hi: &format!("{} {unit}", fmt_g(r.max_freq, 3)),
+            mid: &|v| fmt_g(v, 3),
+            unit,
+        },
+        &r.label,
+    );
+    // 指している所の時刻・周波数・強さ
+    let hover = ui.input(|i| i.pointer.hover_pos());
+    if let Some(m) = hover.filter(|m| overlays && area.contains(*m)) {
+        let fx = f64::from((m.x - area.left()) / area.width());
+        let fy = f64::from((area.bottom() - m.y) / area.height());
+        let f = ((fx * r.times.len() as f64) as usize).min(r.times.len() - 1);
+        let i = ((fy * r.bins as f64) as usize).min(r.bins - 1);
+        let text = format!(
+            "{}  {} {unit}  {} dB",
+            format_timestamp_ms(r.times[f]),
+            fmt_g(i as f64 * r.max_freq / r.bins as f64, 4),
+            fmt_f(f64::from(r.db[f * r.bins + i]), 1)
+        );
+        let font = ui_font();
+        let galley = p.layout_no_wrap(text, font, theme::text());
+        let mut at = m + vec2(12.0, 12.0);
+        if at.x + galley.size().x > area.right() {
+            at.x = m.x - 12.0 - galley.size().x;
+        }
+        if at.y + galley.size().y > area.bottom() {
+            at.y = m.y - 12.0 - galley.size().y;
+        }
+        let bg = Rect::from_min_size(at, galley.size()).expand(3.0);
+        p.rect_filled(bg, 2.0, theme::plot_bg());
+        p.rect_stroke(
+            bg,
+            2.0,
+            Stroke::new(1.0, theme::graph_border()),
+            StrokeKind::Inside,
+        );
+        p.galley(at, galley, theme::text());
+    }
+}
 
 /// 振幅の dB（振幅 1 が 0 dB。0 は下限の外になる値）
 fn amp_db(amp: f64) -> f64 {

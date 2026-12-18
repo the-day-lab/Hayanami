@@ -504,9 +504,150 @@ pub fn compute_fft(
     })
 }
 
+/// スペクトログラム（時間ごとの周波数の強さ）の結果
+#[derive(Debug, Clone, Default)]
+pub struct SpectrogramResult {
+    /// 各区切りの中央の時刻（ts と同じ単位）
+    pub times: Vec<f64>,
+    /// 1 区切りの周波数の数と、上端の周波数（ナイキスト周波数）
+    pub bins: usize,
+    pub max_freq: f64,
+    /// 強さ（dB。振幅 1 が 0 dB）。区切りごとに bins 個（低い周波数から）
+    pub db: Vec<f32>,
+    pub db_max: f32,
+    pub fs: f64,
+    /// 1 区切りの点の数と、区切りをずらす点の数
+    pub nfft: usize,
+    pub hop: usize,
+    pub label: String,
+    pub per_row: bool,
+}
+
+/// 区切りの数の上限（画面の幅より細かくしても見分けられない）
+const SPECTROGRAM_FRAMES: usize = 800;
+
+/// 行 [start, end) の区間を短く区切り、区切りごとに FFT してスペクトログラムを作る。
+/// 区切りの長さは区間の点の数から決める（周波数と時間の細かさの釣り合いをとる）。
+/// 欠損は直前値で埋め、区切りごとに平均を引いてから窓関数をかける
+pub fn compute_spectrogram(
+    d: &LogData,
+    col: usize,
+    start: usize,
+    end: usize,
+    window: FftWindow,
+) -> Result<SpectrogramResult, String> {
+    let count = end.saturating_sub(start);
+    if count < 64 {
+        return Err(tr!(
+            format!(
+                "スペクトログラムにはデータが少なすぎます（対象区間内で{count}件。64件以上必要）"
+            ),
+            format!("Too little data for a spectrogram ({count} points in the range, 64 needed)")
+        ));
+    }
+    let duration = (d.ts[end - 1] - d.ts[start]) / 1000.0;
+    if duration <= 0.0 {
+        return Err(tr!("タイムスタンプの範囲が不正です", "Invalid timestamp range").to_string());
+    }
+    let fs = (count - 1) as f64 / duration;
+    // 区切りの長さ：点の数の平方根くらい（32〜2048 の 2 のべき乗）
+    let mut nfft = 32usize;
+    while nfft * 2 <= 2048 && (nfft * 2) * (nfft * 2) <= count * 4 {
+        nfft *= 2;
+    }
+    let hop = (nfft / 4)
+        .max((count - nfft).div_ceil(SPECTROGRAM_FRAMES))
+        .max(1);
+    let frames = (count - nfft) / hop + 1;
+    // 欠損を埋めた値
+    let section = &d.cols[col][start..end];
+    let mut last = section
+        .iter()
+        .copied()
+        .find(|v| v.is_finite())
+        .unwrap_or(0.0);
+    let filled: Vec<f64> = section
+        .iter()
+        .map(|&v| {
+            if v.is_finite() {
+                last = v;
+            }
+            last
+        })
+        .collect();
+    let bins = nfft / 2;
+    let nm1 = (nfft - 1) as f64;
+    let weights: Vec<f64> = (0..nfft).map(|i| window.weight(i as f64, nm1)).collect();
+    let scale = 2.0 / nfft as f64 * window.amp_scale();
+    let mut db = Vec::with_capacity(frames * bins);
+    let mut times = Vec::with_capacity(frames);
+    let mut db_max = f32::NEG_INFINITY;
+    let (mut re, mut im) = (vec![0.0; nfft], vec![0.0; nfft]);
+    for f in 0..frames {
+        let s = f * hop;
+        let part = &filled[s..s + nfft];
+        let mean = part.iter().sum::<f64>() / nfft as f64;
+        for i in 0..nfft {
+            re[i] = (part[i] - mean) * weights[i];
+            im[i] = 0.0;
+        }
+        fft_inplace(&mut re, &mut im);
+        for i in 0..bins {
+            let mag = (re[i] * re[i] + im[i] * im[i]).sqrt() * scale;
+            let v = (20.0 * mag.max(1e-30).log10()) as f32;
+            db_max = db_max.max(v);
+            db.push(v);
+        }
+        times.push((d.ts[start + s] + d.ts[start + s + nfft - 1]) / 2.0);
+    }
+    Ok(SpectrogramResult {
+        times,
+        bins,
+        max_freq: fs / 2.0,
+        db,
+        db_max,
+        fs,
+        nfft,
+        hop,
+        label: d.names[col].clone(),
+        per_row: d.is_row_axis(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spectrogram_follows_a_rising_tone() {
+        // 1kHz サンプリングで 8 秒。前半は 50Hz、後半は 200Hz
+        let n = 8000;
+        let ts: Vec<f64> = (0..n).map(f64::from).collect();
+        let v: Vec<f64> = (0..n)
+            .map(|i| {
+                let f = if i < n / 2 { 50.0 } else { 200.0 };
+                (2.0 * std::f64::consts::PI * f * f64::from(i) / 1000.0).sin()
+            })
+            .collect();
+        let d = LogData::new("x".into(), ts, vec![v], vec!["v".into()]);
+        let r = compute_spectrogram(&d, 0, 0, n as usize, FftWindow::Hanning).unwrap();
+        assert!((r.max_freq - 500.0).abs() < 1.0, "{}", r.max_freq);
+        assert!(r.times.len() > 10 && r.times.len() <= SPECTROGRAM_FRAMES);
+        assert_eq!(r.db.len(), r.times.len() * r.bins);
+        // 最初と最後の区切りで、いちばん強い周波数
+        let peak = |f: usize| {
+            let row = &r.db[f * r.bins..(f + 1) * r.bins];
+            let i = (0..r.bins)
+                .max_by(|&a, &b| row[a].total_cmp(&row[b]))
+                .unwrap();
+            i as f64 * r.max_freq / r.bins as f64
+        };
+        assert!((peak(0) - 50.0).abs() < 10.0, "{}", peak(0));
+        assert!((peak(r.times.len() - 1) - 200.0).abs() < 10.0);
+        // 振幅 1 の正弦波は 0 dB 近く
+        assert!((-3.0..=1.0).contains(&r.db_max), "{}", r.db_max);
+        assert!(compute_spectrogram(&d, 0, 0, 10, FftWindow::Rect).is_err());
+    }
 
     #[test]
     fn every_window_keeps_the_peak_amplitude_near_one() {

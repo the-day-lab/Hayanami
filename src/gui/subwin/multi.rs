@@ -212,7 +212,7 @@ pub(super) fn draw_cloud(
 }
 
 /// 値の大小の色（小さいほうから 青→水色→緑→黄→赤）。t は 0〜1
-fn heat(t: f64) -> Color32 {
+pub(super) fn heat(t: f64) -> Color32 {
     const STOPS: [(f64, f64, f64); 5] = [
         (40.0, 90.0, 230.0),
         (0.0, 180.0, 210.0),

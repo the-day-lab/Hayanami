@@ -12,7 +12,7 @@ A Windows app that loads CSV / TSV time series quickly and compares them in many
 - Drag and drop CSV / TSV files, folders, ZIP files or gzip files such as `data.csv.gz` (up to 32 sources)
 - Zoom and pan, synced graphs, overlay, difference, thresholds, moving average
 - Statistics, linear fit and A/B comparison of a selected range
-- Scatter plot, histogram and FFT
+- Scatter plot, histogram, FFT and spectrogram
 - Image output to BMP / PNG / PDF / clipboard, export to CSV / TSV
 - Reload with F5 (or follow appended data); load a table copied from Excel with Ctrl+V
 - Time offset per data set; calculated columns (factor and offset, products, powers, rate of change, integral, low-pass)

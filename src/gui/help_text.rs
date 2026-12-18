@@ -328,6 +328,9 @@ const USAGE_JA: &str = concat!(
     "・「表示 → Y軸を対数にする」で、グラフごとに対数の目盛りにできます。0 以下の値は\n",
     "  下端の外になります。「実数値共有」「正規化」で重ねた線の右の軸は対数になりません。\n",
     "・FFT の窓の「dB 表示」で、振幅を dB（振幅 1 が 0 dB、表示は最大から 100 dB 下まで）にします。\n",
+    "・FFT の窓の「スペクトログラム」で、区間を短く区切って FFT し、時間ごとの周波数の強さを\n",
+    "  色で出します（横が時間、縦が周波数、赤いほど強い。色は最大から 80 dB 下まで）。\n",
+    "  回転数が上がっていく音や振動など、周波数が時間で変わる様子を見るときに使います。\n",
     "  CSV/TSV の保存は、振幅のままです。\n",
     "\n",
     "【16. 右クリックメニュー・XY 表示】\n",
@@ -703,6 +706,8 @@ const USAGE_EN: &str = r#"
 - "View > Logarithmic Y axis" switches each graph to a log scale. Values of 0 or less fall
   below the bottom edge. Right axes of "Right axis" and "Normalized" overlays stay linear.
 - "dB" in the FFT window shows amplitude in dB (amplitude 1 = 0 dB, 100 dB below the peak).
+- "Spectrogram" in the FFT window splits the range into short pieces and shows the strength
+  of each frequency over time in color (time across, frequency up, red is strong, 80 dB range).
   CSV/TSV output keeps the amplitude.
 
 [16. Context menu and XY view]
