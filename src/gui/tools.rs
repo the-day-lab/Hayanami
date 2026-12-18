@@ -477,7 +477,7 @@ impl Modal {
 
 impl App {
     pub(super) fn derived_ui(&mut self, ctx: &egui::Context, s: &mut DerivedDlg) -> bool {
-        dialog(ctx, "derived_column", t_derived(), (480.0, 280.0), |ui| {
+        dialog(ctx, "derived_column", t_derived(), (480.0, 330.0), |ui| {
             s.source = s.source.min(self.sources.len().saturating_sub(1));
             let data = self.sources.get(s.source).and_then(|x| x.data.clone());
             egui::Grid::new("derived_rows")
@@ -518,12 +518,8 @@ impl App {
                     );
                     ui.end_row();
                 });
-            ui.label(tr!(
-                "使えるもの: [列名] 数値 + - * / ( ) abs sqrt log10 ln exp diff（1 秒あたりの変化量）\n\
-                 例: [V]*0.001+5 ／ [V]*[I] ／ diff([位置])",
-                "Available: [column] numbers + - * / ( ) abs sqrt log10 ln exp diff (change per second)\n\
-                 e.g. [V]*0.001+5, [V]*[I], diff([pos])"
-            ));
+            ui.add_space(6.0);
+            formula_guide(ui);
             if let Some((ok, text)) = &s.message {
                 let color = if *ok {
                     theme::text()
@@ -546,9 +542,11 @@ impl App {
                             true,
                             tr!(
                                 format!(
-                                    "列 {added} を追加しました。グラフの「データ」で選べます。"
+                                    "列 {added} を追加しました。左の列一覧からグラフに置けます。"
                                 ),
-                                format!("Added column {added}. Select it in a graph's Data box.")
+                                format!(
+                                    "Added column {added}. Place it from the column list on the left."
+                                )
                             ),
                         ),
                         Err(e) => (false, e),
@@ -559,6 +557,49 @@ impl App {
             keep
         })
     }
+}
+
+/// 演算列の式で使えるものの早見表（左に演算子、右に関数を並べる）
+fn formula_guide(ui: &mut Ui) {
+    let ops: [(&str, &str); 5] = [
+        (tr!("[列名]", "[name]"), tr!("列の値", "column values")),
+        ("+ - * /", tr!("四則（* / が先）", "arithmetic (* / first)")),
+        ("( )", tr!("中を先に計算", "evaluate first")),
+        ("-x", tr!("符号を反転", "negate")),
+        ("1.5  1e-3", tr!("数値（指数も可）", "numbers")),
+    ];
+    let funcs: [(&str, &str); 6] = [
+        ("abs(x)", tr!("絶対値", "absolute value")),
+        ("sqrt(x)", tr!("平方根", "square root")),
+        ("log10(x)", tr!("常用対数", "base-10 log")),
+        ("ln(x)", tr!("自然対数", "natural log")),
+        ("exp(x)", tr!("e の x 乗", "e to the x")),
+        ("diff(x)", tr!("1 秒あたりの変化量", "change per second")),
+    ];
+    egui::Frame::NONE
+        .stroke(egui::Stroke::new(1.0, theme::separator()))
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            egui::Grid::new("derived_guide")
+                .num_columns(4)
+                .spacing([10.0, 2.0])
+                .show(ui, |ui| {
+                    for i in 0..funcs.len() {
+                        for (sym, text) in [ops.get(i).copied(), funcs.get(i).copied()]
+                            .into_iter()
+                            .map(|x| x.unwrap_or(("", "")))
+                        {
+                            ui.label(egui::RichText::new(sym).strong());
+                            ui.label(text);
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+    ui.label(tr!(
+        "例: [V]*0.001+5 ／ [V]*[I] ／ diff([位置])　0 で割るなど計算できない行は値なし",
+        "e.g. [V]*0.001+5, [V]*[I], diff([pos]). Rows that cannot be computed have no value"
+    ));
 }
 
 impl Modal {
