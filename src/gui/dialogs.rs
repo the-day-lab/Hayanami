@@ -224,6 +224,26 @@ pub(super) fn centered_builder(
 }
 
 /// 画面に収まる大きさにする
+/// 大きさを変えられない窓の高さを中身に合わせる。中身を描いたあとに呼ぶ。
+/// 決め打ちの高さだと、中身が増えるとボタンがはみ出し、減ると下が空くため。
+/// margin は窓の内側の余白（下にも同じだけ空ける）
+pub(super) fn fit_height(ui: &Ui, margin: f32) {
+    let ctx = ui.ctx();
+    let Some(inner) = ctx.input(|i| i.viewport().inner_rect) else {
+        return;
+    };
+    // 中身の下端＝次に置く位置の上端から行の間隔を引いたところ
+    // （パネルの min_rect はパネル全体に広がっているので使えない）
+    let bottom = ui.cursor().top() - ui.spacing().item_spacing.y;
+    let need = (bottom + margin).ceil();
+    let need = ctx
+        .input(|i| i.viewport().monitor_size)
+        .map_or(need, |m| need.min(m.y - 60.0));
+    if (inner.height() - need).abs() > 1.0 {
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(inner.width(), need)));
+    }
+}
+
 fn clamp_to_monitor(ctx: &egui::Context, w: f32, h: f32) -> (f32, f32) {
     match ctx.input(|i| i.viewport().monitor_size) {
         Some(m) => (w.min(m.x - 20.0), h.min(m.y - 60.0)),
@@ -647,9 +667,7 @@ impl App {
     fn display_settings_ui(&mut self, ctx: &egui::Context, s: &mut DisplaySettingsDlg) -> bool {
         let mut open = true;
         let mut cancel = false;
-        // 高さ＝中身 398px（Yu Gothic UI で実測。ボタンの下端まで。明るさの選択 52px を含む）
-        // ＋グラフの数の上限の欄 60px（見出し・入力欄・間の空き）＋日付の読み方の欄 52px
-        // ＋下の余白 10px（左右の余白と同じ）
+        // 高さは開いたあと中身に合わせる（fit_height）。ここは開いた瞬間の目安
         let builder = dialog_builder(
             ctx,
             ViewportId::from_hash_of("display_settings"),
@@ -900,6 +918,7 @@ impl App {
                                 cancel = true;
                             }
                         });
+                        fit_height(ui, 10.0);
                     });
             },
         );

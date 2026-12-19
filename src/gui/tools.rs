@@ -38,7 +38,7 @@ pub fn t_events() -> &'static str {
     tr!("条件で探す", "Find Events")
 }
 
-/// ダイアログを 1 枚出す。閉じるボタン（×）か Esc で false
+/// ダイアログを 1 枚出す。閉じるボタン（×）か Esc で false。高さは中身に合わせて変わる
 pub(super) fn dialog(
     ctx: &egui::Context,
     key: &str,
@@ -65,6 +65,8 @@ pub(super) fn dialog(
                         open = false;
                     }
                 });
+                // 高さは中身に合わせる（size の高さは開いた瞬間の目安）
+                super::dialogs::fit_height(ui, 10.0);
             });
     });
     open
@@ -566,13 +568,13 @@ impl App {
     }
 
     pub(super) fn range_ui(&mut self, ctx: &egui::Context, s: &mut RangeDlg) -> bool {
-        dialog(ctx, "time_range", t_range(), (380.0, 250.0), |ui| {
+        dialog(ctx, "time_range", t_range(), (420.0, 250.0), |ui| {
             egui::Grid::new("range_rows").num_columns(2).show(ui, |ui| {
                 ui.label(tr!("開始", "Start"));
-                ui.add(TextEdit::singleline(&mut s.start).desired_width(250.0));
+                ui.add(TextEdit::singleline(&mut s.start).desired_width(ui.available_width()));
                 ui.end_row();
                 ui.label(tr!("終了", "End"));
-                ui.add(TextEdit::singleline(&mut s.end).desired_width(250.0));
+                ui.add(TextEdit::singleline(&mut s.end).desired_width(ui.available_width()));
                 ui.end_row();
                 ui.label(tr!("対象", "Apply to"));
                 let name = |t: Option<usize>| match t {
@@ -589,10 +591,14 @@ impl App {
                     });
                 ui.end_row();
             });
-            ui.label(tr!(
-                "例: 2026/1/2 13:05:00 ／ 13:05（日付は今のまま） ／ 行番号のデータは行の数字",
-                "e.g. 2026/1/2 13:05:00, or 13:05 (same date). Row data: a row number"
-            ));
+            // 窓の幅で折り返す（折り返さないと右端で切れる）
+            ui.add(
+                egui::Label::new(tr!(
+                    "例: 2026/1/2 13:05:00 ／ 13:05（日付は今のまま） ／ 行番号のデータは行の数字",
+                    "e.g. 2026/1/2 13:05:00, or 13:05 (same date). Row data: a row number"
+                ))
+                .wrap(),
+            );
             if s.error {
                 ui.colored_label(
                     theme::threshold(),
@@ -685,7 +691,7 @@ impl App {
                 .show(ui, |ui| {
                     ui.label(tr!("データ", "Data"));
                     egui::ComboBox::from_id_salt("derived_source")
-                        .width(420.0)
+                        .width(ui.available_width())
                         .truncate()
                         .selected_text(source_label(&self.sources, s.source))
                         .show_ui(ui, |ui| {
@@ -697,7 +703,7 @@ impl App {
                     ui.end_row();
                     ui.label(tr!("列を式へ", "Insert column"));
                     egui::ComboBox::from_id_salt("derived_insert")
-                        .width(420.0)
+                        .width(ui.available_width())
                         .selected_text(tr!("（選ぶと式の末尾に入る）", "(appends to the formula)"))
                         .show_ui(ui, |ui| {
                             for name in data.iter().flat_map(|d| &d.names) {
@@ -708,13 +714,15 @@ impl App {
                         });
                     ui.end_row();
                     ui.label(tr!("式", "Formula"));
-                    ui.add(TextEdit::singleline(&mut s.formula).desired_width(420.0));
+                    ui.add(
+                        TextEdit::singleline(&mut s.formula).desired_width(ui.available_width()),
+                    );
                     ui.end_row();
                     ui.label(tr!("列の名前", "Column name"));
                     ui.add(
                         TextEdit::singleline(&mut s.name)
                             .hint_text(tr!("空欄なら式がそのまま名前", "empty: use the formula"))
-                            .desired_width(420.0),
+                            .desired_width(ui.available_width()),
                     );
                     ui.end_row();
                 });
@@ -994,7 +1002,7 @@ impl App {
             } else {
                 ui.label(tr!(format!("今の名前：{old}"), format!("Current: {old}")));
             }
-            let edit = ui.add(TextEdit::singleline(&mut s.name).desired_width(420.0));
+            let edit = ui.add(TextEdit::singleline(&mut s.name).desired_width(f32::INFINITY));
             if !s.focused {
                 edit.request_focus();
                 s.focused = true;
@@ -1130,7 +1138,7 @@ impl App {
                 .show(ui, |ui| {
                     ui.label(tr!("データ", "Data"));
                     egui::ComboBox::from_id_salt("event_source")
-                        .width(420.0)
+                        .width(ui.available_width())
                         .truncate()
                         .selected_text(source_label(&self.sources, s.source))
                         .show_ui(ui, |ui| {
@@ -1142,7 +1150,7 @@ impl App {
                     ui.end_row();
                     ui.label(tr!("列", "Column"));
                     egui::ComboBox::from_id_salt("event_column")
-                        .width(420.0)
+                        .width(ui.available_width())
                         .truncate()
                         .selected_text(names.get(s.column).map_or("", String::as_str))
                         .show_ui(ui, |ui| {

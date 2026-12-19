@@ -265,7 +265,10 @@ impl App {
                     ui.end_row();
                     ui.label(tr!("列の名前", "Column name"));
                     let edit = ui
-                        .add(egui::TextEdit::singleline(&mut s.name).desired_width(440.0))
+                        .add(
+                            egui::TextEdit::singleline(&mut s.name)
+                                .desired_width(ui.available_width()),
+                        )
                         .on_hover_text(tr!(
                             "「列として追加」で付ける名前。空にすると自動の名前に戻る",
                             "Name for \"Add as Column\". Empty it to go back to the automatic name"
