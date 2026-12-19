@@ -306,13 +306,16 @@ const USAGE_JA: &str = concat!(
     "  + - * / ^ ( ) と abs sqrt log10 ln exp diff（1 秒あたりの変化量）integ（時間で積分）\n",
     "  cumsum（上の行からの合計）lpf（x, 遮断周波数 Hz のローパス）min max（2 つの値）\n",
     "  clamp（x, 下限, 上限）fit（x, 次数 1〜6 の多項式で近似）fitexp fitlog fitpow（指数・対数・\n",
-    "  累乗で近似。x は最初の行からの経過秒）が使えます。\n",
+    "  累乗で近似。x は最初の行からの経過秒。後ろに「始まり, 終わり」の秒を足すと、その区間だけで\n",
+    "  近似し、外の行は値なし。例: fit([温度], 2, 60, 300)）が使えます。\n",
     "  例: [V]*0.001+5（係数とオフセット）、[V]*[I]、diff([位置])、sqrt([ax]^2+[ay]^2)、\n",
     "  integ([流量])、lpf([V], 10)\n",
     "  別のデータの列どうしは計算できません。\n",
     "・グラフを右クリックして「近似線を重ねる」で、直線・多項式（2〜6 次）・指数・対数・累乗の\n",
     "  近似線を重ねます。式と決定係数（R^2）はグラフの左下に出ます。範囲は「データ全体」か\n",
-    "  「表示中の範囲」。「列として追加」で同じ近似を演算列（fit など）にできます。\n",
+    "  「表示中の範囲」。窓を開いたままグラフを拡大・移動でき、「表示中の範囲」なら見ている\n",
+    "  区間で引き直します（立ち上がりを除く、区間ごとの傾きを比べる、などに使います）。\n",
+    "  「列として追加」で同じ近似を演算列（fit など）にできます（表示中の範囲なら範囲付き）。\n",
     "\n",
     "【15. 表示範囲の指定・目印・レイアウト・対数軸】\n",
     "・「表示 → 表示範囲の指定」（Ctrl+G）で、開始と終了の日時を入力して移動できます。\n",
@@ -696,14 +699,16 @@ const USAGE_EN: &str = r#"
   + - * / ^ ( ) and abs sqrt log10 ln exp diff (change per second), integ (integral over
   time), cumsum (running sum), lpf (x, cutoff in Hz: low-pass), min max (two values) and
   clamp (x, low, high), fit (x, degree 1-6: polynomial fit) and fitexp fitlog fitpow
-  (exponential, log and power fits; x is seconds from the first row) are available.
+  (exponential, log and power fits; x is seconds from the first row; add "start, end" in
+  seconds to fit only that stretch, e.g. fit([temp], 2, 60, 300)) are available.
   e.g. [V]*0.001+5 (factor and offset), [V]*[I], diff([pos]), sqrt([ax]^2+[ay]^2),
   integ([flow]), lpf([V], 10)
   Columns of different data sets cannot be combined.
 - Right-click a graph and choose "Add Trend Line" to overlay a linear, polynomial (2-6),
   exponential, log or power fit. The formula and R^2 show at the lower left of the graph.
-  Fit "All data" or the "Visible range"; "Add as Column" turns the fit into a calculated
-  column (fit etc.).
+  Fit "All data" or the "Visible range". The window stays open while you zoom and pan, and
+  "Visible range" refits to what you see (to skip a start-up, or compare slopes stretch by
+  stretch). "Add as Column" turns the fit into a calculated column (fit etc., with the range).
 
 [15. Time range, marks, layout and log axis]
 - "View > Go to Time Range" (Ctrl+G) shows the start and end you enter.

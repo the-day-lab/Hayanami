@@ -1,7 +1,6 @@
 //! 近似線の窓（グラフの右クリックから開く）。近似した線はグラフの状態に持たせて描く
 
 use super::app::App;
-use super::dialogs::Modal;
 use super::state::Trend;
 use super::theme;
 use super::tools::dialog;
@@ -16,6 +15,9 @@ pub fn t_trend() -> &'static str {
 /// 近似の種類（窓の選択肢の並び）
 const KINDS: [&str; 5] = ["linear", "poly", "exp", "log", "power"];
 
+/// 近似したときの入力（種類, 次数, 表示中の範囲か, そのときの表示範囲）
+type Applied = (usize, usize, bool, Option<(f64, f64)>);
+
 /// 近似線の窓の入力
 pub struct TrendDlg {
     gi: usize,
@@ -25,8 +27,8 @@ pub struct TrendDlg {
     degree: usize,
     /// 表示中の範囲だけで近似する
     visible: bool,
-    /// 最後に近似したときの入力（変わったら近似し直す）
-    applied: Option<(usize, usize, bool)>,
+    /// 最後に近似したときの入力と表示範囲（変わったら近似し直す）
+    applied: Option<Applied>,
     message: Option<(bool, String)>,
     /// 「列として追加」の結果（近似の結果の下に出す）
     note: Option<(bool, String)>,
@@ -43,13 +45,14 @@ impl TrendDlg {
         }
     }
 
-    /// 同じ近似を列として足すときの式
-    fn formula(&self, column: &str) -> String {
+    /// 同じ近似を列として足すときの式。range は最初の行からの秒（表示中の範囲で近似したとき）
+    fn formula(&self, column: &str, range: Option<(f64, f64)>) -> String {
+        let tail = range.map_or(String::new(), |(a, b)| format!(", {a}, {b}"));
         match self.kind() {
-            FitKind::Poly(n) => format!("fit([{column}], {n})"),
-            FitKind::Exp => format!("fitexp([{column}])"),
-            FitKind::Log => format!("fitlog([{column}])"),
-            FitKind::Power => format!("fitpow([{column}])"),
+            FitKind::Poly(n) => format!("fit([{column}], {n}{tail})"),
+            FitKind::Exp => format!("fitexp([{column}]{tail})"),
+            FitKind::Log => format!("fitlog([{column}]{tail})"),
+            FitKind::Power => format!("fitpow([{column}]{tail})"),
         }
     }
 }
@@ -63,7 +66,7 @@ impl App {
             .is_some_and(|g| g.src.is_some() && g.col.is_some() && g.x_col.is_none())
     }
 
-    /// 近似線の窓を開く。もう近似線があれば、その種類から始める
+    /// 近似線の窓を開く（開いたままメイン画面を操作できる）。もう近似線があれば、その種類から始める
     pub(super) fn open_trend(&mut self, gi: usize) {
         if !self.can_trend(gi) {
             return;
@@ -75,7 +78,7 @@ impl App {
             Some(FitKind::Log) => (3, 2),
             Some(FitKind::Power) => (4, 2),
         };
-        self.modal = Some(Modal::Trend(TrendDlg {
+        self.trend = Some(TrendDlg {
             gi,
             kind,
             degree,
@@ -83,7 +86,7 @@ impl App {
             applied: None,
             message: None,
             note: None,
-        }));
+        });
     }
 
     /// 入力どおりに近似して、グラフの近似線を置き換える
@@ -170,7 +173,12 @@ impl App {
         if !self.can_trend(s.gi) {
             return false;
         }
-        let want = (s.kind, s.degree, s.visible);
+        // 表示中の範囲で近似するときは、拡大・移動するたびに引き直す
+        let view = s
+            .visible
+            .then(|| self.draw_state().axis_range(s.gi))
+            .flatten();
+        let want = (s.kind, s.degree, s.visible, view);
         if s.applied != Some(want) {
             s.applied = Some(want);
             self.apply_trend(s);
@@ -247,23 +255,27 @@ impl App {
             ui.horizontal(|ui| {
                 let has = self.graphs[s.gi].trend.is_some();
                 let add = ui
-                    .add_enabled(
-                        has && !s.visible,
-                        egui::Button::new(tr!("列として追加", "Add as Column")),
-                    )
+                    .add_enabled(has, egui::Button::new(tr!("列として追加", "Add as Column")))
                     .on_hover_text(tr!(
-                        "同じ近似を演算列（fit など）として足す。データ全体で近似したときだけ使える",
-                        "Adds the same fit as a calculated column (fit etc.). Only for \"All data\""
-                    ))
-                    .on_disabled_hover_text(tr!(
-                        "列にできるのは「データ全体」で近似したときだけ",
-                        "Only a fit over \"All data\" can become a column"
+                        "同じ近似を演算列（fit など）として足す。\n表示中の範囲で近似したときは、範囲の外の行は値なし",
+                        "Adds the same fit as a calculated column (fit etc.).\nWith \"Visible range\", rows outside it have no value"
                     ));
                 if add.clicked()
-                    && let Some((src, _)) = self.graphs[s.gi].trend.as_ref().map(|t| t.line)
+                    && let Some(t) = self.graphs[s.gi].trend.clone()
                 {
+                    let (src, _) = t.line;
+                    // 表示中の範囲なら、近似に使った区間を「最初の行からの秒」で式に入れる
+                    let first = self
+                        .sources
+                        .get(src)
+                        .and_then(|x| x.data.as_ref())
+                        .and_then(|d| d.first_ts())
+                        .unwrap_or(t.span.0);
+                    let range = s
+                        .visible
+                        .then(|| ((t.span.0 - first) / 1000.0, (t.span.1 - first) / 1000.0));
                     let name = tr!(format!("{column}_近似"), format!("{column}_trend"));
-                    s.note = Some(match self.add_derived(src, &name, &s.formula(&column)) {
+                    s.note = Some(match self.add_derived(src, &name, &s.formula(&column, range)) {
                         Ok(added) => (
                             true,
                             tr!(

@@ -95,7 +95,6 @@ pub enum Modal {
     Range(super::tools::RangeDlg),
     Derived(super::tools::DerivedDlg),
     Marks,
-    Trend(super::trend::TrendDlg),
 }
 
 // 窓の題名（Win32 の持ち主・無効化の設定で、窓を題名で見分けるのにも使う）。
@@ -157,7 +156,6 @@ impl Modal {
             Modal::Range(_) => vec![super::tools::t_range()],
             Modal::Derived(_) => vec![super::tools::t_derived()],
             Modal::Marks => vec![super::tools::t_marks()],
-            Modal::Trend(_) => vec![super::trend::t_trend()],
         }
     }
     pub fn stats(graph_idx: usize, column: String, text: String, stats: SelectionStats) -> Self {
@@ -268,7 +266,6 @@ impl App {
                 Modal::Compare(s) => self.compare_ui(ctx, &s).then_some(Modal::Compare(s)),
                 Modal::Shift(mut s) => self.shift_ui(ctx, &mut s).then_some(Modal::Shift(s)),
                 Modal::Marks => self.marks_ui(ctx).then_some(Modal::Marks),
-                Modal::Trend(mut s) => self.trend_ui(ctx, &mut s).then_some(Modal::Trend(s)),
                 Modal::Range(mut s) => self.range_ui(ctx, &mut s).then_some(Modal::Range(s)),
                 Modal::Derived(mut s) => self.derived_ui(ctx, &mut s).then_some(Modal::Derived(s)),
             };
@@ -285,6 +282,12 @@ impl App {
             && self.events_ui(ctx, &mut s)
         {
             self.events = Some(s);
+        }
+        // 近似線の窓もモーダルにしない（開いたまま拡大・移動すると、表示中の範囲で引き直す）
+        if let Some(mut s) = self.trend.take()
+            && self.trend_ui(ctx, &mut s)
+        {
+            self.trend = Some(s);
         }
         self.help_ui(ctx);
     }

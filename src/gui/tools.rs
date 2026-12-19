@@ -781,8 +781,11 @@ fn formula_guide(ui: &mut Ui) {
         ),
         ("clamp(x, lo, hi)", tr!("範囲に収める", "limit to a range")),
         (
-            "fit(x, n)",
-            tr!("n 次の近似（1〜6）", "polynomial fit (1-6)"),
+            "fit(x, n[, s, e])",
+            tr!(
+                "n 次の近似（s〜e 秒だけも可）",
+                "degree-n fit (optionally s-e s)"
+            ),
         ),
         (
             "fitexp/log/pow(x)",

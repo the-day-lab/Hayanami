@@ -168,11 +168,26 @@ impl<'a> Parser<'a> {
             if !self.eat(')') {
                 return Err(tr!("かっこが閉じていません。", "A parenthesis is not closed.").into());
             }
-            if args.len() != arity {
-                return Err(tr!(
-                    format!("{name} には値を {arity} つ渡します。"),
-                    format!("{name} takes {arity} value(s).")
-                ));
+            // 近似の関数は、後ろに範囲（始まり, 終わり）を足してもよい
+            let ranged = name.starts_with("fit") && args.len() == arity + 2;
+            if args.len() != arity && !ranged {
+                return Err(if name.starts_with("fit") {
+                    tr!(
+                        format!(
+                            "{name} には値を {arity} つ（範囲付きなら {} つ）渡します。",
+                            arity + 2
+                        ),
+                        format!(
+                            "{name} takes {arity} value(s) ({} with a range).",
+                            arity + 2
+                        )
+                    )
+                } else {
+                    tr!(
+                        format!("{name} には値を {arity} つ渡します。"),
+                        format!("{name} takes {arity} value(s).")
+                    )
+                });
             }
             return self.call(name, args);
         }
@@ -181,6 +196,9 @@ impl<'a> Parser<'a> {
 
     /// 関数を計算する（引数の数は確かめてある）
     fn call(&self, name: &str, mut args: Vec<Value>) -> Result<Value, String> {
+        if name.starts_with("fit") {
+            return self.fit_call(name, args);
+        }
         let last = args.pop().unwrap_or(Value::Constant(f64::NAN));
         let nan_or = |a: f64, b: f64, f: fn(f64, f64) -> f64| {
             if a.is_nan() || b.is_nan() {
@@ -197,30 +215,6 @@ impl<'a> Parser<'a> {
             "exp" => last.map(f64::exp),
             "diff" => self.diff(last),
             "integ" => self.integ(last),
-            "fitexp" => self.fit(last, FitKind::Exp)?,
-            "fitlog" => self.fit(last, FitKind::Log)?,
-            "fitpow" => self.fit(last, FitKind::Power)?,
-            "fit" => {
-                let n = match last {
-                    Value::Constant(n)
-                        if n.fract() == 0.0 && (1.0..=POLY_MAX as f64).contains(&n) =>
-                    {
-                        n as usize
-                    }
-                    _ => {
-                        return Err(tr!(
-                            format!("fit の 2 つ目（次数）は 1〜{POLY_MAX} の整数で書きます。"),
-                            format!(
-                                "The second value of fit (degree) must be a whole number from 1 to {POLY_MAX}."
-                            )
-                        ));
-                    }
-                };
-                self.fit(
-                    args.pop().unwrap_or(Value::Constant(f64::NAN)),
-                    FitKind::Poly(n),
-                )?
-            }
             "cumsum" => self.cumsum(last),
             "min" => args
                 .pop()
@@ -344,11 +338,63 @@ impl<'a> Parser<'a> {
         )
     }
 
-    /// 近似線の値。x は最初の行からの経過秒（行番号のデータは行）。全部の行に近似の値を入れる
-    fn fit(&self, v: Value, kind: FitKind) -> Result<Value, String> {
-        let ys = v.into_rows(self.data.count());
+    /// fit(x, 次数[, 始まり, 終わり])・fitexp/fitlog/fitpow(x[, 始まり, 終わり])
+    fn fit_call(&self, name: &str, args: Vec<Value>) -> Result<Value, String> {
+        let mut args = args.into_iter();
+        let x = args.next().unwrap_or(Value::Constant(f64::NAN));
+        let kind = match name {
+            "fitexp" => FitKind::Exp,
+            "fitlog" => FitKind::Log,
+            "fitpow" => FitKind::Power,
+            _ => match args.next() {
+                Some(Value::Constant(n))
+                    if n.fract() == 0.0 && (1.0..=POLY_MAX as f64).contains(&n) =>
+                {
+                    FitKind::Poly(n as usize)
+                }
+                _ => {
+                    return Err(tr!(
+                        format!("fit の 2 つ目（次数）は 1〜{POLY_MAX} の整数で書きます。"),
+                        format!(
+                            "The second value of fit (degree) must be a whole number from 1 to {POLY_MAX}."
+                        )
+                    ));
+                }
+            },
+        };
+        let range = match (args.next(), args.next()) {
+            (None, _) => None,
+            (Some(Value::Constant(a)), Some(Value::Constant(b)))
+                if a.is_finite() && b.is_finite() && a < b =>
+            {
+                Some((a, b))
+            }
+            _ => {
+                return Err(tr!(
+                    format!(
+                        "{name} の範囲は「始まり, 終わり」（最初の行からの秒）を、始まり < 終わりの数値で書きます。"
+                    ),
+                    format!(
+                        "The range of {name} is \"start, end\" in seconds from the first row, with start < end."
+                    )
+                ));
+            }
+        };
+        self.fit(x, kind, range)
+    }
+
+    /// 近似線の値。x は最初の行からの経過秒（行番号のデータは行）。
+    /// 範囲（x の始まりと終わり）があれば、その中の行だけで近似し、外の行は値なしにする
+    fn fit(&self, v: Value, kind: FitKind, range: Option<(f64, f64)>) -> Result<Value, String> {
+        let mut ys = v.into_rows(self.data.count());
         let t0 = self.data.ts.first().copied().unwrap_or(0.0);
         let xs: Vec<f64> = self.data.ts.iter().map(|t| (t - t0) / 1000.0).collect();
+        let inside = |x: f64| range.is_none_or(|(a, b)| (a..=b).contains(&x));
+        for (y, &x) in ys.iter_mut().zip(&xs) {
+            if !inside(x) {
+                *y = f64::NAN;
+            }
+        }
         let f = fit(&xs, &ys, kind).ok_or_else(|| {
             tr!(
                 "近似できません（値のある点が足りないか、指数・対数・累乗で使える正の値がありません）。",
@@ -356,7 +402,11 @@ impl<'a> Parser<'a> {
             )
             .to_string()
         })?;
-        Ok(Value::Rows(xs.iter().map(|&x| f.eval(x)).collect()))
+        Ok(Value::Rows(
+            xs.iter()
+                .map(|&x| if inside(x) { f.eval(x) } else { f64::NAN })
+                .collect(),
+        ))
     }
 
     /// 上の行からの合計（値のない行は値なしにし、合計には足さない）
@@ -493,7 +543,21 @@ mod tests {
         // 対数・累乗は最初の行（x = 0）が値なし
         assert!(eval("fitlog([v])")[0].is_nan());
         assert!(eval("fitpow([v])")[1].is_finite());
-        for bad in ["fit([v], 7)", "fit([v], 1.5)", "fit([v], [v])", "fit([v])"] {
+        // 範囲付き：0〜0.5 秒の 2 点だけで直線を引き、範囲の外は値なし
+        let part = eval("fit([v], 1, 0, 0.5)");
+        assert!((part[0] - 1.0).abs() < 1e-9 && (part[1] - 2.0).abs() < 1e-9);
+        assert!(part[2].is_nan());
+        assert!(eval("fitexp([v], 0.5, 1)")[0].is_nan());
+        for bad in [
+            "fit([v], 7)",
+            "fit([v], 1.5)",
+            "fit([v], [v])",
+            "fit([v])",
+            "fit([v], 1, 0)",
+            "fit([v], 1, 1, 0)",
+            "fit([v], 1, 0, [v])",
+            "fitexp([v], 1)",
+        ] {
             assert!(evaluate(&data(), bad).is_err(), "{bad}");
         }
         // 値が 1 つしかない列は近似できない

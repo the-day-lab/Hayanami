@@ -161,6 +161,8 @@ pub struct App {
     pub modal: Option<Modal>,
     /// 条件で探す窓（モーダルではない。開いたままメイン画面を操作できる）
     pub events: Option<super::tools::EventsDlg>,
+    /// 近似線の窓（モーダルではない）
+    pub trend: Option<super::trend::TrendDlg>,
     pub help_open: Option<usize>,
     pub subs: SubWindows,
     pub region_a: Option<RegionSnapshot>,
@@ -267,6 +269,7 @@ impl App {
             shape_cache: None,
             modal: None,
             events: None,
+            trend: None,
             help_open: None,
             subs: SubWindows::default(),
             region_a: None,
