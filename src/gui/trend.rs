@@ -5,7 +5,7 @@ use super::state::Trend;
 use super::theme;
 use super::tools::dialog;
 use hayanami::core::fit::{FitKind, POLY_MAX, fit};
-use hayanami::core::time::format_timestamp_ms;
+use hayanami::core::time::{format_timestamp_axis, format_timestamp_ms};
 use hayanami::tr;
 
 pub fn t_trend() -> &'static str {
@@ -32,6 +32,9 @@ pub struct TrendDlg {
     message: Option<(bool, String)>,
     /// 「列として追加」の結果（近似の結果の下に出す）
     note: Option<(bool, String)>,
+    /// 列として足すときの名前と、自動で付けた名前のままか（手で変えたら自動で上書きしない）
+    name: String,
+    name_auto: bool,
 }
 
 impl TrendDlg {
@@ -43,6 +46,24 @@ impl TrendDlg {
             "power" => FitKind::Power,
             _ => FitKind::Poly(1),
         }
+    }
+
+    /// 列の名前の初めの値（例：temp_2次、表示中の範囲なら temp_2次_09:02:00-09:05:00）
+    fn auto_name(&self, column: &str, t: &Trend) -> String {
+        let kind = match self.kind() {
+            FitKind::Poly(1) => tr!("直線", "linear").to_string(),
+            FitKind::Poly(n) => tr!(format!("{n}次"), format!("poly{n}")),
+            FitKind::Exp => tr!("指数", "exp").into(),
+            FitKind::Log => tr!("対数", "log").into(),
+            FitKind::Power => tr!("累乗", "pow").into(),
+        };
+        let mut name = format!("{column}_{kind}");
+        if self.visible {
+            // 行番号のデータは行の番号になる
+            let at = |ms: f64| format_timestamp_axis(ms, "%H:%M:%S");
+            name += &format!("_{}-{}", at(t.span.0), at(t.span.1));
+        }
+        name
     }
 
     /// 同じ近似を列として足すときの式。range は最初の行からの秒（表示中の範囲で近似したとき）
@@ -86,6 +107,8 @@ impl App {
             applied: None,
             message: None,
             note: None,
+            name: String::new(),
+            name_auto: true,
         });
     }
 
@@ -183,7 +206,7 @@ impl App {
             s.applied = Some(want);
             self.apply_trend(s);
         }
-        dialog(ctx, "trend", t_trend(), (600.0, 195.0), |ui| {
+        dialog(ctx, "trend", t_trend(), (600.0, 225.0), |ui| {
             let g = &self.graphs[s.gi];
             let column = g
                 .src
@@ -204,6 +227,11 @@ impl App {
                 format!("グラフ{}  {column}", s.gi + 1),
                 format!("Graph {}  {column}", s.gi + 1)
             ));
+            if s.name_auto
+                && let Some(t) = self.graphs[s.gi].trend.as_ref()
+            {
+                s.name = s.auto_name(&column, t);
+            }
             ui.add_space(4.0);
             egui::Grid::new("trend_inputs")
                 .num_columns(2)
@@ -240,6 +268,17 @@ impl App {
                         ui.radio_value(&mut s.visible, true, tr!("表示中の範囲", "Visible range"));
                     });
                     ui.end_row();
+                    ui.label(tr!("列の名前", "Column name"));
+                    let edit = ui
+                        .add(egui::TextEdit::singleline(&mut s.name).desired_width(440.0))
+                        .on_hover_text(tr!(
+                            "「列として追加」で付ける名前。空にすると自動の名前に戻る",
+                            "Name for \"Add as Column\". Empty it to go back to the automatic name"
+                        ));
+                    if edit.changed() {
+                        s.name_auto = s.name.trim().is_empty();
+                    }
+                    ui.end_row();
                 });
             ui.add_space(6.0);
             for (ok, text) in [&s.message, &s.note].into_iter().flatten() {
@@ -274,7 +313,10 @@ impl App {
                     let range = s
                         .visible
                         .then(|| ((t.span.0 - first) / 1000.0, (t.span.1 - first) / 1000.0));
-                    let name = tr!(format!("{column}_近似"), format!("{column}_trend"));
+                    let name = match s.name.trim() {
+                        "" => s.auto_name(&column, &t),
+                        name => name.to_string(),
+                    };
                     s.note = Some(match self.add_derived(src, &name, &s.formula(&column, range)) {
                         Ok(added) => (
                             true,

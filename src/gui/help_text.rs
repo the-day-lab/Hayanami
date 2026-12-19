@@ -316,6 +316,7 @@ const USAGE_JA: &str = concat!(
     "  「表示中の範囲」。窓を開いたままグラフを拡大・移動でき、「表示中の範囲」なら見ている\n",
     "  区間で引き直します（立ち上がりを除く、区間ごとの傾きを比べる、などに使います）。\n",
     "  「列として追加」で同じ近似を演算列（fit など）にできます（表示中の範囲なら範囲付き）。\n",
+    "  列の名前は「列名_種類」（表示中の範囲なら後ろに時刻の範囲）が入り、書き換えられます。\n",
     "\n",
     "【15. 表示範囲の指定・目印・レイアウト・対数軸】\n",
     "・「表示 → 表示範囲の指定」（Ctrl+G）で、開始と終了の日時を入力して移動できます。\n",
@@ -708,7 +709,8 @@ const USAGE_EN: &str = r#"
   exponential, log or power fit. The formula and R^2 show at the lower left of the graph.
   Fit "All data" or the "Visible range". The window stays open while you zoom and pan, and
   "Visible range" refits to what you see (to skip a start-up, or compare slopes stretch by
-  stretch). "Add as Column" turns the fit into a calculated column (fit etc., with the range).
+  stretch). "Add as Column" turns the fit into a calculated column (fit etc., with the range),
+  named "column_type" (plus the time range for "Visible range"); you can edit the name.
 
 [15. Time range, marks, layout and log axis]
 - "View > Go to Time Range" (Ctrl+G) shows the start and end you enter.
