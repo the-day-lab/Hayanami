@@ -1480,11 +1480,11 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             theme::axis_label(),
             st.log_axis(gi),
         );
-        // 単位は枠の左上に小さく出す
+        // 単位は左の目盛りの真上（枠の外）に小さく出す。枠の中に置くと波形と重なる
         if let Some(unit) = st.unit_of(gi).filter(|_| st.xy(gi).is_none()) {
             c.text(
-                pos2(gr.left() + 4.0, gr.top() + 2.0),
-                Align2::LEFT_TOP,
+                pos2(gr.left() - 4.0, gr.top() - 6.0),
+                Align2::RIGHT_BOTTOM,
                 unit,
                 FontId::proportional(11.0),
                 theme::axis_label(),
