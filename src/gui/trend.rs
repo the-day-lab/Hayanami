@@ -3,7 +3,7 @@
 use super::app::App;
 use super::state::Trend;
 use super::theme;
-use super::tools::dialog;
+use super::tools::{dialog, result_label};
 use hayanami::core::fit::{FitKind, POLY_MAX, fit};
 use hayanami::core::time::{format_timestamp_axis, format_timestamp_ms};
 use hayanami::tr;
@@ -12,20 +12,16 @@ pub fn t_trend() -> &'static str {
     tr!("近似線", "Trend Line")
 }
 
-/// 近似の種類（窓の選択肢の並び）
-const KINDS: [&str; 5] = ["linear", "poly", "exp", "log", "power"];
-
-/// 近似したときの入力（種類, 次数, 表示中の範囲か, そのときの表示範囲, データの版）
-type Applied = (usize, usize, bool, Option<(f64, f64)>, u64);
+/// 近似したときの入力（種類, 表示中の範囲か, そのときの表示範囲, データの版）
+type Applied = (FitKind, bool, Option<(f64, f64)>, u64);
 
 /// 近似線の窓の入力
 pub struct TrendDlg {
     gi: usize,
     /// 開いたときのグラフの線（ソースの id, 列）。グラフの線が変わったら窓を閉じる
     target: (u64, usize),
-    /// KINDS の番号
-    kind: usize,
-    /// 多項式の次数（2〜POLY_MAX）
+    kind: FitKind,
+    /// 「多項式」を選んだときの次数（2〜POLY_MAX。直線や指数などを選んでも覚えておく）
     degree: usize,
     /// 表示中の範囲だけで近似する
     visible: bool,
@@ -40,19 +36,9 @@ pub struct TrendDlg {
 }
 
 impl TrendDlg {
-    fn kind(&self) -> FitKind {
-        match KINDS[self.kind] {
-            "poly" => FitKind::Poly(self.degree),
-            "exp" => FitKind::Exp,
-            "log" => FitKind::Log,
-            "power" => FitKind::Power,
-            _ => FitKind::Poly(1),
-        }
-    }
-
     /// 列の名前の初めの値（例：temp_2次、表示中の範囲なら temp_2次_09:02:00-09:05:00）
     fn auto_name(&self, column: &str, t: &Trend) -> String {
-        let kind = match self.kind() {
+        let kind = match self.kind {
             FitKind::Poly(1) => tr!("直線", "linear").to_string(),
             FitKind::Poly(n) => tr!(format!("{n}次"), format!("poly{n}")),
             FitKind::Exp => tr!("指数", "exp").into(),
@@ -71,11 +57,9 @@ impl TrendDlg {
     /// 同じ近似を列として足すときの式。range は最初の行からの秒（表示中の範囲で近似したとき）
     fn formula(&self, column: &str, range: Option<(f64, f64)>) -> String {
         let tail = range.map_or(String::new(), |(a, b)| format!(", {a}, {b}"));
-        match self.kind() {
+        match self.kind {
             FitKind::Poly(n) => format!("fit([{column}], {n}{tail})"),
-            FitKind::Exp => format!("fitexp([{column}]{tail})"),
-            FitKind::Log => format!("fitlog([{column}]{tail})"),
-            FitKind::Power => format!("fitpow([{column}]{tail})"),
+            k => format!("{}([{column}]{tail})", k.function()),
         }
     }
 }
@@ -97,12 +81,13 @@ impl App {
         let Some((id, col, _)) = self.trend_target(gi) else {
             return;
         };
-        let (kind, degree) = match self.graphs[gi].trend.as_ref().map(|t| t.fit.kind) {
-            Some(FitKind::Poly(1)) | None => (0, 2),
-            Some(FitKind::Poly(n)) => (1, n),
-            Some(FitKind::Exp) => (2, 2),
-            Some(FitKind::Log) => (3, 2),
-            Some(FitKind::Power) => (4, 2),
+        let kind = self.graphs[gi]
+            .trend
+            .as_ref()
+            .map_or(FitKind::Poly(1), |t| t.fit.kind);
+        let degree = match kind {
+            FitKind::Poly(n) if n >= 2 => n,
+            _ => 2,
         };
         self.trend = Some(TrendDlg {
             gi,
@@ -136,17 +121,12 @@ impl App {
         } else {
             d.first_ts().zip(d.last_ts())
         };
-        let (lo, hi) = range.map_or((0, 0), |(a, b)| {
-            (
-                d.ts.partition_point(|&t| t < a),
-                d.ts.partition_point(|&t| t <= b),
-            )
-        });
+        let (lo, hi) = range.map_or((0, 0), |(a, b)| (d.lower_bound(a), d.upper_bound(b)));
         let result = (lo < hi).then(|| {
             // x は演算列の fit と同じく最初の行からの秒（表示中の範囲でも、列として足したものと同じ式になる）
             let origin = d.ts[0];
             let xs: Vec<f64> = d.ts[lo..hi].iter().map(|t| (t - origin) / 1000.0).collect();
-            fit(&xs, &d.cols[col][lo..hi], s.kind()).map(|f| Trend {
+            fit(&xs, &d.cols[col][lo..hi], s.kind).map(|f| Trend {
                 line: rev,
                 origin,
                 span: (d.ts[lo], d.ts[hi - 1]),
@@ -214,7 +194,7 @@ impl App {
             .visible
             .then(|| self.draw_state().axis_range(s.gi))
             .flatten();
-        let want = (s.kind, s.degree, s.visible, view, rev);
+        let want = (s.kind, s.visible, view, rev);
         if s.applied != Some(want) {
             s.applied = Some(want);
             self.apply_trend(s);
@@ -251,9 +231,12 @@ impl App {
                 .show(ui, |ui| {
                     ui.label(tr!("種類", "Type"));
                     ui.horizontal(|ui| {
-                        ui.radio_value(&mut s.kind, 0, tr!("直線", "Linear"));
-                        ui.radio_value(&mut s.kind, 1, tr!("多項式", "Polynomial"));
-                        ui.add_enabled_ui(s.kind == 1, |ui| {
+                        ui.radio_value(&mut s.kind, FitKind::Poly(1), tr!("直線", "Linear"));
+                        let poly = matches!(s.kind, FitKind::Poly(n) if n >= 2);
+                        if ui.radio(poly, tr!("多項式", "Polynomial")).clicked() {
+                            s.kind = FitKind::Poly(s.degree);
+                        }
+                        ui.add_enabled_ui(poly, |ui| {
                             egui::ComboBox::from_id_salt("trend_degree")
                                 .width(70.0)
                                 .selected_text(tr!(
@@ -262,17 +245,16 @@ impl App {
                                 ))
                                 .show_ui(ui, |ui| {
                                     for n in 2..=POLY_MAX {
-                                        ui.selectable_value(
-                                            &mut s.degree,
-                                            n,
-                                            tr!(format!("{n} 次"), format!("{n}")),
-                                        );
+                                        let label = tr!(format!("{n} 次"), format!("{n}"));
+                                        if ui.selectable_value(&mut s.degree, n, label).clicked() {
+                                            s.kind = FitKind::Poly(n);
+                                        }
                                     }
                                 });
                         });
-                        ui.radio_value(&mut s.kind, 2, tr!("指数", "Exponential"));
-                        ui.radio_value(&mut s.kind, 3, tr!("対数", "Logarithmic"));
-                        ui.radio_value(&mut s.kind, 4, tr!("累乗", "Power"));
+                        ui.radio_value(&mut s.kind, FitKind::Exp, tr!("指数", "Exponential"));
+                        ui.radio_value(&mut s.kind, FitKind::Log, tr!("対数", "Logarithmic"));
+                        ui.radio_value(&mut s.kind, FitKind::Power, tr!("累乗", "Power"));
                     });
                     ui.end_row();
                     ui.label(tr!("範囲", "Range"));
@@ -294,14 +276,8 @@ impl App {
                     ui.end_row();
                 });
             ui.add_space(6.0);
-            for (ok, text) in [&s.message, &s.note].into_iter().flatten() {
-                let color = if *ok {
-                    theme::trend()
-                } else {
-                    theme::threshold()
-                };
-                ui.colored_label(color, text);
-            }
+            result_label(ui, &s.message, theme::trend());
+            result_label(ui, &s.note, theme::trend());
             ui.add_space(8.0);
             let mut keep = true;
             ui.horizontal(|ui| {

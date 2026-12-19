@@ -6,8 +6,8 @@ use super::graph::{DrawCaches, DrawState, column_count};
 use super::import::{ImportEvent, ImportManager};
 use super::layout::{self, Layout, LayoutGraph};
 use super::state::{
-    DisplaySettings, GraphState, MAX_SOURCES, Mark, OUTLIER_SIGMA_DEFAULT, PALETTE, Source,
-    WaitingLine, ensure_slots, file_stamps, format_elapsed, group_overlays, thinned,
+    DisplaySettings, GraphState, MAX_SOURCES, Mark, OUTLIER_SIGMA_DEFAULT, Source, WaitingLine,
+    ensure_slots, file_stamps, format_elapsed, group_overlays, thinned,
 };
 use super::subwin::{CaptureTarget, SubKind, SubWindows};
 use super::theme::ThemeMode;
@@ -218,14 +218,7 @@ impl App {
         Self {
             sources: Vec::new(),
             next_source_id: 1,
-            graphs: (0..PALETTE.len())
-                .map(|color| GraphState {
-                    color,
-                    grid_x: config.grid_x,
-                    grid_y: config.grid_y,
-                    ..GraphState::default()
-                })
-                .collect(),
+            graphs: GraphState::initial(config.grid_x, config.grid_y),
             // グラフ数は置いた線の数で決まる。始めは中身のない枠 1 つ
             graph_count: 1,
             selected: Vec::new(),
@@ -511,7 +504,7 @@ impl App {
             });
     }
 
-    /// 取り消しの履歴に残す今の状態（表示範囲は除く）
+    /// 取り消しの履歴に残す今の状態（表示範囲と近似線は除く。近似線は近似の窓や表示範囲から作り直す値のため）
     fn undo_state(&self) -> UndoState {
         UndoState {
             graphs: self
@@ -520,6 +513,7 @@ impl App {
                 .map(|g| GraphState {
                     view_min: 0.0,
                     view_max: 0.0,
+                    trend: None,
                     ..g.clone()
                 })
                 .collect(),
@@ -542,8 +536,10 @@ impl App {
             return;
         };
         for (i, mut g) in to.graphs.into_iter().enumerate() {
-            if let Some(old) = self.graphs.get(i) {
+            if let Some(old) = self.graphs.get_mut(i) {
                 (g.view_min, g.view_max) = (old.view_min, old.view_max);
+                // 近似線は今のままにする（線が変わったものは描かれない）
+                g.trend = old.trend.take();
             }
             match self.graphs.get_mut(i) {
                 Some(slot) => *slot = g,

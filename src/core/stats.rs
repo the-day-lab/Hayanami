@@ -654,6 +654,31 @@ pub struct Event {
     pub peak: f64,
 }
 
+/// 条件 hit を満たす点が続く区間ごとに f(最初の点の番号, 最後に満たした点の番号, 終わりの時刻) を呼ぶ。
+/// 終わりは条件を外れた最初の点（値がない・最後まで外れないなら最後に満たした点）。f が偽を返したら止める
+fn for_each_run(
+    ts: &[f64],
+    vals: &[f64],
+    hit: impl Fn(f64) -> bool,
+    mut f: impl FnMut(usize, usize, f64) -> bool,
+) {
+    let mut open: Option<usize> = None;
+    for (i, (&t, &v)) in ts.iter().zip(vals).enumerate() {
+        if hit(v) {
+            open.get_or_insert(i);
+        } else if let Some(s) = open.take() {
+            let end = if v.is_finite() { t } else { ts[i - 1] };
+            if !f(s, i - 1, end) {
+                return;
+            }
+        }
+    }
+    if let Some(s) = open {
+        let last = ts.len().min(vals.len()) - 1;
+        f(s, last, ts[last]);
+    }
+}
+
 /// 値が level より大きい（above が偽なら小さい）区間を探す。長さが min_len 未満の区間は除き、
 /// 多くても limit 件まで。区間の終わりは、条件を外れた最初の点（値がなければ最後に満たした点）。
 /// 長さ 0 の区間（1 点だけ）は min_len が 0 のときだけ残す
@@ -668,40 +693,21 @@ pub fn find_events(
     let hit = |v: f64| v.is_finite() && if above { v > level } else { v < level };
     let farther = |a: f64, b: f64| if above { a.max(b) } else { a.min(b) };
     let mut out = Vec::new();
-    let mut open: Option<Event> = None;
-    let push = |e: Event, out: &mut Vec<Event>| {
-        if e.end - e.start >= min_len && out.len() < limit {
-            out.push(e);
+    for_each_run(ts, vals, hit, |s, e, end| {
+        if end - ts[s] >= min_len {
+            let peak = vals[s..=e]
+                .iter()
+                .copied()
+                .reduce(farther)
+                .unwrap_or(f64::NAN);
+            out.push(Event {
+                start: ts[s],
+                end,
+                peak,
+            });
         }
-    };
-    for (&t, &v) in ts.iter().zip(vals) {
-        if hit(v) {
-            match &mut open {
-                Some(e) => {
-                    e.end = t;
-                    e.peak = farther(e.peak, v);
-                }
-                None => {
-                    open = Some(Event {
-                        start: t,
-                        end: t,
-                        peak: v,
-                    });
-                }
-            }
-        } else if let Some(mut e) = open.take() {
-            if v.is_finite() {
-                e.end = t;
-            }
-            push(e, &mut out);
-            if out.len() >= limit {
-                return out;
-            }
-        }
-    }
-    if let Some(e) = open {
-        push(e, &mut out);
-    }
+        out.len() < limit
+    });
     out
 }
 
@@ -716,25 +722,12 @@ pub fn breach_runs(
 ) -> (usize, f64) {
     let out =
         |v: f64| v.is_finite() && (upper.is_some_and(|u| v > u) || lower.is_some_and(|l| v < l));
-    let mut count = 0;
-    let mut total = 0.0;
-    let mut start: Option<f64> = None;
-    let mut last = 0.0;
-    for (&t, &v) in ts.iter().zip(vals) {
-        if out(v) {
-            if start.is_none() {
-                start = Some(t);
-                count += 1;
-            }
-            last = t;
-        } else if let Some(s) = start.take() {
-            // 戻った点までを超えていた時間とする（値がないなら最後に超えていた点まで）
-            total += if v.is_finite() { t - s } else { last - s };
-        }
-    }
-    if let Some(s) = start {
-        total += last - s;
-    }
+    let (mut count, mut total) = (0, 0.0);
+    for_each_run(ts, vals, out, |s, _, end| {
+        count += 1;
+        total += end - ts[s];
+        true
+    });
     (count, total)
 }
 

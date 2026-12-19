@@ -432,6 +432,25 @@ pub fn fft_inplace(re: &mut [f64], im: &mut [f64]) {
     }
 }
 
+/// 欠損を直前の値で埋めた写し。先頭の欠損には直前の値がないため、区間で最初の値を使う
+/// （0 にすると段差ができる）。値が 1 つもなければ 0
+fn fill_forward(section: &[f64]) -> Vec<f64> {
+    let mut last = section
+        .iter()
+        .copied()
+        .find(|v| v.is_finite())
+        .unwrap_or(0.0);
+    section
+        .iter()
+        .map(|&v| {
+            if v.is_finite() {
+                last = v;
+            }
+            last
+        })
+        .collect()
+}
+
 /// 行 [start, end) の区間を FFT する。
 /// N は件数以下の最大の 2 のべき乗（ゼロ詰めなし）。欠損は直前値で埋め、平均を引いてから窓関数をかける
 pub fn compute_fft(
@@ -457,22 +476,8 @@ pub fn compute_fft(
         return Err(tr!("タイムスタンプの範囲が不正です", "Invalid timestamp range").to_string());
     }
     let fs = (n - 1) as f64 / duration;
-    let mut interp = Vec::with_capacity(n);
-    let section = &d.cols[col][start..start + n];
-    // 先頭の欠損には直前の値がないため、区間で最初の値を使う（0 にすると段差ができる）
-    let first = section.iter().copied().find(|v| v.is_finite());
-    let (mut mean, mut last) = (0.0, first.unwrap_or(0.0));
-    for &value in section {
-        let mut v = value;
-        if !v.is_finite() {
-            v = last;
-        } else {
-            last = v;
-        }
-        interp.push(v);
-        mean += v;
-    }
-    mean /= n as f64;
+    let interp = fill_forward(&d.cols[col][start..start + n]);
+    let mean = interp.iter().sum::<f64>() / n as f64;
     let nm1 = (n - 1) as f64;
     let mut re: Vec<f64> = interp
         .iter()
@@ -559,22 +564,7 @@ pub fn compute_spectrogram(
         .max((count - nfft).div_ceil(SPECTROGRAM_FRAMES))
         .max(1);
     let frames = (count - nfft) / hop + 1;
-    // 欠損を埋めた値
-    let section = &d.cols[col][start..end];
-    let mut last = section
-        .iter()
-        .copied()
-        .find(|v| v.is_finite())
-        .unwrap_or(0.0);
-    let filled: Vec<f64> = section
-        .iter()
-        .map(|&v| {
-            if v.is_finite() {
-                last = v;
-            }
-            last
-        })
-        .collect();
+    let filled = fill_forward(&d.cols[col][start..end]);
     let bins = nfft / 2;
     let nm1 = (nfft - 1) as f64;
     let weights: Vec<f64> = (0..nfft).map(|i| window.weight(i as f64, nm1)).collect();

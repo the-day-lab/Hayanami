@@ -332,11 +332,13 @@ impl<'a> Parser<'a> {
     fn fit_call(&self, name: &str, args: Vec<Value>) -> Result<Value, String> {
         let mut args = args.into_iter();
         let x = args.next().unwrap_or(Value::Constant(f64::NAN));
-        let kind = match name {
-            "fitexp" => FitKind::Exp,
-            "fitlog" => FitKind::Log,
-            "fitpow" => FitKind::Power,
-            _ => match args.next() {
+        // 関数の名前は FitKind::function と同じもの（近似線の窓が作る式と合わせる）
+        let named = [FitKind::Exp, FitKind::Log, FitKind::Power]
+            .into_iter()
+            .find(|k| k.function() == name);
+        let kind = match named {
+            Some(k) => k,
+            None => match args.next() {
                 Some(Value::Constant(n))
                     if n.fract() == 0.0 && (1.0..=POLY_MAX as f64).contains(&n) =>
                 {

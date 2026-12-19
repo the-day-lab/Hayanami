@@ -1273,7 +1273,7 @@ fn info_label(w: &SubWin) -> String {
             format!(
                 "サンプリング周波数: {} {}　区切りの点数: {}（{} 点ずつずらす）　色: 最大から {} dB 下まで",
                 fmt_g(r.fs, 4),
-                spectro_unit(r),
+                freq_unit(r.per_row),
                 r.nfft,
                 r.hop,
                 SPECTRO_DB_RANGE
@@ -1281,7 +1281,7 @@ fn info_label(w: &SubWin) -> String {
             format!(
                 "Sampling frequency: {} {}   Segment: {} points (step {})   Colors: top {} dB",
                 fmt_g(r.fs, 4),
-                spectro_unit(r),
+                freq_unit(r.per_row),
                 r.nfft,
                 r.hop,
                 SPECTRO_DB_RANGE
@@ -1291,14 +1291,14 @@ fn info_label(w: &SubWin) -> String {
             format!(
                 "サンプリング周波数: {} {}　FFT点数(N): {}　スペクトル点数: {}",
                 fmt_g(r.fs, 4),
-                freq_unit(r),
+                freq_unit(r.per_row),
                 r.n,
                 r.freq.len()
             ),
             format!(
                 "Sampling frequency: {} {}   FFT size (N): {}   Spectrum points: {}",
                 fmt_g(r.fs, 4),
-                freq_unit(r),
+                freq_unit(r.per_row),
                 r.n,
                 r.freq.len()
             )
@@ -1374,8 +1374,8 @@ fn save_table(w: &SubWin, is_csv: bool) {
                 &mut bw,
                 &[
                     &tr!(
-                        format!("周波数({})", freq_unit(r)),
-                        format!("Frequency ({})", freq_unit(r))
+                        format!("周波数({})", freq_unit(r.per_row)),
+                        format!("Frequency ({})", freq_unit(r.per_row))
                     ),
                     tr!("振幅", "Amplitude"),
                 ],
@@ -1390,8 +1390,8 @@ fn save_table(w: &SubWin, is_csv: bool) {
                 &[
                     tr!("時刻", "Time"),
                     &tr!(
-                        format!("周波数({})", spectro_unit(r)),
-                        format!("Frequency ({})", spectro_unit(r))
+                        format!("周波数({})", freq_unit(r.per_row)),
+                        format!("Frequency ({})", freq_unit(r.per_row))
                     ),
                     tr!("強さ(dB)", "Level (dB)"),
                 ],
@@ -1877,8 +1877,9 @@ fn paint_histogram(p: &Painter, plot: Rect, w: &SubWin) {
 
 /// FFT の表示範囲（ズームしていなければ全域）
 /// 周波数の単位（行番号軸のデータは時間がないため「回/行」）
-fn freq_unit(r: &FftResult) -> &'static str {
-    if r.per_row {
+/// 周波数の単位（行番号のデータは 1 行あたりの回数）
+fn freq_unit(per_row: bool) -> &'static str {
+    if per_row {
         tr!("回/行", "cycles/row")
     } else {
         "Hz"
@@ -1964,14 +1965,6 @@ const DB_RANGE: f64 = 100.0;
 const SPECTRO_DB_RANGE: f32 = 80.0;
 
 /// スペクトログラムの周波数の単位
-fn spectro_unit(r: &SpectrogramResult) -> &'static str {
-    if r.per_row {
-        tr!("回/行", "cycles/row")
-    } else {
-        "Hz"
-    }
-}
-
 /// スペクトログラム。横は区間の始めからの時間（秒。行番号のデータは行）、縦は周波数、色は強さ
 fn paint_spectrogram(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, overlays: bool) {
     let r = match &w.out {
@@ -2018,7 +2011,7 @@ fn paint_spectrogram(ui: &Ui, p: &Painter, plot: Rect, w: &mut SubWin, overlays:
             Color32::WHITE,
         );
     }
-    let unit = spectro_unit(r);
+    let unit = freq_unit(r.per_row);
     let x_unit = if r.per_row { tr!("行", "rows") } else { "s" };
     axis_labels(
         p,
@@ -2147,10 +2140,10 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
         area,
         &ticks,
         AxisText {
-            lo: &format!("{} {}", fmt_g(dmin, 3), freq_unit(r)),
-            hi: &format!("{} {}", fmt_g(dmax, 3), freq_unit(r)),
+            lo: &format!("{} {}", fmt_g(dmin, 3), freq_unit(r.per_row)),
+            hi: &format!("{} {}", fmt_g(dmax, 3), freq_unit(r.per_row)),
             mid: &|v| fmt_g(v, 3),
-            unit: freq_unit(r),
+            unit: freq_unit(r.per_row),
         },
         AxisText {
             lo: &fmt_g(bottom, 3),
@@ -2184,7 +2177,7 @@ fn paint_fft(p: &Painter, plot: Rect, w: &SubWin, overlays: bool) {
         } else {
             fmt_g(r.amp[i], 6)
         };
-        let tip = format!("{} {}\n{value}", fmt_f(cur, 3), freq_unit(r));
+        let tip = format!("{} {}\n{value}", fmt_f(cur, 3), freq_unit(r.per_row));
         let galley = p.layout_no_wrap(tip, ui_font(), theme::text());
         let size = galley.size() + vec2(12.0, 12.0);
         let mut x = m.x + 10.0;

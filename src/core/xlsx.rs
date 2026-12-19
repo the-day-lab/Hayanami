@@ -54,11 +54,25 @@ pub fn xlsx_to_csv(path: &Path, out_dir: &Path) -> Option<Vec<PathBuf>> {
 }
 
 /// xlsx_to_csv が書き出したシートの CSV なら、画面に出す名前（末尾の .csv を除いた「ブック.xlsx [シート]」）
+/// 画面を描くたびに呼ばれるので、小文字にした文字列は作らずに比べる
 pub fn sheet_display_name(name: &str) -> Option<&str> {
-    let lower = name.to_ascii_lowercase();
-    let rest = lower.strip_suffix(".csv")?;
+    let ends = |s: &[u8], suffix: &str| {
+        s.len() >= suffix.len()
+            && s[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
+    };
+    let bytes = name.as_bytes();
+    if !ends(bytes, ".csv") {
+        return None;
+    }
+    let rest = &bytes[..bytes.len() - 4];
+    // 「ブック.xlsx」か「ブック.xlsx [シート]」
     let book = |ext: &str| {
-        rest.ends_with(ext) || (rest.contains(&format!("{ext} [")) && rest.ends_with(']'))
+        let e = ext.as_bytes();
+        ends(rest, ext)
+            || (rest.ends_with(b"]")
+                && rest
+                    .windows(e.len() + 2)
+                    .any(|w| w[..e.len()].eq_ignore_ascii_case(e) && w[e.len()..] == *b" ["))
     };
     (book(".xlsx") || book(".xlsm")).then(|| &name[..rest.len()])
 }

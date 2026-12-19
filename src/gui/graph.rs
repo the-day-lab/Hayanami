@@ -2508,14 +2508,7 @@ pub fn draw_cursor2(p: &Painter, gr: Rect, x: f32) {
 
 /// しきい値を超えた回数と合計時間を、グラフの右下（横軸の目盛りの上）に出す。row_axis は行番号のデータ
 pub fn draw_breach_summary(p: &Painter, row: Rect, count: usize, total_ms: f64, row_axis: bool) {
-    let total = if row_axis {
-        tr!(
-            format!("{:.0}行", total_ms / 1000.0),
-            format!("{:.0} rows", total_ms / 1000.0)
-        )
-    } else {
-        super::state::format_elapsed(total_ms / 1000.0)
-    };
+    let total = super::state::length_text(total_ms, row_axis);
     let text = tr!(
         format!("超過 {count} 回・計 {total}"),
         format!("{count} violation(s), {total} in total")

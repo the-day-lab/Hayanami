@@ -4,7 +4,7 @@
 //! しまっている間にデータを消したり並べ替えたりしても合うよう、ソースは番号でなく id で覚える。
 
 use super::app::App;
-use super::state::{GraphState, PALETTE};
+use super::state::GraphState;
 use hayanami::tr;
 
 /// しまってあるビュー 1 つ分
@@ -108,14 +108,7 @@ impl App {
         if graphs.is_empty() {
             // 新しいビュー：目盛り線の本数は今のグラフのものを引き継ぐ
             let (gx, gy) = tab_grid(&self.tabs.list[from].graphs);
-            graphs = (0..PALETTE.len())
-                .map(|color| GraphState {
-                    color,
-                    grid_x: gx,
-                    grid_y: gy,
-                    ..GraphState::default()
-                })
-                .collect();
+            graphs = GraphState::initial(gx, gy);
         }
         let old_ids = std::mem::take(&mut self.tabs.list[to].source_ids);
         for g in &mut graphs {

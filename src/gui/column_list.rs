@@ -506,11 +506,7 @@ impl App {
         let (mut add_new, mut select, mut rename) = (None, None, None);
         let selected = self.selected_graphs();
         // 名前を変えられるのは、足した演算列だけ（元の列は読み込み直すとファイルの名前に戻るため）
-        let derived: Vec<Vec<String>> = self
-            .sources
-            .iter()
-            .map(|s| s.derived.iter().map(|(n, _)| n.clone()).collect())
-            .collect();
+        let sources = &self.sources;
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -617,7 +613,9 @@ impl App {
                                 select = Some(r.shown.clone());
                                 ui.close();
                             }
-                            let is_derived = derived.get(r.src).is_some_and(|d| d.contains(&name));
+                            let is_derived = sources
+                                .get(r.src)
+                                .is_some_and(|s| s.derived.iter().any(|(n, _)| *n == name));
                             if ui
                                 .add_enabled(
                                     is_derived,

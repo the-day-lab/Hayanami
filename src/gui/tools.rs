@@ -2,7 +2,7 @@
 
 use super::app::App;
 use super::dialogs::{Modal, dialog_builder};
-use super::state::{Mark, Source, add_mark, format_elapsed, source_label};
+use super::state::{Mark, Source, add_mark, length_text, source_label};
 use super::theme;
 use egui::{ScrollArea, TextEdit, Ui, ViewportId};
 use hayanami::core::lag::estimate_lag;
@@ -80,13 +80,21 @@ pub struct ShiftDlg {
     lag_msg: Option<(bool, String)>,
 }
 
+/// 窓の結果の文言（成功なら ok_color、失敗ならしきい値の色）
+pub(super) fn result_label(ui: &mut Ui, msg: &Option<(bool, String)>, ok_color: egui::Color32) {
+    if let Some((ok, text)) = msg {
+        let color = if *ok { ok_color } else { theme::threshold() };
+        ui.colored_label(color, text);
+    }
+}
+
 /// データと列を選ぶ 2 つの欄（横に並べる）
 fn column_picker(ui: &mut Ui, id: &str, sources: &[Source], pick: &mut (usize, usize)) {
     pick.0 = pick.0.min(sources.len().saturating_sub(1));
-    let names: Vec<String> = sources
+    let names: &[String] = sources
         .get(pick.0)
         .and_then(|s| s.data.as_ref())
-        .map_or_else(Vec::new, |d| d.names.clone());
+        .map_or(&[], |d| &d.names);
     pick.1 = pick.1.min(names.len().saturating_sub(1));
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt(format!("{id}_src"))
@@ -362,14 +370,7 @@ impl App {
         {
             s.lag_msg = Some(self.find_lag(s));
         }
-        if let Some((ok, text)) = &s.lag_msg {
-            let color = if *ok {
-                theme::text()
-            } else {
-                theme::threshold()
-            };
-            ui.colored_label(color, text);
-        }
+        result_label(ui, &s.lag_msg, theme::text());
     }
 
     /// 相互相関でずれを求め、合わせる側の欄を書き換える。結果の文言を返す（成功なら真）
@@ -406,9 +407,7 @@ impl App {
                 .into(),
             );
         }
-        let span = |d: &hayanami::core::data::LogData| {
-            d.last_ts().zip(d.first_ts()).map_or(0.0, |(b, a)| b - a)
-        };
+        let span = |d: &hayanami::core::data::LogData| d.time_span().map_or(0.0, |(a, b)| b - a);
         let max = match s.lag_max.trim() {
             "" => span(rd).min(span(td)) / 2.0,
             t => match t.parse::<f64>() {
@@ -717,14 +716,7 @@ impl App {
                 });
             ui.add_space(6.0);
             formula_guide(ui);
-            if let Some((ok, text)) = &s.message {
-                let color = if *ok {
-                    theme::text()
-                } else {
-                    theme::threshold()
-                };
-                ui.colored_label(color, text);
-            }
+            result_label(ui, &s.message, theme::text());
             ui.add_space(8.0);
             let mut keep = true;
             ui.horizontal(|ui| {
@@ -983,8 +975,8 @@ pub struct EventsDlg {
     min_len: String,
     /// 見つけた区間と、探したときの条件の文言（目印のメモに使う）
     found: Vec<Event>,
-    /// 見つけたときのソースの番号（ソースが消えたら一覧を空にする）
-    found_id: u64,
+    /// 見つけたときのソースの id とデータの版（消えた・時間ずらしや読み込み直しで変わったら一覧を空にする）
+    found_key: (u64, u64),
     condition: String,
     row_axis: bool,
     message: Option<(bool, String)>,
@@ -1005,18 +997,6 @@ fn mark_at(marks: &[Mark], e: &Event) -> Option<usize> {
     marks.iter().position(|m| (m.ts - e.start).abs() < 0.5)
 }
 
-/// 区間の長さの文言（行番号のデータは行数）
-fn length_text(ms: f64, row_axis: bool) -> String {
-    if row_axis {
-        tr!(
-            format!("{:.0}行", ms / 1000.0),
-            format!("{:.0} rows", ms / 1000.0)
-        )
-    } else {
-        format_elapsed(ms / 1000.0)
-    }
-}
-
 impl App {
     /// 条件で探す窓を開く（メイン画面を操作したまま使える）。
     /// グラフ gi（None なら選んでいるグラフ）の列としきい値を、初めから入れておく
@@ -1035,7 +1015,7 @@ impl App {
             level: String::new(),
             min_len: "0".into(),
             found: Vec::new(),
-            found_id: 0,
+            found_key: (0, 0),
             condition: String::new(),
             row_axis: false,
             message: None,
@@ -1054,8 +1034,8 @@ impl App {
     }
 
     pub(super) fn events_ui(&mut self, ctx: &egui::Context, s: &mut EventsDlg) -> bool {
-        // 読み込み直し・データクリアで探した元のソースが無くなったら、一覧と帯を消す
-        if !s.found.is_empty() && !self.sources.iter().any(|x| x.id == s.found_id) {
+        // 探した元のデータが無くなった・変わった（データクリア・時間ずらし・読み込み直し）ら、一覧と帯を消す
+        if !s.found.is_empty() && !self.sources.iter().any(|x| (x.id, x.rev) == s.found_key) {
             s.found.clear();
             s.message = None;
         }
@@ -1121,7 +1101,7 @@ impl App {
                 if ui.button(tr!("探す", "Find")).clicked() {
                     self.find_events(s, data.as_deref());
                     if let Some(x) = self.sources.get(s.source) {
-                        s.found_id = x.id;
+                        s.found_key = (x.id, x.rev);
                     }
                 }
                 ui.checkbox(
@@ -1132,14 +1112,7 @@ impl App {
                     ),
                 );
             });
-            if let Some((ok, text)) = &s.message {
-                let color = if *ok {
-                    theme::text()
-                } else {
-                    theme::threshold()
-                };
-                ui.colored_label(color, text);
-            }
+            result_label(ui, &s.message, theme::text());
             let mut jump = None;
             let mut toggle = None;
             let peak_label = if s.above {

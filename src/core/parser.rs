@@ -8,7 +8,7 @@
 use super::data::{LogData, sort_by_time};
 use super::memory::{self, MemoryShortage};
 use super::text::{
-    self, decode, eq_ignore_case, lines, split_csv, split_csv_by, split_csv_by_into, split_tsv,
+    self, decode, eq_ignore_case, lines, split_csv_by, split_csv_by_into, split_tsv,
     split_tsv_into, strip_bom,
 };
 use super::time::{day_first_by_default, parse_datetime_to_ms, row_to_ts};
@@ -105,7 +105,6 @@ fn sniff(rows: &[&[u8]], tab: bool) -> Format {
 fn split(line: &[u8], f: Format) -> Vec<&[u8]> {
     match f.sep {
         b'\t' => split_tsv(line),
-        b',' => split_csv(line),
         sep => split_csv_by(line, sep),
     }
 }

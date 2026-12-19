@@ -23,6 +23,16 @@ pub enum FitKind {
 }
 
 impl FitKind {
+    /// 演算列の式で使う関数の名前（fit は次数も書く）
+    pub fn function(self) -> &'static str {
+        match self {
+            FitKind::Poly(_) => "fit",
+            FitKind::Exp => "fitexp",
+            FitKind::Log => "fitlog",
+            FitKind::Power => "fitpow",
+        }
+    }
+
     /// 画面に出す名前
     pub fn label(self) -> String {
         match self {

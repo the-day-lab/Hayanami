@@ -278,6 +278,20 @@ pub struct GraphState {
     pub trend: Option<Trend>,
 }
 
+impl GraphState {
+    /// 始めのグラフの並び（色の数だけ。目盛り線の本数は grid_x・grid_y）
+    pub fn initial(grid_x: usize, grid_y: usize) -> Vec<GraphState> {
+        (0..PALETTE.len())
+            .map(|color| GraphState {
+                color,
+                grid_x,
+                grid_y,
+                ..GraphState::default()
+            })
+            .collect()
+    }
+}
+
 /// グラフに重ねる近似線
 #[derive(Debug, Clone, PartialEq)]
 pub struct Trend {
@@ -856,6 +870,18 @@ pub fn overlay_line_color(settings: &DisplaySettings, color: usize, order: usize
     };
     let n = PALETTE.len();
     palette_color((base + 1 + order % (n - 1)) % n)
+}
+
+/// 区間の長さの文言（行番号のデータは行数）
+pub fn length_text(ms: f64, row_axis: bool) -> String {
+    if row_axis {
+        tr!(
+            format!("{:.0}行", ms / 1000.0),
+            format!("{:.0} rows", ms / 1000.0)
+        )
+    } else {
+        format_elapsed(ms / 1000.0)
+    }
 }
 
 /// 経過秒を「12.3秒」「1分05秒」にする
