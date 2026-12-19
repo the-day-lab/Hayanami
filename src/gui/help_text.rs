@@ -153,6 +153,8 @@ const USAGE_JA: &str = concat!(
     "・ボタンを離すと、選択範囲内のデータについて以下をダイアログ表示します。\n",
     "　－ 開始点・終了点の日時\n",
     "　－ 件数・最大値・最小値・平均値・中央値・標準偏差\n",
+    "　－ 実効値(RMS)・ピーク間（最大−最小）・周波数と周期（平均値を上向きにまたぐ間隔から。\n",
+    "　　またぐのが 2 回未満なら出ません。行番号のデータは 回/行・行）\n",
     "　－ 変化量（開始点→終了点の値の差）と、秒／分／時あたりの変化量\n",
     "　－ 近似直線（最小二乗法）の傾き・切片・決定係数(R^2)、および\n",
     "　　近似直線から算出した変化量・秒／分／時あたりの変化量\n",
@@ -586,6 +588,8 @@ const USAGE_EN: &str = r#"
 - On release, a dialog shows for the selection:
   * Start and end date/time
   * Count, max, min, mean, median, standard deviation
+  * RMS, peak-to-peak, and frequency / period (from the spacing of upward crossings of
+    the mean; not shown with fewer than 2 crossings; cycles/row and rows for row-number data)
   * Change (end minus start) and change per second / minute / hour
   * Slope, intercept and R^2 of the least-squares line, and the change derived from it
 - The rectangle stays until the dialog is closed, and the wheel does not move the graphs.

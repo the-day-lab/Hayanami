@@ -24,6 +24,10 @@ pub struct SelectionStats {
     pub avg: f64,
     pub median: f64,
     pub std_dev: f64,
+    /// 実効値（2 乗の平均の平方根）
+    pub rms: f64,
+    /// 周期（秒。行番号のデータは行）。平均値を上向きにまたぐのが 2 回未満なら None
+    pub period: Option<f64>,
     pub has_regression: bool,
     pub slope: f64,
     pub intercept: f64,
@@ -116,6 +120,8 @@ pub fn calculate_selection_stats(
     let avg = sum_y / count as f64;
     let var: f64 = raw_values.iter().map(|v| (v - avg) * (v - avg)).sum();
     let std_dev = (var / count as f64).sqrt();
+    let rms = (raw_values.iter().map(|v| v * v).sum::<f64>() / count as f64).sqrt();
+    let period = crossing_period(&raw_ts, &raw_values, avg, std_dev);
     // 中央値は並びを変えるので、複製で求める
     let median = median_in_place(&mut raw_values.clone());
 
@@ -126,6 +132,8 @@ pub fn calculate_selection_stats(
         avg,
         median,
         std_dev,
+        rms,
+        period,
         start_value,
         end_value,
         change: end_value - start_value,
@@ -152,6 +160,73 @@ pub fn calculate_selection_stats(
         st_out.has_regression = true;
     }
     Some(st_out)
+}
+
+/// 平均値 mean を上向きにまたぐ間隔の平均（秒。ts は ms）。雑音で何度も数えないよう、
+/// 標準偏差の 1 割だけ下へ戻るまでは次のまたぎを数えない。またぎが 2 回未満なら None
+pub fn crossing_period(ts: &[f64], vals: &[f64], mean: f64, std_dev: f64) -> Option<f64> {
+    let low = mean - 0.1 * std_dev;
+    let mut armed = false;
+    let (mut first, mut last, mut n) = (0.0, 0.0, 0usize);
+    for i in 1..ts.len().min(vals.len()) {
+        let (a, b) = (vals[i - 1], vals[i]);
+        if a < low {
+            armed = true;
+        }
+        if armed && a < mean && b >= mean {
+            // またいだ時刻を前後の点から直線で補う
+            let t = ts[i - 1] + (ts[i] - ts[i - 1]) * (mean - a) / (b - a);
+            if n == 0 {
+                first = t;
+            }
+            last = t;
+            n += 1;
+            armed = false;
+        }
+    }
+    (n >= 2 && last > first).then(|| (last - first) / (n - 1) as f64 / 1000.0)
+}
+
+/// 実効値・ピーク間・周波数・周期の行（統計と区間の列で使う）。sep は項目名と値の区切り
+fn wave_lines(st: &SelectionStats, sep: &str, indent: &str) -> String {
+    let rows = is_row_ts(st.start_time_ms);
+    let mut m = String::new();
+    m += &tr!(
+        format!("{indent}実効値(RMS){sep}{}\r\n", f4(st.rms)),
+        format!("{indent}RMS{sep}{}\r\n", f4(st.rms))
+    );
+    m += &tr!(
+        format!("{indent}ピーク間{sep}{}\r\n", f4(st.max - st.min)),
+        format!("{indent}Peak-to-peak{sep}{}\r\n", f4(st.max - st.min))
+    );
+    match st.period {
+        Some(p) => {
+            let (fu, pu) = if rows {
+                (tr!("回/行", "cycles/row"), tr!("行", "rows"))
+            } else {
+                ("Hz", tr!("秒", "s"))
+            };
+            m += &tr!(
+                format!("{indent}周波数{sep}{} {fu}\r\n", g6(1.0 / p)),
+                format!("{indent}Frequency{sep}{} {fu}\r\n", g6(1.0 / p))
+            );
+            m += &tr!(
+                format!("{indent}周期{sep}{} {pu}\r\n\r\n", g6(p)),
+                format!("{indent}Period{sep}{} {pu}\r\n\r\n", g6(p))
+            );
+        }
+        None => {
+            m += &tr!(
+                format!(
+                    "{indent}周波数・周期{sep}平均値をまたぐ回数が足りず求められません\r\n\r\n"
+                ),
+                format!(
+                    "{indent}Frequency / period{sep}not found (too few crossings of the mean)\r\n\r\n"
+                )
+            );
+        }
+    }
+    m
 }
 
 fn f4(v: f64) -> String {
@@ -195,9 +270,10 @@ pub fn build_stats_text(graph_no: usize, column: &str, st: &SelectionStats) -> S
         format!("  Median: {}\r\n", f4(st.median))
     );
     m += &tr!(
-        format!("  標準偏差: {}\r\n\r\n", f4(st.std_dev)),
-        format!("  Std dev: {}\r\n\r\n", f4(st.std_dev))
+        format!("  標準偏差: {}\r\n", f4(st.std_dev)),
+        format!("  Std dev: {}\r\n", f4(st.std_dev))
     );
+    m += &wave_lines(st, ": ", "  ");
     if st.has_change() {
         m += tr!("変化量（開始点→終了点）\r\n", "Change (start to end)\r\n");
         m += &tr!(
@@ -414,9 +490,10 @@ pub fn build_region_column_text(label: &str, r: &RegionSnapshot) -> String {
         format!("Median: {}\r\n", f4(st.median))
     );
     s += &tr!(
-        format!("標準偏差：{}\r\n\r\n", f4(st.std_dev)),
-        format!("Std dev: {}\r\n\r\n", f4(st.std_dev))
+        format!("標準偏差：{}\r\n", f4(st.std_dev)),
+        format!("Std dev: {}\r\n", f4(st.std_dev))
     );
+    s += &wave_lines(st, tr!("：", ": "), "");
     if st.has_change() {
         s += tr!("変化量(開始→終了)\r\n", "Change (start to end)\r\n");
         s += &tr!(
@@ -595,6 +672,10 @@ pub fn build_comparison_text(a: &RegionSnapshot, b: &RegionSnapshot) -> String {
             f4(sb.std_dev - sa.std_dev)
         )
     );
+    c += &tr!(
+        format!("実効値の差分：\r\n{}\r\n\r\n", f4(sb.rms - sa.rms)),
+        format!("RMS difference:\r\n{}\r\n\r\n", f4(sb.rms - sa.rms))
+    );
     if sa.has_change() && sb.has_change() {
         let d = sb.change - sa.change;
         c += &tr!(
@@ -734,6 +815,22 @@ pub fn breach_runs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crossing_period_of_a_noisy_sine() {
+        // 周期 2 秒の正弦波に小さな揺れ（平均値の近くで何度もまたいでも 1 回と数える）
+        let ts: Vec<f64> = (0..1000).map(|i| i as f64 * 10.0).collect();
+        let v: Vec<f64> = ts
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                (t / 2000.0 * std::f64::consts::TAU).sin() + if i % 2 == 0 { 0.02 } else { -0.02 }
+            })
+            .collect();
+        let p = crossing_period(&ts, &v, 0.0, 0.7).unwrap();
+        assert!((p - 2.0).abs() < 0.01, "{p}");
+        assert_eq!(crossing_period(&ts[..100], &v[..100], 0.0, 0.7), None);
+    }
 
     #[test]
     fn events_above_and_below_a_level() {
