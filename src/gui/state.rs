@@ -77,6 +77,8 @@ pub struct Source {
     pub derived: Vec<(String, String)>,
     /// 読み込みを始めた時点のファイルの大きさと更新日時（追記の自動追従に使う）
     pub stamp: Vec<FileStamp>,
+    /// 値や時刻が変わるたびに増やす版（時間ずらし・読み込み直し。近似線が古いデータのものか見分ける）
+    pub rev: u64,
 }
 
 /// ファイルの大きさと更新日時
@@ -279,9 +281,11 @@ pub struct GraphState {
 /// グラフに重ねる近似線
 #[derive(Debug, Clone, PartialEq)]
 pub struct Trend {
-    /// 近似したときの線（ソース, 列）。グラフの線が変わったら描かない
-    pub line: (usize, usize),
-    /// 近似した時刻の範囲（ms）。x はその始まりからの経過秒
+    /// 近似したデータ（ソースの id, 列, データの版）。グラフの線やデータが変わったら描かない
+    pub line: (u64, usize, u64),
+    /// x = 0 の時刻（ms）。演算列の fit と同じく、データの最初の行
+    pub origin: f64,
+    /// 近似した時刻の範囲（ms）
     pub span: (f64, f64),
     pub fit: hayanami::core::fit::Fit,
 }
@@ -289,7 +293,15 @@ pub struct Trend {
 impl Trend {
     /// 時刻 t（ms）での近似の値
     pub fn at(&self, t: f64) -> f64 {
-        self.fit.eval((t - self.span.0) / 1000.0)
+        self.fit.eval((t - self.origin) / 1000.0)
+    }
+
+    /// グラフ g の今の線とデータで近似したものか（ソースの並べ替え・ビューの切り替えでも id で見る）
+    pub fn matches(&self, g: &GraphState, sources: &[Source]) -> bool {
+        g.src
+            .and_then(|s| sources.get(s))
+            .zip(g.col)
+            .is_some_and(|(s, col)| (s.id, col, s.rev) == self.line)
     }
 }
 

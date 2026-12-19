@@ -1611,13 +1611,9 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
                 log,
             );
         }
-        // 近似線（近似したときと同じ線のときだけ）
+        // 近似線（近似したときと同じ線・同じデータのときだけ）
         let g = &st.graphs[gi];
-        if let Some(t) = g
-            .trend
-            .as_ref()
-            .filter(|t| g.src.zip(g.col) == Some(t.line))
-        {
+        if let Some(t) = g.trend.as_ref().filter(|t| t.matches(g, st.sources)) {
             draw_trend(c, gr, t, (t_min, t_max), (v_min, v_max), log);
         }
     }

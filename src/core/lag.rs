@@ -7,6 +7,8 @@
 const COARSE_POINTS: usize = 4000;
 /// 細かく探すときの点の数の上限
 const FINE_POINTS: usize = 20000;
+/// 粗く探すときに試すずらし量の数の上限（大きな範囲を入れても時間とメモリが膨らまないように）
+const MAX_STEPS: f64 = 20000.0;
 /// 相関を計算するのに要る、重なった点の数の下限（点の数に対する割合）
 const MIN_OVERLAP: f64 = 0.1;
 
@@ -34,6 +36,11 @@ pub fn estimate_lag(
     if max_shift.is_nan() || max_shift <= 0.0 {
         return None;
     }
+    // 重なりうるずらし量より大きく探しても意味がない
+    let max_shift = max_shift.min((r1 - t0).abs().max((t1 - r0).abs()));
+    if max_shift <= 0.0 {
+        return None;
+    }
     // 基準の範囲のうち、ずらした相手と重なりうる所だけを使う
     let (a, b) = (r0.max(t0 - max_shift), r1.min(t1 + max_shift));
     if b <= a {
@@ -41,7 +48,7 @@ pub fn estimate_lag(
     }
     let coarse_dt = (b - a) / COARSE_POINTS as f64;
     let spacing = median_spacing(ref_ts).min(median_spacing(tgt_ts));
-    let dt = coarse_dt.max(spacing);
+    let dt = coarse_dt.max(spacing).max(2.0 * max_shift / MAX_STEPS);
     let (best, corr) = search(
         (ref_ts, ref_vals),
         (tgt_ts, tgt_vals),
@@ -208,6 +215,17 @@ mod tests {
         let lag = estimate_lag(&ref_ts, &ref_vals, &tgt_ts, &tgt_vals, 5000.0).unwrap();
         assert!((lag.shift + 1234.5).abs() < 15.0, "{lag:?}");
         assert!(lag.corr > 0.99, "{lag:?}");
+    }
+
+    #[test]
+    fn huge_search_range_is_capped() {
+        // とても大きな範囲を入れても、重なりうる範囲だけを探す（時間もメモリも膨らまない）
+        let ref_ts: Vec<f64> = (0..5000).map(|i| i as f64 * 10.0).collect();
+        let ref_vals: Vec<f64> = ref_ts.iter().map(|&t| wave(t)).collect();
+        let tgt_ts: Vec<f64> = (0..1800).map(|i| 3000.0 + i as f64 * 25.0).collect();
+        let tgt_vals: Vec<f64> = tgt_ts.iter().map(|&t| wave(t - 1234.5)).collect();
+        let lag = estimate_lag(&ref_ts, &ref_vals, &tgt_ts, &tgt_vals, 1e15).unwrap();
+        assert!((lag.shift + 1234.5).abs() < 15.0, "{lag:?}");
     }
 
     #[test]

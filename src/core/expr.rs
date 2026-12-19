@@ -262,17 +262,7 @@ impl<'a> Parser<'a> {
     /// `[` の後ろの列名。列名に ] があってもよいように、実在する名前のうち一番長いものを採る
     fn column(&mut self) -> Result<Value, String> {
         let rest = self.rest();
-        let found = self
-            .data
-            .names
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| {
-                rest.strip_prefix(n.as_str())
-                    .is_some_and(|r| r.starts_with(']'))
-            })
-            .max_by_key(|(_, n)| n.len());
-        let Some((i, name)) = found else {
+        let Some((i, name)) = column_at(rest, &self.data.names) else {
             let name = rest.split(']').next().unwrap_or(rest);
             return Err(tr!(
                 format!("列が見つかりません: [{name}]"),
@@ -484,6 +474,36 @@ fn arity(name: &str) -> Option<usize> {
     })
 }
 
+/// `[` のすぐ後ろの文字列 rest が、どの列名と `]` で始まるか（名前に `]` を含む列もあるので、いちばん長い名前）
+fn column_at<'n>(rest: &str, names: &'n [String]) -> Option<(usize, &'n str)> {
+    names
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| {
+            rest.strip_prefix(n.as_str())
+                .is_some_and(|r| r.starts_with(']'))
+        })
+        .max_by_key(|(_, n)| n.len())
+        .map(|(i, n)| (i, n.as_str()))
+}
+
+/// 式の中の列 [old] を [new] に書き換える。列名は計算のときと同じく names から長い順に読むので、
+/// 別の列名の一部（[temp [old]] の中の [old] など）は書き換えない
+pub fn rename_column(expr: &str, names: &[String], old: &str, new: &str) -> String {
+    let mut out = String::with_capacity(expr.len());
+    let mut rest = expr;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..=open]);
+        rest = &rest[open + 1..];
+        if let Some((_, name)) = column_at(rest, names) {
+            out.push_str(if name == old { new } else { name });
+            rest = &rest[name.len()..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// 式を data の全部の行で計算する。数にならない行（0 で割るなど）は値なし（NaN）
 pub fn evaluate(data: &LogData, expr: &str) -> Result<Vec<f64>, String> {
     let mut p = Parser {
@@ -525,6 +545,17 @@ mod tests {
 
     fn eval(s: &str) -> Vec<f64> {
         evaluate(&data(), s).unwrap()
+    }
+
+    #[test]
+    fn rename_only_whole_columns() {
+        let names: Vec<String> = ["C", "temp [C]", "v"].map(String::from).into();
+        assert_eq!(
+            rename_column("[temp [C]] * 2 + [C] - [C]", &names, "C", "D"),
+            "[temp [C]] * 2 + [D] - [D]"
+        );
+        // 知らない列はそのまま
+        assert_eq!(rename_column("[x] + [v", &names, "v", "w"), "[x] + [v");
     }
 
     #[test]

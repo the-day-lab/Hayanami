@@ -774,15 +774,24 @@ impl App {
         }
         // 末尾を表示していたグラフは、増えた分だけ表示を進める
         let grown = old.last_ts().zip(new.last_ts()).map(|(a, b)| (a, b - a));
+        // 列の並びが変わっても、同じ名前の列を選び続ける（今の列の番号 → 新しい番号）
+        let remap: Vec<Option<usize>> = old
+            .names
+            .iter()
+            .map(|name| new.names.iter().position(|n| n == name))
+            .collect();
+        let same_name = |c: Option<usize>| c.and_then(|c| remap.get(c).copied().flatten());
+        let id = self.sources[idx].id;
+        // しまってあるビューのグラフも付け替える
+        self.tabs.remap_columns(id, same_name);
+        if remap.iter().enumerate().any(|(i, c)| *c != Some(i)) {
+            // 取り消しの履歴は古い列の番号で持っているので使えない
+            self.undo.reset();
+        }
         for g in &mut self.graphs {
             if g.src != Some(idx) {
                 continue;
             }
-            // 列の並びが変わっても、同じ名前の列を選び続ける
-            let same_name = |c: Option<usize>| {
-                c.and_then(|c| old.names.get(c))
-                    .and_then(|name| new.names.iter().position(|n| n == name))
-            };
             (g.col, g.x_col) = (same_name(g.col), same_name(g.x_col));
             if let Some((end, delta)) = grown
                 && self.follow
@@ -795,6 +804,7 @@ impl App {
         }
         let name = new.display_name().to_string();
         self.sources[idx].data = Some(Arc::new(new));
+        self.sources[idx].rev += 1;
         self.draw_caches = DrawCaches::default();
         self.shape_cache = None;
         self.subs.sources_changed();
@@ -1023,6 +1033,7 @@ impl App {
         }
         self.modify_data(idx, |d| d.shift_time(delta));
         self.sources[idx].offset_ms = offset;
+        self.sources[idx].rev += 1;
         true
     }
 
@@ -1074,13 +1085,14 @@ impl App {
             .into());
         };
         let new = new.to_string();
+        // 式は名前を変える前の列名で読む（別の列名の一部は書き換えない）
+        let names = d.names.clone();
         self.modify_data(idx, |d| d.names[col] = new.clone());
-        let (from, to) = (format!("[{old}]"), format!("[{new}]"));
         let derived = &mut self.sources[idx].derived;
-        derived[pos].0 = new;
         for (_, formula) in derived.iter_mut() {
-            *formula = formula.replace(&from, &to);
+            *formula = expr::rename_column(formula, &names, &old, &new);
         }
+        derived[pos].0 = new;
         Ok(())
     }
 

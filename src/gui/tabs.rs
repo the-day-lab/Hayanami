@@ -45,6 +45,24 @@ impl Default for ViewTabs {
     }
 }
 
+impl ViewTabs {
+    /// しまってあるビューで、ソース id の線の列を f で付け替える（読み込み直しで列の並びが変わったとき）
+    pub fn remap_columns(&mut self, id: u64, f: impl Fn(Option<usize>) -> Option<usize>) {
+        for (i, tab) in self.list.iter_mut().enumerate() {
+            // 今のビューのグラフは App::graphs にある
+            if i == self.current {
+                continue;
+            }
+            let Some(src) = tab.source_ids.iter().position(|&x| x == id) else {
+                continue;
+            };
+            for g in tab.graphs.iter_mut().filter(|g| g.src == Some(src)) {
+                (g.col, g.x_col) = (f(g.col), f(g.x_col));
+            }
+        }
+    }
+}
+
 fn view_name(n: usize) -> String {
     tr!(format!("ビュー {n}"), format!("View {n}"))
 }
@@ -120,6 +138,8 @@ impl App {
         self.graph_count = self.tabs.list[to].graph_count.max(1);
         self.graphs = graphs;
         self.selected.clear();
+        // 近似線の窓はグラフの番号で覚えているので、別のビューでは閉じる
+        self.trend = None;
         self.drop_lines_without_data();
         // グラフの番号で持っている計算済みの値と、取り消し・表示範囲の履歴は、別のビューには使えない
         self.forget_graph_caches();

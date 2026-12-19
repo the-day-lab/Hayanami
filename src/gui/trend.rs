@@ -15,12 +15,14 @@ pub fn t_trend() -> &'static str {
 /// 近似の種類（窓の選択肢の並び）
 const KINDS: [&str; 5] = ["linear", "poly", "exp", "log", "power"];
 
-/// 近似したときの入力（種類, 次数, 表示中の範囲か, そのときの表示範囲）
-type Applied = (usize, usize, bool, Option<(f64, f64)>);
+/// 近似したときの入力（種類, 次数, 表示中の範囲か, そのときの表示範囲, データの版）
+type Applied = (usize, usize, bool, Option<(f64, f64)>, u64);
 
 /// 近似線の窓の入力
 pub struct TrendDlg {
     gi: usize,
+    /// 開いたときのグラフの線（ソースの id, 列）。グラフの線が変わったら窓を閉じる
+    target: (u64, usize),
     /// KINDS の番号
     kind: usize,
     /// 多項式の次数（2〜POLY_MAX）
@@ -79,19 +81,22 @@ impl TrendDlg {
 }
 
 impl App {
-    /// グラフ gi に近似線を重ねられるか（自分の線があり、XY 表示でない）
+    /// グラフ gi に近似線を重ねられるか（自分の線があり、XY 表示でない）。重ねられるなら（ソースの id, 列, データの版）
+    fn trend_target(&self, gi: usize) -> Option<(u64, usize, u64)> {
+        let g = self.graphs.get(gi).filter(|_| gi < self.graph_count)?;
+        let s = self.sources.get(g.src?).filter(|_| g.x_col.is_none())?;
+        Some((s.id, g.col?, s.rev))
+    }
+
     pub(super) fn can_trend(&self, gi: usize) -> bool {
-        self.graphs
-            .get(gi)
-            .filter(|_| gi < self.graph_count)
-            .is_some_and(|g| g.src.is_some() && g.col.is_some() && g.x_col.is_none())
+        self.trend_target(gi).is_some()
     }
 
     /// 近似線の窓を開く（開いたままメイン画面を操作できる）。もう近似線があれば、その種類から始める
     pub(super) fn open_trend(&mut self, gi: usize) {
-        if !self.can_trend(gi) {
+        let Some((id, col, _)) = self.trend_target(gi) else {
             return;
-        }
+        };
         let (kind, degree) = match self.graphs[gi].trend.as_ref().map(|t| t.fit.kind) {
             Some(FitKind::Poly(1)) | None => (0, 2),
             Some(FitKind::Poly(n)) => (1, n),
@@ -101,6 +106,7 @@ impl App {
         };
         self.trend = Some(TrendDlg {
             gi,
+            target: (id, col),
             kind,
             degree,
             visible: false,
@@ -118,7 +124,11 @@ impl App {
         let Some((src, col)) = g.src.zip(g.col) else {
             return;
         };
-        let Some(d) = self.sources.get(src).and_then(|x| x.data.clone()) else {
+        let Some((d, rev)) = self
+            .sources
+            .get(src)
+            .and_then(|x| Some((x.data.clone()?, (x.id, col, x.rev))))
+        else {
             return;
         };
         let range = if s.visible {
@@ -133,11 +143,13 @@ impl App {
             )
         });
         let result = (lo < hi).then(|| {
-            let t0 = d.ts[lo];
-            let xs: Vec<f64> = d.ts[lo..hi].iter().map(|t| (t - t0) / 1000.0).collect();
+            // x は演算列の fit と同じく最初の行からの秒（表示中の範囲でも、列として足したものと同じ式になる）
+            let origin = d.ts[0];
+            let xs: Vec<f64> = d.ts[lo..hi].iter().map(|t| (t - origin) / 1000.0).collect();
             fit(&xs, &d.cols[col][lo..hi], s.kind()).map(|f| Trend {
-                line: (src, col),
-                span: (t0, d.ts[hi - 1]),
+                line: rev,
+                origin,
+                span: (d.ts[lo], d.ts[hi - 1]),
                 fit: f,
             })
         });
@@ -154,13 +166,13 @@ impl App {
                         "{}\nR^2 = {}　x は {} からの経過（{unit}）",
                         t.fit.equation(),
                         t.fit.r2_text(),
-                        format_timestamp_ms(t.span.0)
+                        format_timestamp_ms(t.origin)
                     ),
                     format!(
                         "{}\nR^2 = {}   x is the time from {} ({unit})",
                         t.fit.equation(),
                         t.fit.r2_text(),
-                        format_timestamp_ms(t.span.0)
+                        format_timestamp_ms(t.origin)
                     )
                 );
                 if t.fit.skipped > 0 {
@@ -193,15 +205,16 @@ impl App {
     }
 
     pub(super) fn trend_ui(&mut self, ctx: &egui::Context, s: &mut TrendDlg) -> bool {
-        if !self.can_trend(s.gi) {
+        // グラフの線が開いたときと変わった（ビューの切り替え・グラフの削除・取り消しなど）ら閉じる
+        let Some((_, _, rev)) = self.trend_target(s.gi).filter(|t| (t.0, t.1) == s.target) else {
             return false;
-        }
-        // 表示中の範囲で近似するときは、拡大・移動するたびに引き直す
+        };
+        // 表示中の範囲で近似するときは、拡大・移動するたびに引き直す。データが変わっても引き直す
         let view = s
             .visible
             .then(|| self.draw_state().axis_range(s.gi))
             .flatten();
-        let want = (s.kind, s.degree, s.visible, view);
+        let want = (s.kind, s.degree, s.visible, view, rev);
         if s.applied != Some(want) {
             s.applied = Some(want);
             self.apply_trend(s);
@@ -301,18 +314,11 @@ impl App {
                     ));
                 if add.clicked()
                     && let Some(t) = self.graphs[s.gi].trend.clone()
+                    && let Some(src) = self.graphs[s.gi].src
                 {
-                    let (src, _) = t.line;
                     // 表示中の範囲なら、近似に使った区間を「最初の行からの秒」で式に入れる
-                    let first = self
-                        .sources
-                        .get(src)
-                        .and_then(|x| x.data.as_ref())
-                        .and_then(|d| d.first_ts())
-                        .unwrap_or(t.span.0);
-                    let range = s
-                        .visible
-                        .then(|| ((t.span.0 - first) / 1000.0, (t.span.1 - first) / 1000.0));
+                    let secs = |ms: f64| (ms - t.origin) / 1000.0;
+                    let range = s.visible.then(|| (secs(t.span.0), secs(t.span.1)));
                     let name = match s.name.trim() {
                         "" => s.auto_name(&column, &t),
                         name => name.to_string(),

@@ -300,16 +300,21 @@ fn is_date_code(code: &str) -> bool {
     false
 }
 
-/// 「AB12」の列の位置（A が 0）
+/// Excel の列の数（A〜XFD）。これより右の列は壊れたファイルとして読まない
+const MAX_COLUMNS: usize = 16384;
+
+/// 「AB12」の列の位置（A が 0）。Excel の列の範囲を超えるものは None
 fn column_of(cell: &str) -> Option<usize> {
     let letters = cell.bytes().take_while(u8::is_ascii_alphabetic);
     let mut n = 0usize;
-    let mut any = false;
     for b in letters {
         n = n * 26 + usize::from(b.to_ascii_uppercase() - b'A') + 1;
-        any = true;
+        // 先に上限で止めるので、桁があふれない
+        if n > MAX_COLUMNS {
+            return None;
+        }
     }
-    any.then(|| n - 1)
+    n.checked_sub(1)
 }
 
 /// Excel の日付（1899/12/30 からの日数）を「年/月/日 時:分:秒.ミリ秒」に
@@ -459,6 +464,9 @@ mod tests {
         assert_eq!(column_of("A1"), Some(0));
         assert_eq!(column_of("AB12"), Some(27));
         assert_eq!(column_of("12"), None);
+        assert_eq!(column_of("XFD1"), Some(16383));
+        assert_eq!(column_of("XFE1"), None);
+        assert_eq!(column_of("ZZZZZZZZZZZZZZZZZZZZ1"), None);
         assert_eq!(unescape("&lt;&#65;&#x42;&bogus;&"), "<AB&bogus;&");
         assert!(is_date_code("m/d/yy h:mm"));
         assert!(!is_date_code("0.00\"days\""));
