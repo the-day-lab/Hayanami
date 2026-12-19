@@ -56,7 +56,8 @@ const USAGE_JA: &str = concat!(
     "　－ 名前を変える：足した演算列（近似線の列も）の名前を変えます。その列を使う\n",
     "　　 ほかの演算列の式も、新しい名前に書き換わります。元のファイルの列は変えられません。\n",
     "　－ 単位を付ける：列に単位（mV、℃ など）を付けます。凡例・縦軸の目盛りの上・数値の吹き出し・\n",
-    "　　 統計に出て、レイアウトの保存にも残ります。空にすると外れます。\n",
+    "　　 統計に出て、レイアウトの保存にも残ります。空にすると外れます。窓には、列名から思いつく\n",
+    "　　 単位・ほかの列で使った単位・よく使う単位が候補として並び、押すと入ります。\n",
     "　－ グラフN から外す\n",
     "・右上の「◀」で列一覧を畳むと、「▶」と縦書きの「列一覧」だけの細い帯になります\n",
     "  （メニュー「表示 → 列一覧を閉じる／開く」でも同じ）。\n",
@@ -503,7 +504,8 @@ const USAGE_EN: &str = r#"
   calculated columns that use it are updated. Columns from the file cannot be renamed.
   "Set Unit..." gives a column a unit (mV, degC, ...). It shows in the legend, at the
   top of the y axis labels, in the value tooltip and in the statistics, and is saved with
-  the layout. Leave it empty to remove it.
+  the layout. Leave it empty to remove it. Suggestions (guessed from the column name,
+  units used on other columns, common units) are listed; click one to use it.
 - The arrow at the top right folds the column list into a narrow strip with an arrow and
   the word "Columns" (also "View > Close / Open column list").
 

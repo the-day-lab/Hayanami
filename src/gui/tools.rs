@@ -931,6 +931,8 @@ pub struct RenameDlg {
     pub unit: bool,
     /// 入力（新しい名前か単位）
     name: String,
+    /// 単位の窓に並べる候補（押すと入力欄に入る）
+    choices: Vec<String>,
     /// 開いた最初の 1 回だけ入力欄に文字カーソルを置く
     focused: bool,
     message: Option<String>,
@@ -948,13 +950,23 @@ impl App {
         let text = if unit {
             s.unit(&name).unwrap_or_default().to_string()
         } else {
-            name
+            name.clone()
+        };
+        let choices = if unit {
+            let used = self
+                .sources
+                .iter()
+                .flat_map(|x| x.units.iter().map(|(_, u)| u.as_str()));
+            super::state::unit_choices(&name, used)
+        } else {
+            Vec::new()
         };
         self.modal = Some(Modal::Rename(RenameDlg {
             src,
             col,
             unit,
             name: text,
+            choices,
             focused: false,
             message: None,
         }));
@@ -962,7 +974,12 @@ impl App {
 
     pub(super) fn rename_ui(&mut self, ctx: &egui::Context, s: &mut RenameDlg) -> bool {
         let title = if s.unit { t_unit() } else { t_rename() };
-        dialog(ctx, "rename", title, (460.0, 115.0), |ui| {
+        let size = if s.unit {
+            (460.0, 175.0)
+        } else {
+            (460.0, 115.0)
+        };
+        dialog(ctx, "rename", title, size, |ui| {
             let old = self
                 .sources
                 .get(s.src)
@@ -981,6 +998,17 @@ impl App {
             if !s.focused {
                 edit.request_focus();
                 s.focused = true;
+            }
+            if !s.choices.is_empty() {
+                ui.add_space(4.0);
+                ui.label(tr!("候補（押すと入る）", "Suggestions (click to use)"));
+                ui.horizontal_wrapped(|ui| {
+                    for c in &s.choices {
+                        if ui.selectable_label(s.name == *c, c).clicked() {
+                            s.name.clone_from(c);
+                        }
+                    }
+                });
             }
             if let Some(m) = &s.message {
                 ui.colored_label(theme::threshold(), m);

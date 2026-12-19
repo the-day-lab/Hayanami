@@ -307,6 +307,65 @@ pub fn with_unit(name: &str, unit: Option<&str>) -> String {
     }
 }
 
+/// 単位の窓に出す候補の上限
+const UNIT_CHOICES_MAX: usize = 24;
+
+/// 列名の言葉から思いつく単位（言葉は小文字で比べる）
+const UNIT_HINTS: &[(&[&str], &[&str])] = &[
+    (&["temp", "温度"], &["℃"]),
+    (&["volt", "電圧"], &["V", "mV"]),
+    (&["curr", "amp", "電流"], &["A", "mA"]),
+    (&["press", "圧力"], &["kPa", "MPa"]),
+    (&["speed", "vel", "速度", "車速"], &["km/h", "m/s"]),
+    (&["rpm", "回転"], &["rpm"]),
+    (&["freq", "周波数"], &["Hz"]),
+    (&["power", "電力"], &["W", "kW"]),
+    (&["torque", "トルク"], &["N·m"]),
+    (&["acc", "加速度"], &["m/s²", "G"]),
+    (&["humid", "湿度"], &["%RH"]),
+    (&["load", "force", "荷重"], &["N", "kN"]),
+    (&["pos", "disp", "変位", "位置"], &["mm", "m"]),
+];
+
+/// どの列にもよく使う単位
+const COMMON_UNITS: &[&str] = &[
+    "V", "mV", "A", "mA", "℃", "%", "Hz", "rpm", "kPa", "MPa", "m/s", "km/h", "m/s²", "N", "N·m",
+    "W", "kW", "mm", "m", "s", "ms", "g",
+];
+
+/// 単位の窓に出す候補。列名から思いつくもの（末尾の [単位]・(単位) と言葉）→ ほかの列で使った単位
+/// → よく使う単位の順で、重なりは除く
+pub fn unit_choices<'a>(name: &str, used: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |u: &str| {
+        let u = u.trim();
+        if !u.is_empty() && !out.iter().any(|x| x == u) && out.len() < UNIT_CHOICES_MAX {
+            out.push(u.to_string());
+        }
+    };
+    // 「温度 [℃]」「flow(L/min)」のように名前の末尾に括弧で書いてある単位
+    let trimmed = name.trim_end();
+    for (open, close) in [('[', ']'), ('(', ')'), ('（', '）')] {
+        if let Some(rest) = trimmed.strip_suffix(close)
+            && let Some((_, inner)) = rest.rsplit_once(open)
+            && !inner.is_empty()
+            && inner.chars().count() <= 8
+            && !inner.contains(' ')
+        {
+            push(inner);
+        }
+    }
+    let lower = name.to_lowercase();
+    for (words, units) in UNIT_HINTS {
+        if words.iter().any(|w| lower.contains(w)) {
+            units.iter().for_each(|u| push(u));
+        }
+    }
+    used.into_iter().for_each(&mut push);
+    COMMON_UNITS.iter().for_each(|u| push(u));
+    out
+}
+
 impl GraphState {
     /// 始めのグラフの並び（色の数だけ。目盛り線の本数は grid_x・grid_y）
     pub fn initial(grid_x: usize, grid_y: usize) -> Vec<GraphState> {
@@ -929,6 +988,21 @@ pub fn format_elapsed(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unit_choices_start_from_the_column_name() {
+        // 末尾の括弧の単位 → 言葉から思いつく単位 → 使った単位 → よく使う単位
+        let c = unit_choices("Temp (degC)", ["bar"]);
+        assert_eq!(&c[..3], ["degC", "℃", "bar"]);
+        assert!(c.contains(&"V".to_string()));
+        // 重なりは 1 つにし、上限を超えない
+        let c = unit_choices("電圧[V]", ["V", "mV", "V"]);
+        assert_eq!(&c[..2], ["V", "mV"]);
+        assert_eq!(c.iter().filter(|u| *u == "V").count(), 1);
+        assert!(c.len() <= UNIT_CHOICES_MAX);
+        // 空白の入った括弧は単位とみなさない
+        assert_ne!(unit_choices("x (raw data)", [])[0], "raw data");
+    }
 
     #[test]
     fn auto_grid_follows_the_axis_length() {
