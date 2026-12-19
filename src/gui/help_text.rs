@@ -312,6 +312,9 @@ const USAGE_JA: &str = concat!(
     "  clamp（x, 下限, 上限）fit（x, 次数 1〜6 の多項式で近似）fitexp fitlog fitpow（指数・対数・\n",
     "  累乗で近似。x は最初の行からの経過秒。後ろに「始まり, 終わり」の秒を足すと、その区間だけで\n",
     "  近似し、外の行は値なし。例: fit([温度], 2, 60, 300)）が使えます。\n",
+    "  比較 > < >= <= == != は成り立てば 1、違えば 0 になり、and（&&）or（||）not(x) で組み合わせ、\n",
+    "  if(条件, 成り立つとき, 成り立たないとき) で値を選べます。比較は + - より後に計算します。\n",
+    "  例: if([温度] > 80 and [圧力] < 1, 1, 0)\n",
     "  例: [V]*0.001+5（係数とオフセット）、[V]*[I]、diff([位置])、sqrt([ax]^2+[ay]^2)、\n",
     "  integ([流量])、lpf([V], 10)\n",
     "  別のデータの列どうしは計算できません。\n",
@@ -710,6 +713,9 @@ const USAGE_EN: &str = r#"
   clamp (x, low, high), fit (x, degree 1-6: polynomial fit) and fitexp fitlog fitpow
   (exponential, log and power fits; x is seconds from the first row; add "start, end" in
   seconds to fit only that stretch, e.g. fit([temp], 2, 60, 300)) are available.
+  Comparisons > < >= <= == != give 1 when true and 0 when false; combine them with and (&&),
+  or (||) and not(x), and pick values with if(condition, value if true, value if false).
+  Comparisons are evaluated after + and -. e.g. if([temp] > 80 and [pressure] < 1, 1, 0)
   e.g. [V]*0.001+5 (factor and offset), [V]*[I], diff([pos]), sqrt([ax]^2+[ay]^2),
   integ([flow]), lpf([V], 10)
   Columns of different data sets cannot be combined.

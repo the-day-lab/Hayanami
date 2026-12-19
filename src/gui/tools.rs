@@ -750,15 +750,23 @@ impl App {
 
 /// 演算列の式で使えるものの早見表（左に演算子、右に関数を並べる）
 fn formula_guide(ui: &mut Ui) {
-    let ops: [(&str, &str); 6] = [
+    let ops: [(&str, &str); 8] = [
         (tr!("[列名]", "[name]"), tr!("列の値", "column values")),
         ("+ - * /", tr!("四則（* / が先）", "arithmetic (* / first)")),
         ("a^b", tr!("べき乗（いちばん先）", "power (before all)")),
         ("( )", tr!("中を先に計算", "evaluate first")),
         ("-x", tr!("符号を反転", "negate")),
         ("1.5  1e-3", tr!("数値（指数も可）", "numbers")),
+        (
+            "> < >= <= == !=",
+            tr!(
+                "比較（成り立てば 1、違えば 0）",
+                "compare (1 if true, else 0)"
+            ),
+        ),
+        ("and  or  not(x)", tr!("かつ・または・否定", "and, or, not")),
     ];
-    let funcs: [(&str, &str); 10] = [
+    let funcs: [(&str, &str); 11] = [
         ("abs  sqrt", tr!("絶対値・平方根", "absolute, square root")),
         ("log10  ln  exp", tr!("対数・e の x 乗", "logs, e to the x")),
         ("diff(x)", tr!("1 秒あたりの変化量", "change per second")),
@@ -776,6 +784,10 @@ fn formula_guide(ui: &mut Ui) {
             tr!("小さい方・大きい方", "smaller, larger"),
         ),
         ("clamp(x, lo, hi)", tr!("範囲に収める", "limit to a range")),
+        (
+            "if(c, a, b)",
+            tr!("c が成り立てば a、違えば b", "a if c is true, else b"),
+        ),
         (
             "fit(x, n[, s, e])",
             tr!(
@@ -796,7 +808,7 @@ fn formula_guide(ui: &mut Ui) {
                 .num_columns(4)
                 .spacing([10.0, 2.0])
                 .show(ui, |ui| {
-                    for i in 0..funcs.len() {
+                    for i in 0..ops.len().max(funcs.len()) {
                         for (sym, text) in [ops.get(i).copied(), funcs.get(i).copied()]
                             .into_iter()
                             .map(|x| x.unwrap_or(("", "")))
@@ -809,8 +821,8 @@ fn formula_guide(ui: &mut Ui) {
                 });
         });
     ui.label(tr!(
-        "例: [V]*0.001+5 ／ sqrt([ax]^2+[ay]^2) ／ lpf([V], 10)　0 で割るなど計算できない行は値なし",
-        "e.g. [V]*0.001+5, sqrt([ax]^2+[ay]^2), lpf([V], 10). Rows that cannot be computed have no value"
+        "例: [V]*0.001+5 ／ lpf([V], 10) ／ if([温度] > 80, 1, 0)　0 で割るなど計算できない行は値なし",
+        "e.g. [V]*0.001+5, lpf([V], 10), if([temp] > 80, 1, 0). Rows that cannot be computed have no value"
     ));
 }
 

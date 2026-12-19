@@ -36,7 +36,7 @@ On exit the app saves the theme, language, display settings, grid line counts, w
 | Use another column as the X axis (XY view) | Right-click a graph → "X axis", or "X axis (all graphs)"; "Connect points" draws lines |
 | Open a scatter plot or histogram | Right-click a graph → "Scatter Plot (Graph N)" etc. Zoom the scatter plot with the wheel (X, Y or both); "View" shows 3+ columns (color, several Y, all pairs, 3D); set histogram bins by count, width, min and max |
 | Reach common actions | Right-click a graph (dragging shows statistics) |
-| Convert units or combine columns | "Actions" → "Add Calculated Column", e.g. `[V]*0.001+5`, `[V]*[I]`, `diff([pos])`, `integ([flow])`, `lpf([V], 10)`, `sqrt([ax]^2+[ay]^2)` |
+| Convert units or combine columns | "Actions" → "Add Calculated Column", e.g. `[V]*0.001+5`, `[V]*[I]`, `diff([pos])`, `integ([flow])`, `lpf([V], 10)`, `sqrt([ax]^2+[ay]^2)`, `if([temp] > 80, 1, 0)` |
 | Count threshold violations | Select a graph with thresholds; the count and total time appear at its bottom right |
 | Go back to the previous zoom | Alt+Left / Alt+Right, or the mouse back/forward buttons |
 | Keep several sets of graphs | "View" → "Add View" makes tabs, each with its own graphs |

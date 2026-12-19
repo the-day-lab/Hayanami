@@ -3,7 +3,9 @@
 //! 列は `[列名]` で指定する。使えるのは数値、+ - * / ^、かっこ、
 //! 関数 abs・sqrt・log10・ln・exp・diff（1 秒あたりの変化量。行番号のデータは 1 行あたり）・
 //! integ（時間積分）・cumsum（累積和）・lpf（1 次ローパス）・min・max・clamp・
-//! fit（多項式の近似）・fitexp・fitlog・fitpow（指数・対数・累乗の近似）
+//! fit（多項式の近似）・fitexp・fitlog・fitpow（指数・対数・累乗の近似）。
+//! 比較 > < >= <= == !=（成り立てば 1、成り立たなければ 0）・and（&&）・or（||）・not・
+//! if(条件, 成り立つとき, 成り立たないとき)
 
 use super::data::LogData;
 use super::fit::{FitKind, POLY_MAX, fit};
@@ -74,6 +76,78 @@ impl<'a> Parser<'a> {
         hit
     }
 
+    /// 空白を飛ばして、次が語 word（後ろに英数字が続かない）なら読み進める
+    fn eat_word(&mut self, word: &str) -> bool {
+        self.pos = self.text.len() - self.rest().trim_start().len();
+        let hit = self
+            .rest()
+            .strip_prefix(word)
+            .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'));
+        if hit {
+            self.pos += word.len();
+        }
+        hit
+    }
+
+    /// 式全体（いちばん弱い結び付きの or から）
+    fn expr(&mut self) -> Result<Value, String> {
+        let mut v = self.and()?;
+        while self.eat_word("or") || self.eat_str("||") {
+            v = v.zip(self.and()?, |a, b| logic(a, b, |a, b| a || b));
+        }
+        Ok(v)
+    }
+
+    fn and(&mut self) -> Result<Value, String> {
+        let mut v = self.compare()?;
+        while self.eat_word("and") || self.eat_str("&&") {
+            v = v.zip(self.compare()?, |a, b| logic(a, b, |a, b| a && b));
+        }
+        Ok(v)
+    }
+
+    /// 比較（> < >= <= == !=）。成り立てば 1、成り立たなければ 0、どちらかが値なしなら値なし
+    fn compare(&mut self) -> Result<Value, String> {
+        let v = self.sum()?;
+        // 2 文字の演算子を先に見る
+        let op: Option<fn(f64, f64) -> bool> = if self.eat_str(">=") {
+            Some(|a, b| a >= b)
+        } else if self.eat_str("<=") {
+            Some(|a, b| a <= b)
+        } else if self.eat_str("==") {
+            Some(|a, b| a == b)
+        } else if self.eat_str("!=") {
+            Some(|a, b| a != b)
+        } else if self.eat('>') {
+            Some(|a, b| a > b)
+        } else if self.eat('<') {
+            Some(|a, b| a < b)
+        } else {
+            None
+        };
+        let Some(op) = op else {
+            return Ok(v);
+        };
+        let w = self.sum()?;
+        Ok(v.zip(w, move |a, b| {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else {
+                f64::from(u8::from(op(a, b)))
+            }
+        }))
+    }
+
+    /// 空白を飛ばして、次が文字列 t なら読み進める
+    fn eat_str(&mut self, t: &str) -> bool {
+        self.pos = self.text.len() - self.rest().trim_start().len();
+        let hit = self.rest().starts_with(t);
+        if hit {
+            self.pos += t.len();
+        }
+        hit
+    }
+
     fn sum(&mut self) -> Result<Value, String> {
         let mut v = self.product()?;
         loop {
@@ -136,7 +210,7 @@ impl<'a> Parser<'a> {
 
     fn primary(&mut self) -> Result<Value, String> {
         if self.eat('(') {
-            let v = self.sum()?;
+            let v = self.expr()?;
             return self.close(v);
         }
         if self.eat('[') {
@@ -161,9 +235,9 @@ impl<'a> Parser<'a> {
                     format!("( is required after {name}.")
                 ));
             }
-            let mut args = vec![self.sum()?];
+            let mut args = vec![self.expr()?];
             while self.eat(',') {
-                args.push(self.sum()?);
+                args.push(self.expr()?);
             }
             if !self.eat(')') {
                 return Err(tr!("かっこが閉じていません。", "A parenthesis is not closed.").into());
@@ -216,6 +290,18 @@ impl<'a> Parser<'a> {
             "diff" => self.diff(last),
             "integ" => self.integ(last),
             "cumsum" => self.cumsum(last),
+            "not" => last.map(|a| {
+                if a.is_nan() {
+                    f64::NAN
+                } else {
+                    f64::from(u8::from(a == 0.0))
+                }
+            }),
+            "if" => {
+                let yes = args.pop().unwrap_or(Value::Constant(f64::NAN));
+                let cond = args.pop().unwrap_or(Value::Constant(f64::NAN));
+                self.choose(cond, yes, last)
+            }
             "min" => args
                 .pop()
                 .unwrap_or(Value::Constant(f64::NAN))
@@ -249,6 +335,31 @@ impl<'a> Parser<'a> {
             }
             _ => last,
         })
+    }
+
+    /// if(条件, 成り立つとき, 成り立たないとき)。条件が値なしの行は値なし
+    fn choose(&self, cond: Value, yes: Value, no: Value) -> Value {
+        let pick = |c: f64, y: f64, n: f64| {
+            if c.is_nan() {
+                f64::NAN
+            } else if c != 0.0 {
+                y
+            } else {
+                n
+            }
+        };
+        if let (Value::Constant(c), Value::Constant(y), Value::Constant(n)) = (&cond, &yes, &no) {
+            return Value::Constant(pick(*c, *y, *n));
+        }
+        let n = self.data.count();
+        let (c, y, no) = (cond.into_rows(n), yes.into_rows(n), no.into_rows(n));
+        Value::Rows(
+            c.iter()
+                .zip(&y)
+                .zip(&no)
+                .map(|((&c, &y), &n)| pick(c, y, n))
+                .collect(),
+        )
     }
 
     fn close(&mut self, v: Value) -> Result<Value, String> {
@@ -468,12 +579,21 @@ impl<'a> Parser<'a> {
 /// 関数の名前と、渡す値の数
 fn arity(name: &str) -> Option<usize> {
     Some(match name {
-        "abs" | "sqrt" | "log10" | "ln" | "exp" | "diff" | "integ" | "cumsum" | "fitexp"
-        | "fitlog" | "fitpow" => 1,
+        "abs" | "sqrt" | "log10" | "ln" | "exp" | "diff" | "integ" | "cumsum" | "not"
+        | "fitexp" | "fitlog" | "fitpow" => 1,
         "min" | "max" | "lpf" | "fit" => 2,
-        "clamp" => 3,
+        "clamp" | "if" => 3,
         _ => return None,
     })
+}
+
+/// and・or の値（0 でなければ真）。どちらかが値なしなら値なし
+fn logic(a: f64, b: f64, f: fn(bool, bool) -> bool) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        f64::from(u8::from(f(a != 0.0, b != 0.0)))
+    }
 }
 
 /// `[` のすぐ後ろの文字列 rest が、どの列名と `]` で始まるか（名前に `]` を含む列もあるので、いちばん長い名前）
@@ -514,7 +634,7 @@ pub fn evaluate(data: &LogData, expr: &str) -> Result<Vec<f64>, String> {
         depth: 0,
         data,
     };
-    let v = p.sum()?;
+    let v = p.expr()?;
     let rest = p.rest().trim();
     if !rest.is_empty() {
         let near: String = rest.chars().take(10).collect();
@@ -547,6 +667,25 @@ mod tests {
 
     fn eval(s: &str) -> Vec<f64> {
         evaluate(&data(), s).unwrap()
+    }
+
+    #[test]
+    fn comparisons_and_conditions() {
+        // v = 1, 2, 4
+        assert_eq!(eval("[v] > 1"), vec![0.0, 1.0, 1.0]);
+        assert_eq!(eval("[v] >= 2 and [v] < 4"), vec![0.0, 1.0, 0.0]);
+        assert_eq!(eval("[v] == 1 or [v] == 4"), vec![1.0, 0.0, 1.0]);
+        assert_eq!(eval("[v] != 2 && [v] <= 2"), vec![1.0, 0.0, 0.0]);
+        assert_eq!(eval("not([v] > 1)"), vec![1.0, 0.0, 0.0]);
+        assert_eq!(eval("if([v] > 1, [v] * 10, 0)"), vec![0.0, 20.0, 40.0]);
+        // 比較は足し算より弱く結び付く
+        assert_eq!(eval("[v] + 1 > 2"), vec![0.0, 1.0, 1.0]);
+        // 値なしの行は値なし（temp [C] の 3 行目）
+        let t = eval("if([temp [C]] > 1, 1, 2)");
+        assert_eq!(&t[..2], &[1.0, 2.0]);
+        assert!(t[2].is_nan());
+        assert!(evaluate(&data(), "[v] > ").is_err());
+        assert!(evaluate(&data(), "if([v] > 1, 2)").is_err());
     }
 
     #[test]
