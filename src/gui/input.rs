@@ -609,7 +609,7 @@ impl App {
             );
             return;
         };
-        let column = d.names[col].clone();
+        let column = super::state::with_unit(&d.names[col], self.draw_state().unit_of(gi));
         let text = build_stats_text(gi + 1, &column, &stats);
         // ダイアログを閉じるまで選択矩形は残す（right_drag はダイアログ側で消す）
         self.modal = Some(Modal::stats(gi, column, text, stats));

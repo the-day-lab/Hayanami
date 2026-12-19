@@ -108,6 +108,8 @@ pub struct App {
     thin_pool: Vec<ThinEntry>,
     /// 最後に読んだレイアウトの演算列（ファイル名, 列名, 式）。あとから読み込んだデータにも作る
     waiting_derived: Vec<(String, String, String)>,
+    /// レイアウトから読んだ列の単位（ファイル名, 列名, 単位）。同じ名前のファイルを読み込んだら付ける
+    waiting_units: Vec<(String, String, String)>,
     /// 列一覧で絞り込むソース（None はすべて）と列名の絞り込み、クリックで選んだ行（ソース, 列）
     pub list_source: Option<usize>,
     pub list_filter: String,
@@ -225,6 +227,7 @@ impl App {
             thinned: Vec::new(),
             thin_pool: Vec::new(),
             waiting_derived: Vec::new(),
+            waiting_units: Vec::new(),
             list_source: None,
             list_filter: String::new(),
             list_pick: None,
@@ -966,6 +969,17 @@ impl App {
         else {
             return;
         };
+        // レイアウトの単位を付ける（もう付けてある列は変えない）
+        let s = &mut self.sources[idx];
+        for (_, n, u) in self
+            .waiting_units
+            .iter()
+            .filter(|(file, _, _)| file.eq_ignore_ascii_case(&name))
+        {
+            if s.unit(n).is_none() {
+                s.set_unit(n, u);
+            }
+        }
         let derived: Vec<(String, String)> = self
             .waiting_derived
             .iter()
@@ -1084,11 +1098,32 @@ impl App {
         // 式は名前を変える前の列名で読む（別の列名の一部は書き換えない）
         let names = d.names.clone();
         self.modify_data(idx, |d| d.names[col] = new.clone());
-        let derived = &mut self.sources[idx].derived;
-        for (_, formula) in derived.iter_mut() {
+        let src = &mut self.sources[idx];
+        for (_, formula) in src.derived.iter_mut() {
             *formula = expr::rename_column(formula, &names, &old, &new);
         }
-        derived[pos].0 = new;
+        // 単位も新しい名前へ移す
+        for (n, _) in src.units.iter_mut().filter(|(n, _)| *n == old) {
+            n.clone_from(&new);
+        }
+        src.derived[pos].0 = new;
+        Ok(())
+    }
+
+    /// ソース idx の列 col に単位を付ける（空なら外す）
+    pub fn set_unit(&mut self, idx: usize, col: usize, unit: &str) -> Result<(), String> {
+        let Some(s) = self.sources.get_mut(idx) else {
+            return Err(tr!("データがありません。", "There is no data.").into());
+        };
+        let Some(name) = s.data.as_ref().and_then(|d| d.names.get(col).cloned()) else {
+            return Err(tr!("列がありません。", "There is no such column.").into());
+        };
+        if unit.contains(['\r', '\n']) {
+            return Err(tr!("単位は 1 行で書きます。", "Write the unit on one line.").into());
+        }
+        s.set_unit(&name, unit);
+        // 凡例の幅などを測り直す
+        self.shape_cache = None;
         Ok(())
     }
 
@@ -1129,6 +1164,7 @@ impl App {
         self.marks.clear();
         // 全部消すので、レイアウトの結び付け待ちも忘れる
         self.waiting_derived.clear();
+        self.waiting_units.clear();
         for g in &mut self.graphs {
             g.src = None;
             (g.col, g.x_col) = (None, None);
@@ -1330,9 +1366,19 @@ impl App {
                 })
             })
             .collect();
+        let units = self
+            .sources
+            .iter()
+            .filter_map(|s| Some((s.data.as_ref()?, &s.units)))
+            .flat_map(|(d, list)| {
+                list.iter()
+                    .map(|(name, unit)| (d.display_name().to_string(), name.clone(), unit.clone()))
+            })
+            .collect();
         Layout {
             marks: self.marks.clone(),
             derived,
+            units,
             graph_count: self.graph_count,
             sync_scale: self.sync_scale,
             sync_timescale: self.sync_timescale,
@@ -1377,6 +1423,19 @@ impl App {
                 }
             }
         }
+        // 単位は、読み込み済みのデータに付け、あとから読み込むデータにも付ける
+        self.waiting_units.clone_from(&layout.units);
+        for (file, name, unit) in &layout.units {
+            for s in &mut self.sources {
+                if s.data
+                    .as_ref()
+                    .is_some_and(|d| d.display_name().eq_ignore_ascii_case(file))
+                {
+                    s.set_unit(name, unit);
+                }
+            }
+        }
+        self.shape_cache = None;
         if !layout.marks.is_empty() {
             self.marks = layout.marks;
         }

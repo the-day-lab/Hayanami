@@ -71,7 +71,7 @@ On exit the app saves the theme, language, display settings, grid line counts, w
 - Click a graph to select it; Ctrl+click selects several. Esc or a click on an empty part of the column list clears the selection. With several selected, a changed field is set in all of them.
 - Double-click a row of the column list to overlay it onto the selected graph (with none selected: a new graph).
 - Drag a row onto a graph: the center overlays it, the top or bottom edge inserts a new graph, the left or right edge of a column makes a new column (Esc cancels).
-- Right-click a row to put it on a new or the selected graph, select the graphs showing it, or remove it. Legend entries can also be removed by right-click.
+- Right-click a row to put it on a new or the selected graph, select the graphs showing it, give it a unit (shown in the legend, axis, tooltip and statistics, and saved with the layout), or remove it. Legend entries can also be removed by right-click.
 - Enter N in "Thin" to use one point out of every N for the display, statistics and CSV/TSV (visible graphs).
 - An overlaid graph has a number such as `Ov1` at its top left (as in the list's "Ov" column).
 - The arrow at the top right folds the column list or the side panel into a narrow strip (Ctrl+B also folds the side panel).

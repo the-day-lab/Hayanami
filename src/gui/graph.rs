@@ -491,6 +491,13 @@ impl DrawState<'_> {
         (c < d.column_count()).then_some((d, c))
     }
 
+    /// グラフ gi の線の列の単位
+    pub fn unit_of(&self, gi: usize) -> Option<&str> {
+        let s = self.sources.get(self.graphs[gi].src?)?;
+        let name = s.data.as_ref()?.names.get(self.graphs[gi].col?)?;
+        s.unit(name)
+    }
+
     /// グラフ gi に描いている（ソース番号, 列番号）。自分の列、重ねた列の順
     pub fn drawn_columns(&self, gi: usize) -> Vec<(usize, usize)> {
         std::iter::once(gi)
@@ -1473,6 +1480,16 @@ pub fn draw_graph(c: &mut Canvas, rect: Rect, st: &DrawState, gi: usize, caches:
             theme::axis_label(),
             st.log_axis(gi),
         );
+        // 単位は枠の左上に小さく出す
+        if let Some(unit) = st.unit_of(gi).filter(|_| st.xy(gi).is_none()) {
+            c.text(
+                pos2(gr.left() + 4.0, gr.top() + 2.0),
+                Align2::LEFT_TOP,
+                unit,
+                FontId::proportional(11.0),
+                theme::axis_label(),
+            );
+        }
     }
 
     if let Some((data, x, y)) = st.xy(gi) {
@@ -1985,7 +2002,10 @@ fn legend_entries(st: &DrawState, gi: usize) -> Vec<LegendEntry> {
         let (d, col) = st.data_col(i)?;
         Some(LegendEntry {
             color,
-            label: line_label(i, st.graphs[i].src?, &d.names[col]),
+            label: super::state::with_unit(
+                &line_label(i, st.graphs[i].src?, &d.names[col]),
+                st.unit_of(i),
+            ),
             file: Some(file_label(st.sources, d)),
             graph: (i != gi).then_some(i),
             line: Some(i),
@@ -2608,7 +2628,10 @@ pub fn tooltip_text(st: &DrawState, area: Rect, mouse: Pos2, cursor2: Option<f64
             Some((d, col)) => {
                 let (a, b) = st.effective_range(gi).unwrap_or((vmin, vmax));
                 let idx = d.find_nearest(to_ts(a, b));
-                let val = idx.map_or("---".to_string(), |i| fmt_g(d.cols[col][i], 4));
+                let unit = st.unit_of(gi).map_or(String::new(), |u| format!(" {u}"));
+                let val = idx.map_or("---".to_string(), |i| {
+                    format!("{}{unit}", fmt_g(d.cols[col][i], 4))
+                });
                 let delta = match (cursor2, idx) {
                     (Some(c2), Some(i)) => d
                         .find_nearest(c2)

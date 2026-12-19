@@ -504,6 +504,7 @@ impl App {
         let mut new_pick = pick;
         let (mut drag, mut remove) = (None, None);
         let (mut add_new, mut select, mut rename) = (None, None, None);
+        let mut set_unit = None;
         let selected = self.selected_graphs();
         // 名前を変えられるのは、足した演算列だけ（元の列は読み込み直すとファイルの名前に戻るため）
         let sources = &self.sources;
@@ -630,6 +631,17 @@ impl App {
                                 rename = Some(key);
                                 ui.close();
                             }
+                            if ui
+                                .button(tr!("単位を付ける…", "Set Unit..."))
+                                .on_hover_text(tr!(
+                                    "凡例・軸・吹き出し・範囲の統計に出す単位（V、℃ など）",
+                                    "Unit shown in the legend, axis, tooltip and statistics (V, °C, ...)"
+                                ))
+                                .clicked()
+                            {
+                                set_unit = Some(key);
+                                ui.close();
+                            }
                             if !r.shown.is_empty() {
                                 ui.separator();
                             }
@@ -661,7 +673,10 @@ impl App {
             self.add_new_graph(src, col);
         }
         if let Some((src, col)) = rename {
-            self.open_rename(src, col);
+            self.open_rename(src, col, false);
+        }
+        if let Some((src, col)) = set_unit {
+            self.open_rename(src, col, true);
         }
         // 表示中のグラフを選ぶ（重ねた線は重ね先の枠を選ぶ）
         if let Some(list) = select {

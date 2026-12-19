@@ -30,6 +30,10 @@ pub fn t_rename() -> &'static str {
     tr!("列の名前を変える", "Rename Column")
 }
 
+pub fn t_unit() -> &'static str {
+    tr!("列の単位", "Column Unit")
+}
+
 pub fn t_events() -> &'static str {
     tr!("条件で探す", "Find Events")
 }
@@ -923,6 +927,9 @@ impl App {
 pub struct RenameDlg {
     src: usize,
     col: usize,
+    /// 真なら単位を付ける窓、偽なら名前を変える窓
+    pub unit: bool,
+    /// 入力（新しい名前か単位）
     name: String,
     /// 開いた最初の 1 回だけ入力欄に文字カーソルを置く
     focused: bool,
@@ -930,33 +937,46 @@ pub struct RenameDlg {
 }
 
 impl App {
-    pub(super) fn open_rename(&mut self, src: usize, col: usize) {
-        let Some(name) = self
-            .sources
-            .get(src)
-            .and_then(|s| s.data.as_ref())
-            .and_then(|d| d.names.get(col).cloned())
-        else {
+    /// 列の名前を変える窓（unit なら単位を付ける窓）を開く
+    pub(super) fn open_rename(&mut self, src: usize, col: usize, unit: bool) {
+        let Some(s) = self.sources.get(src) else {
             return;
+        };
+        let Some(name) = s.data.as_ref().and_then(|d| d.names.get(col).cloned()) else {
+            return;
+        };
+        let text = if unit {
+            s.unit(&name).unwrap_or_default().to_string()
+        } else {
+            name
         };
         self.modal = Some(Modal::Rename(RenameDlg {
             src,
             col,
-            name,
+            unit,
+            name: text,
             focused: false,
             message: None,
         }));
     }
 
     pub(super) fn rename_ui(&mut self, ctx: &egui::Context, s: &mut RenameDlg) -> bool {
-        dialog(ctx, "rename", t_rename(), (460.0, 115.0), |ui| {
+        let title = if s.unit { t_unit() } else { t_rename() };
+        dialog(ctx, "rename", title, (460.0, 115.0), |ui| {
             let old = self
                 .sources
                 .get(s.src)
                 .and_then(|x| x.data.as_ref())
                 .and_then(|d| d.names.get(s.col).cloned())
                 .unwrap_or_default();
-            ui.label(tr!(format!("今の名前：{old}"), format!("Current: {old}")));
+            if s.unit {
+                ui.label(tr!(
+                    format!("{old} の単位（例：V、℃、m/s。空にすると外す）"),
+                    format!("Unit of {old} (e.g. V, °C, m/s; empty to remove)")
+                ));
+            } else {
+                ui.label(tr!(format!("今の名前：{old}"), format!("Current: {old}")));
+            }
             let edit = ui.add(TextEdit::singleline(&mut s.name).desired_width(420.0));
             if !s.focused {
                 edit.request_focus();
@@ -969,8 +989,13 @@ impl App {
             let mut keep = true;
             ui.horizontal(|ui| {
                 let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if ui.button(tr!("変える", "Rename")).clicked() || enter {
-                    match self.rename_derived(s.src, s.col, &s.name) {
+                if ui.button(tr!("変える", "Apply")).clicked() || enter {
+                    let done = if s.unit {
+                        self.set_unit(s.src, s.col, &s.name)
+                    } else {
+                        self.rename_derived(s.src, s.col, &s.name)
+                    };
+                    match done {
                         Ok(()) => keep = false,
                         Err(e) => s.message = Some(e),
                     }

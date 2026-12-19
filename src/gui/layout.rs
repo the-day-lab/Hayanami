@@ -43,6 +43,8 @@ pub struct Layout {
     pub graphs: Vec<LayoutGraph>,
     /// 演算列（ファイル名, 列名, 式）
     pub derived: Vec<(String, String, String)>,
+    /// 列の単位（ファイル名, 列名, 単位）
+    pub units: Vec<(String, String, String)>,
     pub marks: Vec<Mark>,
 }
 
@@ -115,6 +117,12 @@ impl Layout {
             out.push(format!("name={}", one_line(name)));
             out.push(format!("formula={}", one_line(formula)));
         }
+        for (file, name, unit) in &self.units {
+            out.push("[unit]".into());
+            out.push(format!("file={}", one_line(file)));
+            out.push(format!("name={}", one_line(name)));
+            out.push(format!("unit={}", one_line(unit)));
+        }
         for m in &self.marks {
             out.push(format!("mark={} {}", m.ts, one_line(&m.memo)));
         }
@@ -133,16 +141,21 @@ impl Layout {
             diff_b: 1,
             ..Layout::default()
         };
-        // [derived] の節を読んでいる間は真
-        let mut in_derived = false;
+        // [derived]・[unit] の節を読んでいる間は真
+        let (mut in_derived, mut in_unit) = (false, false);
         for line in lines {
             if line == "[derived]" {
-                in_derived = true;
+                (in_derived, in_unit) = (true, false);
                 out.derived.push(Default::default());
                 continue;
             }
+            if line == "[unit]" {
+                (in_derived, in_unit) = (false, true);
+                out.units.push(Default::default());
+                continue;
+            }
             if line == "[graph]" {
-                in_derived = false;
+                (in_derived, in_unit) = (false, false);
                 if out.graphs.len() < MAX_GRAPHS {
                     out.graphs.push(LayoutGraph::default());
                 }
@@ -161,6 +174,17 @@ impl Layout {
             }
             let number = || value.parse::<usize>().ok();
             let on = value == "1";
+            if in_unit {
+                if let Some((file, name, unit)) = out.units.last_mut() {
+                    match key {
+                        "file" => *file = value.into(),
+                        "name" => *name = value.into(),
+                        "unit" => *unit = value.into(),
+                        _ => {}
+                    }
+                }
+                continue;
+            }
             if in_derived {
                 if let Some((file, name, formula)) = out.derived.last_mut() {
                     match key {
@@ -292,6 +316,7 @@ mod tests {
                 x_column: Some("time [s]".into()),
             }],
             derived: vec![("x.csv".into(), "p".into(), "[v]*2".into())],
+            units: vec![("x.csv".into(), "p".into(), "mV".into())],
             marks: vec![Mark {
                 ts: 1234.5,
                 memo: "開始 = ここ".into(),
@@ -302,6 +327,7 @@ mod tests {
         let back = Layout::parse(&text).unwrap();
         assert_eq!(back.to_text(), text);
         assert_eq!(back.graphs[0].column.as_deref(), Some("temp [C] "));
+        assert_eq!(back.units, layout.units);
         assert!(Layout::parse("DateTime,a\n").is_none());
     }
 

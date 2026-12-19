@@ -157,6 +157,7 @@ impl Modal {
             Modal::Range(_) => vec![super::tools::t_range()],
             Modal::Derived(_) => vec![super::tools::t_derived()],
             Modal::Marks => vec![super::tools::t_marks()],
+            Modal::Rename(s) if s.unit => vec![super::tools::t_unit()],
             Modal::Rename(_) => vec![super::tools::t_rename()],
         }
     }

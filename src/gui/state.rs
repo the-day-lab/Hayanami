@@ -77,6 +77,8 @@ pub struct Source {
     pub derived: Vec<(String, String)>,
     /// 読み込みを始めた時点のファイルの大きさと更新日時（追記の自動追従に使う）
     pub stamp: Vec<FileStamp>,
+    /// 列の単位（列名, 単位）。列名で持つので、読み込み直しや並べ替えでも外れない
+    pub units: Vec<(String, String)>,
     /// 値や時刻が変わるたびに増やす版（時間ずらし・読み込み直し。近似線が古いデータのものか見分ける）
     pub rev: u64,
 }
@@ -276,6 +278,33 @@ pub struct GraphState {
     pub waiting: Option<WaitingLine>,
     /// 近似線（線を置き換えたら描かない。レイアウトには保存しない）
     pub trend: Option<Trend>,
+}
+
+impl Source {
+    /// 列 name の単位（付けていなければ None）
+    pub fn unit(&self, name: &str) -> Option<&str> {
+        self.units
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, u)| u.as_str())
+    }
+
+    /// 列 name の単位を unit にする（空なら外す）
+    pub fn set_unit(&mut self, name: &str, unit: &str) {
+        let unit = unit.trim();
+        self.units.retain(|(n, _)| n != name);
+        if !unit.is_empty() {
+            self.units.push((name.to_string(), unit.to_string()));
+        }
+    }
+}
+
+/// 名前に単位を「名前 [単位]」の形で添える
+pub fn with_unit(name: &str, unit: Option<&str>) -> String {
+    match unit {
+        Some(u) => format!("{name} [{u}]"),
+        None => name.to_string(),
+    }
 }
 
 impl GraphState {
