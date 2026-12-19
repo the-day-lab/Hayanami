@@ -1042,6 +1042,48 @@ impl App {
         Ok(added)
     }
 
+    /// ソース idx の演算列 col の名前を new にする。同じソースのほかの演算列の式の [古い名前] も書き換える
+    pub fn rename_derived(&mut self, idx: usize, col: usize, new: &str) -> Result<(), String> {
+        let new = new.trim();
+        let (Some(src), Some(d)) = (
+            self.sources.get(idx),
+            self.sources.get(idx).and_then(|s| s.data.as_ref()),
+        ) else {
+            return Err(tr!("データがありません。", "There is no data.").into());
+        };
+        let Some(old) = d.names.get(col).cloned() else {
+            return Err(tr!("列がありません。", "There is no such column.").into());
+        };
+        if new == old {
+            return Ok(());
+        }
+        if new.is_empty() {
+            return Err(tr!("名前を入れてください。", "Enter a name.").into());
+        }
+        if d.names.iter().any(|n| n == new) {
+            return Err(tr!(
+                format!("「{new}」はもうあります。別の名前にしてください。"),
+                format!("\"{new}\" already exists. Choose another name.")
+            ));
+        }
+        let Some(pos) = src.derived.iter().position(|(n, _)| *n == old) else {
+            return Err(tr!(
+                "名前を変えられるのは、足した演算列だけです。",
+                "Only added calculated columns can be renamed."
+            )
+            .into());
+        };
+        let new = new.to_string();
+        self.modify_data(idx, |d| d.names[col] = new.clone());
+        let (from, to) = (format!("[{old}]"), format!("[{new}]"));
+        let derived = &mut self.sources[idx].derived;
+        derived[pos].0 = new;
+        for (_, formula) in derived.iter_mut() {
+            *formula = formula.replace(&from, &to);
+        }
+        Ok(())
+    }
+
     /// 「データクリア」
     pub fn clear_data(&mut self) {
         if self.sources.is_empty() {

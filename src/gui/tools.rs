@@ -26,6 +26,10 @@ pub fn t_marks() -> &'static str {
     tr!("目印の一覧", "Marks")
 }
 
+pub fn t_rename() -> &'static str {
+    tr!("列の名前を変える", "Rename Column")
+}
+
 pub fn t_events() -> &'static str {
     tr!("条件で探す", "Find Events")
 }
@@ -897,6 +901,71 @@ impl App {
             let half = (b - a) / 2.0;
             self.graphs[gi].set_view(ts - half, ts + half);
         }
+    }
+}
+
+/// 演算列の名前を変える窓の入力
+pub struct RenameDlg {
+    src: usize,
+    col: usize,
+    name: String,
+    /// 開いた最初の 1 回だけ入力欄に文字カーソルを置く
+    focused: bool,
+    message: Option<String>,
+}
+
+impl App {
+    pub(super) fn open_rename(&mut self, src: usize, col: usize) {
+        let Some(name) = self
+            .sources
+            .get(src)
+            .and_then(|s| s.data.as_ref())
+            .and_then(|d| d.names.get(col).cloned())
+        else {
+            return;
+        };
+        self.modal = Some(Modal::Rename(RenameDlg {
+            src,
+            col,
+            name,
+            focused: false,
+            message: None,
+        }));
+    }
+
+    pub(super) fn rename_ui(&mut self, ctx: &egui::Context, s: &mut RenameDlg) -> bool {
+        dialog(ctx, "rename", t_rename(), (460.0, 115.0), |ui| {
+            let old = self
+                .sources
+                .get(s.src)
+                .and_then(|x| x.data.as_ref())
+                .and_then(|d| d.names.get(s.col).cloned())
+                .unwrap_or_default();
+            ui.label(tr!(format!("今の名前：{old}"), format!("Current: {old}")));
+            let edit = ui.add(TextEdit::singleline(&mut s.name).desired_width(420.0));
+            if !s.focused {
+                edit.request_focus();
+                s.focused = true;
+            }
+            if let Some(m) = &s.message {
+                ui.colored_label(theme::threshold(), m);
+            }
+            ui.add_space(6.0);
+            let mut keep = true;
+            ui.horizontal(|ui| {
+                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button(tr!("変える", "Rename")).clicked() || enter {
+                    match self.rename_derived(s.src, s.col, &s.name) {
+                        Ok(()) => keep = false,
+                        Err(e) => s.message = Some(e),
+                    }
+                }
+                if ui.button(tr!("やめる", "Cancel")).clicked() {
+                    keep = false;
+                }
+            });
+            keep
+        })
     }
 }
 

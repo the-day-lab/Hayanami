@@ -53,6 +53,8 @@ const USAGE_JA: &str = concat!(
     "・行を右クリックすると、次の操作が選べます。\n",
     "　－ 新しいグラフに置く／選んでいるグラフに置く\n",
     "　－ 表示中のグラフを選ぶ：その列を描いているグラフをまとめて選びます。\n",
+    "　－ 名前を変える：足した演算列（近似線の列も）の名前を変えます。その列を使う\n",
+    "　　 ほかの演算列の式も、新しい名前に書き換わります。元のファイルの列は変えられません。\n",
     "　－ グラフN から外す\n",
     "・右上の「◀」で列一覧を畳むと、「▶」と縦書きの「列一覧」だけの細い帯になります\n",
     "  （メニュー「表示 → 列一覧を閉じる／開く」でも同じ）。\n",
@@ -488,7 +490,9 @@ const USAGE_EN: &str = r#"
   * At the left or right edge of a column (blue band): makes a new column there.
   Esc cancels the drag.
 - Right-click a row for "Put on a new graph", "Put on the selected graph",
-  "Select the graphs showing it" and "Remove from Graph N".
+  "Select the graphs showing it", "Rename..." and "Remove from Graph N".
+  Rename works on added calculated columns (trend columns too); formulas of other
+  calculated columns that use it are updated. Columns from the file cannot be renamed.
 - The arrow at the top right folds the column list into a narrow strip with an arrow and
   the word "Columns" (also "View > Close / Open column list").
 

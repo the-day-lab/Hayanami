@@ -503,8 +503,14 @@ impl App {
         let pick = self.list_pick;
         let mut new_pick = pick;
         let (mut drag, mut remove) = (None, None);
-        let (mut add_new, mut select) = (None, None);
+        let (mut add_new, mut select, mut rename) = (None, None, None);
         let selected = self.selected_graphs();
+        // 名前を変えられるのは、足した演算列だけ（元の列は読み込み直すとファイルの名前に戻るため）
+        let derived: Vec<Vec<String>> = self
+            .sources
+            .iter()
+            .map(|s| s.derived.iter().map(|(n, _)| n.clone()).collect())
+            .collect();
         ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -611,6 +617,21 @@ impl App {
                                 select = Some(r.shown.clone());
                                 ui.close();
                             }
+                            let is_derived = derived.get(r.src).is_some_and(|d| d.contains(&name));
+                            if ui
+                                .add_enabled(
+                                    is_derived,
+                                    egui::Button::new(tr!("名前を変える…", "Rename...")),
+                                )
+                                .on_disabled_hover_text(tr!(
+                                    "名前を変えられるのは、足した演算列（近似線の列も）だけ",
+                                    "Only added calculated columns (including trend columns) can be renamed"
+                                ))
+                                .clicked()
+                            {
+                                rename = Some(key);
+                                ui.close();
+                            }
                             if !r.shown.is_empty() {
                                 ui.separator();
                             }
@@ -640,6 +661,9 @@ impl App {
         }
         if let Some((src, col)) = add_new {
             self.add_new_graph(src, col);
+        }
+        if let Some((src, col)) = rename {
+            self.open_rename(src, col);
         }
         // 表示中のグラフを選ぶ（重ねた線は重ね先の枠を選ぶ）
         if let Some(list) = select {
