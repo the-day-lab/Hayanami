@@ -2,7 +2,8 @@
 //!
 //! 列は `[列名]` で指定する。使えるのは数値、+ - * / ^、かっこ、
 //! 関数 abs・sqrt・log10・ln・exp・diff（1 秒あたりの変化量。行番号のデータは 1 行あたり）・
-//! integ（時間積分）・cumsum（累積和）・lpf（1 次ローパス）・min・max・clamp・
+//! integ（時間積分）・cumsum（累積和）・lpf・hpf・bpf（1 次のローパス・ハイパス・バンドパス）・
+//! movrms（移動実効値）・min・max・clamp・
 //! fit（多項式の近似）・fitexp・fitlog・fitpow（指数・対数・累乗の近似）。
 //! 比較 > < >= <= == !=（成り立てば 1、成り立たなければ 0）・and（&&）・or（||）・not・
 //! if(条件, 成り立つとき, 成り立たないとき)
@@ -316,22 +317,32 @@ impl<'a> Parser<'a> {
                 x.zip(lo, |a, b| nan_or(a, b, f64::max))
                     .zip(last, |a, b| nan_or(a, b, f64::min))
             }
-            "lpf" => {
-                let Value::Constant(fc) = last else {
+            "lpf" | "hpf" => {
+                let fc = positive(name, 2, last)?;
+                let x = args.pop().unwrap_or(Value::Constant(f64::NAN));
+                if name == "lpf" {
+                    self.lpf(x, fc)
+                } else {
+                    self.hpf(x, fc)
+                }
+            }
+            "bpf" => {
+                let hi = positive(name, 3, last)?;
+                let lo = positive(name, 2, args.pop().unwrap_or(Value::Constant(f64::NAN)))?;
+                if lo >= hi {
                     return Err(tr!(
-                        "lpf の 2 つ目（遮断周波数 Hz）は数値で書きます。",
-                        "The second value of lpf (cutoff in Hz) must be a number."
-                    )
-                    .into());
-                };
-                if !(fc > 0.0 && fc.is_finite()) {
-                    return Err(tr!(
-                        "lpf の遮断周波数は 0 より大きい数にします。",
-                        "The cutoff of lpf must be greater than 0."
+                        "bpf は bpf(x, 低い方の Hz, 高い方の Hz) と書きます（低い方 < 高い方）。",
+                        "Write bpf as bpf(x, low Hz, high Hz) with low < high."
                     )
                     .into());
                 }
-                self.lpf(args.pop().unwrap_or(Value::Constant(f64::NAN)), fc)
+                let x = args.pop().unwrap_or(Value::Constant(f64::NAN));
+                let band = self.hpf(x, lo);
+                self.lpf(band, hi)
+            }
+            "movrms" => {
+                let w = positive(name, 2, last)?;
+                self.movrms(args.pop().unwrap_or(Value::Constant(f64::NAN)), w)
             }
             _ => last,
         })
@@ -555,6 +566,44 @@ impl<'a> Parser<'a> {
         )
     }
 
+    /// 1 次のハイパス（元の値からローパスを引く）。最初の値のある行は 0
+    fn hpf(&self, v: Value, fc: f64) -> Value {
+        let rows = v.into_rows(self.data.count());
+        let Value::Rows(low) = self.lpf(Value::Rows(rows.clone()), fc) else {
+            unreachable!()
+        };
+        Value::Rows(rows.iter().zip(&low).map(|(x, l)| x - l).collect())
+    }
+
+    /// 直前 w 秒（その行を含む。行番号のデータは行）の実効値。値のない行は値なしにし、窓の計算にも入れない
+    fn movrms(&self, v: Value, w: f64) -> Value {
+        let rows = v.into_rows(self.data.count());
+        let ts = &self.data.ts;
+        let width = w * 1000.0;
+        let (mut start, mut sum, mut n) = (0usize, 0.0, 0usize);
+        let mut out = Vec::with_capacity(rows.len());
+        for (i, (&x, &t)) in rows.iter().zip(ts).enumerate() {
+            if x.is_finite() {
+                sum += x * x;
+                n += 1;
+            }
+            // 窓から外れた古い行を引く
+            while start < i && ts[start] <= t - width {
+                if rows[start].is_finite() {
+                    sum -= rows[start] * rows[start];
+                    n -= 1;
+                }
+                start += 1;
+            }
+            out.push(if x.is_finite() && n > 0 {
+                (sum.max(0.0) / n as f64).sqrt()
+            } else {
+                f64::NAN
+            });
+        }
+        Value::Rows(out)
+    }
+
     /// 前の値がある行との変化量を、時間（秒）で割る。行番号のデータは 1 行が 1 秒ぶんなので行あたりになる
     fn diff(&self, v: Value) -> Value {
         let v = v.into_rows(self.data.count());
@@ -581,10 +630,21 @@ fn arity(name: &str) -> Option<usize> {
     Some(match name {
         "abs" | "sqrt" | "log10" | "ln" | "exp" | "diff" | "integ" | "cumsum" | "not"
         | "fitexp" | "fitlog" | "fitpow" => 1,
-        "min" | "max" | "lpf" | "fit" => 2,
-        "clamp" | "if" => 3,
+        "min" | "max" | "lpf" | "hpf" | "movrms" | "fit" => 2,
+        "clamp" | "if" | "bpf" => 3,
         _ => return None,
     })
+}
+
+/// 関数 name の at 番目の値が、0 より大きい数値の定数ならその値
+fn positive(name: &str, at: usize, v: Value) -> Result<f64, String> {
+    match v {
+        Value::Constant(x) if x > 0.0 && x.is_finite() => Ok(x),
+        _ => Err(tr!(
+            format!("{name} の {at} つ目は 0 より大きい数値で書きます。"),
+            format!("The value #{at} of {name} must be a number greater than 0.")
+        )),
+    }
 }
 
 /// and・or の値（0 でなければ真）。どちらかが値なしなら値なし
@@ -782,6 +842,25 @@ mod tests {
         // 遮断周波数がとても高ければ、ほぼ元の値
         let y = eval("lpf([v], 1e6)");
         assert!((y[2] - 4.0).abs() < 1e-3);
+        // ハイパス = 元の値 − ローパス（最初は 0）
+        let (h, l) = (eval("hpf([v], 0.5)"), eval("lpf([v], 0.5)"));
+        assert_eq!(h[0], 0.0);
+        for ((h, l), x) in h.iter().zip(&l).zip([1.0, 2.0, 4.0]) {
+            assert!((h + l - x).abs() < 1e-12);
+        }
+        assert_eq!(eval("bpf([v], 0.1, 10)")[0], 0.0);
+    }
+
+    #[test]
+    fn moving_rms() {
+        // 0.5 秒ごとに 1, 2, 4。窓 0.6 秒なら自分と 1 つ前、窓 0.1 秒なら自分だけ
+        let r = eval("movrms([v], 0.6)");
+        assert_eq!(r[0], 1.0);
+        assert!((r[1] - (2.5f64).sqrt()).abs() < 1e-12);
+        assert!((r[2] - (10.0f64).sqrt()).abs() < 1e-12);
+        assert_eq!(eval("movrms([v], 0.1)"), [1.0, 2.0, 4.0]);
+        // 値のない行は値なし
+        assert!(eval("movrms([temp [C]], 10)")[2].is_nan());
     }
 
     #[test]
@@ -799,6 +878,10 @@ mod tests {
             "abs(1, 2)",
             "lpf([v], [v])",
             "lpf([v], 0)",
+            "hpf([v], -1)",
+            "bpf([v], 10, 1)",
+            "bpf([v], 1)",
+            "movrms([v], 0)",
             "clamp(1, 2",
             "2^",
         ] {

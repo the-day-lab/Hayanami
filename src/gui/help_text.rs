@@ -308,7 +308,8 @@ const USAGE_JA: &str = concat!(
     "  形がいちばん重なるずれ（相互相関）を求めて欄に入れます。相関が 1 に近いほど確かです。\n",
     "・「操作 → 演算列の追加」で、列を計算して新しい列を作ります。列は [列名] で指定します。\n",
     "  + - * / ^ ( ) と abs sqrt log10 ln exp diff（1 秒あたりの変化量）integ（時間で積分）\n",
-    "  cumsum（上の行からの合計）lpf（x, 遮断周波数 Hz のローパス）min max（2 つの値）\n",
+    "  cumsum（上の行からの合計）lpf・hpf（x, 遮断周波数 Hz の 1 次ローパス・ハイパス）\n",
+    "  bpf（x, 低い方の Hz, 高い方の Hz のバンドパス）movrms（x, 秒：直前の幅の実効値）min max（2 つの値）\n",
     "  clamp（x, 下限, 上限）fit（x, 次数 1〜6 の多項式で近似）fitexp fitlog fitpow（指数・対数・\n",
     "  累乗で近似。x は最初の行からの経過秒。後ろに「始まり, 終わり」の秒を足すと、その区間だけで\n",
     "  近似し、外の行は値なし。例: fit([温度], 2, 60, 300)）が使えます。\n",
@@ -709,7 +710,9 @@ const USAGE_EN: &str = r#"
   fills in the offset where the shapes match best (cross-correlation; nearer 1 is surer).
 - "Actions > Add Calculated Column" makes a new column from a formula. Write columns as [name].
   + - * / ^ ( ) and abs sqrt log10 ln exp diff (change per second), integ (integral over
-  time), cumsum (running sum), lpf (x, cutoff in Hz: low-pass), min max (two values) and
+  time), cumsum (running sum), lpf and hpf (x, cutoff in Hz: first-order low-pass and
+  high-pass), bpf (x, low Hz, high Hz: band-pass), movrms (x, seconds: RMS over the last
+  seconds), min max (two values) and
   clamp (x, low, high), fit (x, degree 1-6: polynomial fit) and fitexp fitlog fitpow
   (exponential, log and power fits; x is seconds from the first row; add "start, end" in
   seconds to fit only that stretch, e.g. fit([temp], 2, 60, 300)) are available.

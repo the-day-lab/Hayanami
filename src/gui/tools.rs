@@ -766,7 +766,7 @@ fn formula_guide(ui: &mut Ui) {
         ),
         ("and  or  not(x)", tr!("かつ・または・否定", "and, or, not")),
     ];
-    let funcs: [(&str, &str); 11] = [
+    let funcs: [(&str, &str); 13] = [
         ("abs  sqrt", tr!("絶対値・平方根", "absolute, square root")),
         ("log10  ln  exp", tr!("対数・e の x 乗", "logs, e to the x")),
         ("diff(x)", tr!("1 秒あたりの変化量", "change per second")),
@@ -776,8 +776,19 @@ fn formula_guide(ui: &mut Ui) {
         ),
         ("cumsum(x)", tr!("上の行からの合計", "running sum")),
         (
-            "lpf(x, Hz)",
-            tr!("ローパス（遮断周波数）", "low-pass (cutoff)"),
+            "lpf/hpf(x, Hz)",
+            tr!(
+                "ローパス・ハイパス（遮断周波数）",
+                "low-pass, high-pass (cutoff)"
+            ),
+        ),
+        (
+            "bpf(x, lo, hi)",
+            tr!("バンドパス（lo〜hi Hz を通す）", "band-pass (lo-hi Hz)"),
+        ),
+        (
+            "movrms(x, s)",
+            tr!("直前 s 秒の実効値", "RMS of the last s seconds"),
         ),
         (
             "min/max(a, b)",
