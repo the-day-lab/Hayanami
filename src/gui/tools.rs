@@ -677,7 +677,7 @@ impl Modal {
 
 impl App {
     pub(super) fn derived_ui(&mut self, ctx: &egui::Context, s: &mut DerivedDlg) -> bool {
-        dialog(ctx, "derived_column", t_derived(), (560.0, 430.0), |ui| {
+        dialog(ctx, "derived_column", t_derived(), (560.0, 500.0), |ui| {
             s.source = s.source.min(self.sources.len().saturating_sub(1));
             let data = self.sources.get(s.source).and_then(|x| x.data.clone());
             egui::Grid::new("derived_rows")
