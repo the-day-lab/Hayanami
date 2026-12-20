@@ -980,19 +980,15 @@ impl App {
         let Some(name) = s.data.as_ref().and_then(|d| d.names.get(col).cloned()) else {
             return;
         };
-        let text = if unit {
-            s.unit(&name).unwrap_or_default().to_string()
-        } else {
-            name.clone()
-        };
-        let choices = if unit {
+        let (text, choices) = if unit {
             let used = self
                 .sources
                 .iter()
                 .flat_map(|x| x.units.iter().map(|(_, u)| u.as_str()));
-            super::state::unit_choices(&name, used)
+            let text = s.unit(&name).unwrap_or_default().to_string();
+            (text, super::state::unit_choices(&name, used))
         } else {
-            Vec::new()
+            (name, Vec::new())
         };
         self.modal = Some(Modal::Rename(RenameDlg {
             src,
@@ -1239,7 +1235,8 @@ impl App {
                 .stroke(egui::Stroke::new(1.0, theme::separator()))
                 .inner_margin(egui::Margin::symmetric(6, 4))
                 .show(ui, |ui| {
-                    ScrollArea::vertical()
+                    // 長い区間や桁の多い値で行が窓より広くなっても、右端のボタンへ届くよう横にも動かせる
+                    ScrollArea::both()
                         .max_height(220.0)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {

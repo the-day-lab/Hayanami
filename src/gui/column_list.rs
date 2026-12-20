@@ -503,8 +503,8 @@ impl App {
         let pick = self.list_pick;
         let mut new_pick = pick;
         let (mut drag, mut remove) = (None, None);
+        // rename は（列, 単位の窓なら真）
         let (mut add_new, mut select, mut rename) = (None, None, None);
-        let mut set_unit = None;
         let selected = self.selected_graphs();
         // 名前を変えられるのは、足した演算列だけ（元の列は読み込み直すとファイルの名前に戻るため）
         let sources = &self.sources;
@@ -628,7 +628,7 @@ impl App {
                                 ))
                                 .clicked()
                             {
-                                rename = Some(key);
+                                rename = Some((key, false));
                                 ui.close();
                             }
                             if ui
@@ -639,7 +639,7 @@ impl App {
                                 ))
                                 .clicked()
                             {
-                                set_unit = Some(key);
+                                rename = Some((key, true));
                                 ui.close();
                             }
                             if !r.shown.is_empty() {
@@ -672,11 +672,8 @@ impl App {
         if let Some((src, col)) = add_new {
             self.add_new_graph(src, col);
         }
-        if let Some((src, col)) = rename {
-            self.open_rename(src, col, false);
-        }
-        if let Some((src, col)) = set_unit {
-            self.open_rename(src, col, true);
+        if let Some(((src, col), unit)) = rename {
+            self.open_rename(src, col, unit);
         }
         // 表示中のグラフを選ぶ（重ねた線は重ね先の枠を選ぶ）
         if let Some(list) = select {

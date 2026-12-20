@@ -959,6 +959,26 @@ impl App {
         self.subs.sources_changed();
     }
 
+    /// レイアウトから読んだ単位のうち、ソース idx のファイル名のものを付ける。
+    /// overwrite が偽なら、もう単位のある列は変えない
+    fn apply_waiting_units(&mut self, idx: usize, overwrite: bool) {
+        let Some(s) = self.sources.get_mut(idx) else {
+            return;
+        };
+        let Some(file) = s.data.as_ref().map(|d| d.display_name().to_string()) else {
+            return;
+        };
+        for (_, n, u) in self
+            .waiting_units
+            .iter()
+            .filter(|(f, _, _)| f.eq_ignore_ascii_case(&file))
+        {
+            if overwrite || s.unit(n).is_none() {
+                s.set_unit(n, u);
+            }
+        }
+    }
+
     /// 読み込んだソース idx へ、レイアウトの結び付け待ちの線をつなぐ（先に演算列を作る）
     fn bind_waiting(&mut self, idx: usize) {
         let Some(name) = self
@@ -970,16 +990,7 @@ impl App {
             return;
         };
         // レイアウトの単位を付ける（もう付けてある列は変えない）
-        let s = &mut self.sources[idx];
-        for (_, n, u) in self
-            .waiting_units
-            .iter()
-            .filter(|(file, _, _)| file.eq_ignore_ascii_case(&name))
-        {
-            if s.unit(n).is_none() {
-                s.set_unit(n, u);
-            }
-        }
+        self.apply_waiting_units(idx, false);
         let derived: Vec<(String, String)> = self
             .waiting_derived
             .iter()
@@ -1423,17 +1434,10 @@ impl App {
                 }
             }
         }
-        // 単位は、読み込み済みのデータに付け、あとから読み込むデータにも付ける
+        // 単位は、読み込み済みのデータに付け（レイアウトの単位で上書き）、あとから読み込むデータにも付ける
         self.waiting_units.clone_from(&layout.units);
-        for (file, name, unit) in &layout.units {
-            for s in &mut self.sources {
-                if s.data
-                    .as_ref()
-                    .is_some_and(|d| d.display_name().eq_ignore_ascii_case(file))
-                {
-                    s.set_unit(name, unit);
-                }
-            }
+        for i in 0..self.sources.len() {
+            self.apply_waiting_units(i, true);
         }
         self.shape_cache = None;
         if !layout.marks.is_empty() {

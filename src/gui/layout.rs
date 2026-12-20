@@ -141,21 +141,27 @@ impl Layout {
             diff_b: 1,
             ..Layout::default()
         };
-        // [derived]・[unit] の節を読んでいる間は真
-        let (mut in_derived, mut in_unit) = (false, false);
+        // いま読んでいる節（[derived]・[unit] は 3 つ組、それ以外はグラフか全体の設定）
+        #[derive(PartialEq)]
+        enum Section {
+            Other,
+            Derived,
+            Unit,
+        }
+        let mut section = Section::Other;
         for line in lines {
             if line == "[derived]" {
-                (in_derived, in_unit) = (true, false);
+                section = Section::Derived;
                 out.derived.push(Default::default());
                 continue;
             }
             if line == "[unit]" {
-                (in_derived, in_unit) = (false, true);
+                section = Section::Unit;
                 out.units.push(Default::default());
                 continue;
             }
             if line == "[graph]" {
-                (in_derived, in_unit) = (false, false);
+                section = Section::Other;
                 if out.graphs.len() < MAX_GRAPHS {
                     out.graphs.push(LayoutGraph::default());
                 }
@@ -174,23 +180,18 @@ impl Layout {
             }
             let number = || value.parse::<usize>().ok();
             let on = value == "1";
-            if in_unit {
-                if let Some((file, name, unit)) = out.units.last_mut() {
+            // [derived]・[unit] はどちらも（ファイル名, 列名, 値）の 3 つ組
+            let (triple, value_key) = match section {
+                Section::Derived => (out.derived.last_mut(), "formula"),
+                Section::Unit => (out.units.last_mut(), "unit"),
+                Section::Other => (None, ""),
+            };
+            if section != Section::Other {
+                if let Some((file, name, v)) = triple {
                     match key {
                         "file" => *file = value.into(),
                         "name" => *name = value.into(),
-                        "unit" => *unit = value.into(),
-                        _ => {}
-                    }
-                }
-                continue;
-            }
-            if in_derived {
-                if let Some((file, name, formula)) = out.derived.last_mut() {
-                    match key {
-                        "file" => *file = value.into(),
-                        "name" => *name = value.into(),
-                        "formula" => *formula = value.into(),
+                        k if k == value_key => *v = value.into(),
                         _ => {}
                     }
                 }

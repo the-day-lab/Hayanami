@@ -86,7 +86,7 @@ pub fn calculate_selection_stats(
 
     let mut raw_ts = Vec::new();
     let mut raw_values = Vec::new();
-    let mut sum_y = 0.0;
+    let (mut sum_y, mut sum_sq) = (0.0, 0.0);
     let (mut min_v, mut max_v) = (f64::MAX, -f64::MAX);
 
     // 選択した横幅に入りうる時刻の行だけを調べる（座標の切り捨てがあるので前後に 2px の余裕）
@@ -113,6 +113,7 @@ pub fn calculate_selection_stats(
         min_v = min_v.min(v);
         max_v = max_v.max(v);
         sum_y += v;
+        sum_sq += v * v;
     }
     let count = raw_values.len();
     let (&t0, &t_last) = (raw_ts.first()?, raw_ts.last()?);
@@ -120,7 +121,7 @@ pub fn calculate_selection_stats(
     let avg = sum_y / count as f64;
     let var: f64 = raw_values.iter().map(|v| (v - avg) * (v - avg)).sum();
     let std_dev = (var / count as f64).sqrt();
-    let rms = (raw_values.iter().map(|v| v * v).sum::<f64>() / count as f64).sqrt();
+    let rms = (sum_sq / count as f64).sqrt();
     let period = crossing_period(&raw_ts, &raw_values, avg, std_dev);
     // 中央値は並びを変えるので、複製で求める
     let median = median_in_place(&mut raw_values.clone());

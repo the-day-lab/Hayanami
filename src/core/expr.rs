@@ -67,27 +67,24 @@ impl<'a> Parser<'a> {
         &self.text[self.pos..]
     }
 
+    /// 空白を飛ばす
+    fn skip_space(&mut self) {
+        self.pos = self.text.len() - self.rest().trim_start().len();
+    }
+
     /// 空白を飛ばして、次の文字が c なら読み進める
     fn eat(&mut self, c: char) -> bool {
-        self.pos = self.text.len() - self.rest().trim_start().len();
-        let hit = self.rest().starts_with(c);
-        if hit {
-            self.pos += c.len_utf8();
-        }
-        hit
+        self.eat_str(c.encode_utf8(&mut [0; 4]))
     }
 
     /// 空白を飛ばして、次が語 word（後ろに英数字が続かない）なら読み進める
     fn eat_word(&mut self, word: &str) -> bool {
-        self.pos = self.text.len() - self.rest().trim_start().len();
-        let hit = self
+        self.skip_space();
+        let whole = self
             .rest()
             .strip_prefix(word)
             .is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'));
-        if hit {
-            self.pos += word.len();
-        }
-        hit
+        whole && self.eat_str(word)
     }
 
     /// 式全体（いちばん弱い結び付きの or から）
@@ -130,18 +127,12 @@ impl<'a> Parser<'a> {
             return Ok(v);
         };
         let w = self.sum()?;
-        Ok(v.zip(w, move |a, b| {
-            if a.is_nan() || b.is_nan() {
-                f64::NAN
-            } else {
-                f64::from(u8::from(op(a, b)))
-            }
-        }))
+        Ok(v.zip(w, move |a, b| nan_or(a, b, |a, b| truth(op(a, b)))))
     }
 
     /// 空白を飛ばして、次が文字列 t なら読み進める
     fn eat_str(&mut self, t: &str) -> bool {
-        self.pos = self.text.len() - self.rest().trim_start().len();
+        self.skip_space();
         let hit = self.rest().starts_with(t);
         if hit {
             self.pos += t.len();
@@ -274,14 +265,9 @@ impl<'a> Parser<'a> {
         if name.starts_with("fit") {
             return self.fit_call(name, args);
         }
-        let last = args.pop().unwrap_or(Value::Constant(f64::NAN));
-        let nan_or = |a: f64, b: f64, f: fn(f64, f64) -> f64| {
-            if a.is_nan() || b.is_nan() {
-                f64::NAN
-            } else {
-                f(a, b)
-            }
-        };
+        // 引数の数は arity で確かめてあるので、足りないことはない
+        let mut pop = || args.pop().unwrap_or(Value::Constant(f64::NAN));
+        let last = pop();
         Ok(match name {
             "abs" => last.map(f64::abs),
             "sqrt" => last.map(f64::sqrt),
@@ -291,35 +277,23 @@ impl<'a> Parser<'a> {
             "diff" => self.diff(last),
             "integ" => self.integ(last),
             "cumsum" => self.cumsum(last),
-            "not" => last.map(|a| {
-                if a.is_nan() {
-                    f64::NAN
-                } else {
-                    f64::from(u8::from(a == 0.0))
-                }
-            }),
+            "not" => last.map(|a| nan_or(a, a, |a, _| truth(a == 0.0))),
             "if" => {
-                let yes = args.pop().unwrap_or(Value::Constant(f64::NAN));
-                let cond = args.pop().unwrap_or(Value::Constant(f64::NAN));
+                let yes = pop();
+                let cond = pop();
                 self.choose(cond, yes, last)
             }
-            "min" => args
-                .pop()
-                .unwrap_or(Value::Constant(f64::NAN))
-                .zip(last, |a, b| nan_or(a, b, f64::min)),
-            "max" => args
-                .pop()
-                .unwrap_or(Value::Constant(f64::NAN))
-                .zip(last, |a, b| nan_or(a, b, f64::max)),
+            "min" => pop().zip(last, |a, b| nan_or(a, b, f64::min)),
+            "max" => pop().zip(last, |a, b| nan_or(a, b, f64::max)),
             "clamp" => {
-                let lo = args.pop().unwrap_or(Value::Constant(f64::NAN));
-                let x = args.pop().unwrap_or(Value::Constant(f64::NAN));
+                let lo = pop();
+                let x = pop();
                 x.zip(lo, |a, b| nan_or(a, b, f64::max))
                     .zip(last, |a, b| nan_or(a, b, f64::min))
             }
             "lpf" | "hpf" => {
                 let fc = positive(name, 2, last)?;
-                let x = args.pop().unwrap_or(Value::Constant(f64::NAN));
+                let x = pop();
                 if name == "lpf" {
                     self.lpf(x, fc)
                 } else {
@@ -328,7 +302,7 @@ impl<'a> Parser<'a> {
             }
             "bpf" => {
                 let hi = positive(name, 3, last)?;
-                let lo = positive(name, 2, args.pop().unwrap_or(Value::Constant(f64::NAN)))?;
+                let lo = positive(name, 2, pop())?;
                 if lo >= hi {
                     return Err(tr!(
                         "bpf は bpf(x, 低い方の Hz, 高い方の Hz) と書きます（低い方 < 高い方）。",
@@ -336,13 +310,13 @@ impl<'a> Parser<'a> {
                     )
                     .into());
                 }
-                let x = args.pop().unwrap_or(Value::Constant(f64::NAN));
+                let x = pop();
                 let band = self.hpf(x, lo);
                 self.lpf(band, hi)
             }
             "movrms" => {
                 let w = positive(name, 2, last)?;
-                self.movrms(args.pop().unwrap_or(Value::Constant(f64::NAN)), w)
+                self.movrms(pop(), w)
             }
             _ => last,
         })
@@ -542,37 +516,40 @@ impl<'a> Parser<'a> {
 
     /// 1 次のローパス（遮断周波数 fc Hz。間隔は時刻から取る。行番号のデータは 1 行 1 秒）
     fn lpf(&self, v: Value, fc: f64) -> Value {
+        Value::Rows(self.lpf_rows(&v.into_rows(self.data.count()), fc))
+    }
+
+    /// lpf の本体（行の値を受け取って、ローパスをかけた行の値を返す）
+    fn lpf_rows(&self, rows: &[f64], fc: f64) -> Vec<f64> {
         let rc = 1.0 / (2.0 * std::f64::consts::PI * fc);
-        let rows = v.into_rows(self.data.count());
         let mut state: Option<(f64, f64)> = None;
-        Value::Rows(
-            rows.iter()
-                .zip(&self.data.ts)
-                .map(|(&x, &t)| {
-                    if !x.is_finite() {
-                        return f64::NAN;
+        rows.iter()
+            .zip(&self.data.ts)
+            .map(|(&x, &t)| {
+                if !x.is_finite() {
+                    return f64::NAN;
+                }
+                let y = match state {
+                    Some((y, pt)) => {
+                        let dt = ((t - pt) / 1000.0).max(0.0);
+                        y + dt / (rc + dt) * (x - y)
                     }
-                    let y = match state {
-                        Some((y, pt)) => {
-                            let dt = ((t - pt) / 1000.0).max(0.0);
-                            y + dt / (rc + dt) * (x - y)
-                        }
-                        None => x,
-                    };
-                    state = Some((y, t));
-                    y
-                })
-                .collect(),
-        )
+                    None => x,
+                };
+                state = Some((y, t));
+                y
+            })
+            .collect()
     }
 
     /// 1 次のハイパス（元の値からローパスを引く）。最初の値のある行は 0
     fn hpf(&self, v: Value, fc: f64) -> Value {
-        let rows = v.into_rows(self.data.count());
-        let Value::Rows(low) = self.lpf(Value::Rows(rows.clone()), fc) else {
-            unreachable!()
-        };
-        Value::Rows(rows.iter().zip(&low).map(|(x, l)| x - l).collect())
+        let mut rows = v.into_rows(self.data.count());
+        let low = self.lpf_rows(&rows, fc);
+        for (x, l) in rows.iter_mut().zip(&low) {
+            *x -= l;
+        }
+        Value::Rows(rows)
     }
 
     /// 直前 w 秒（その行を含む。行番号のデータは行）の実効値。値のない行は値なしにし、窓の計算にも入れない
@@ -649,11 +626,21 @@ fn positive(name: &str, at: usize, v: Value) -> Result<f64, String> {
 
 /// and・or の値（0 でなければ真）。どちらかが値なしなら値なし
 fn logic(a: f64, b: f64, f: fn(bool, bool) -> bool) -> f64 {
+    nan_or(a, b, |a, b| truth(f(a != 0.0, b != 0.0)))
+}
+
+/// どちらかが値なし（NaN）なら値なし、そうでなければ f の値
+fn nan_or(a: f64, b: f64, f: impl Fn(f64, f64) -> f64) -> f64 {
     if a.is_nan() || b.is_nan() {
         f64::NAN
     } else {
-        f64::from(u8::from(f(a != 0.0, b != 0.0)))
+        f(a, b)
     }
+}
+
+/// 真偽を 1・0 にする
+fn truth(b: bool) -> f64 {
+    f64::from(u8::from(b))
 }
 
 /// `[` のすぐ後ろの文字列 rest が、どの列名と `]` で始まるか（名前に `]` を含む列もあるので、いちばん長い名前）
