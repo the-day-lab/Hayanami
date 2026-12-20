@@ -66,7 +66,7 @@ pub(super) fn dialog(
                     }
                 });
                 // 高さは中身に合わせる（size の高さは開いた瞬間の目安）
-                super::dialogs::fit_height(ui, 10.0);
+                super::dialogs::fit_height(ui, size.0, 10.0);
             });
     });
     open
@@ -94,7 +94,10 @@ pub(super) fn result_label(ui: &mut Ui, msg: &Option<(bool, String)>, ok_color: 
     }
 }
 
-/// データと列を選ぶ 2 つの欄（横に並べる）
+/// 時間ずらしの窓で、見出しの列の幅（どの節でも入力欄の左端をそろえる）
+const SHIFT_LABEL_W: f32 = 84.0;
+
+/// データと列を選ぶ 2 つの欄（横に並べる。残りの幅いっぱい）
 fn column_picker(ui: &mut Ui, id: &str, sources: &[Source], pick: &mut (usize, usize)) {
     pick.0 = pick.0.min(sources.len().saturating_sub(1));
     let names: &[String] = sources
@@ -102,9 +105,13 @@ fn column_picker(ui: &mut Ui, id: &str, sources: &[Source], pick: &mut (usize, u
         .and_then(|s| s.data.as_ref())
         .map_or(&[], |d| &d.names);
     pick.1 = pick.1.min(names.len().saturating_sub(1));
+    // 2 つの欄で残りの幅を分ける（データ 55%・列 45%）
+    let gap = ui.spacing().item_spacing.x;
+    let src_w = ((ui.available_width() - gap) * 0.55).floor();
+    let col_w = ui.available_width() - gap - src_w;
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt(format!("{id}_src"))
-            .width(190.0)
+            .width(src_w)
             .truncate()
             .selected_text(source_label(sources, pick.0))
             .show_ui(ui, |ui| {
@@ -113,7 +120,7 @@ fn column_picker(ui: &mut Ui, id: &str, sources: &[Source], pick: &mut (usize, u
                 }
             });
         egui::ComboBox::from_id_salt(format!("{id}_col"))
-            .width(150.0)
+            .width(col_w)
             .truncate()
             .selected_text(names.get(pick.1).map_or("", String::as_str))
             .show_ui(ui, |ui| {
@@ -180,7 +187,7 @@ fn zone_label(minutes: i32) -> String {
 
 fn zone_combo(ui: &mut Ui, id: &str, value: &mut i32) {
     egui::ComboBox::from_id_salt(id)
-        .width(300.0)
+        .width(ui.available_width())
         .height(280.0)
         .selected_text(zone_label(*value))
         .show_ui(ui, |ui| {
@@ -222,17 +229,27 @@ impl App {
                 "Offset (seconds, + moves later; rows for row-number data)"
             ));
             ScrollArea::vertical().max_height(150.0).show(ui, |ui| {
-                egui::Grid::new("shift_rows").num_columns(2).show(ui, |ui| {
+                ui.vertical(|ui| {
                     for (id, text) in &mut s.rows {
                         let Some(i) = self.sources.iter().position(|x| x.id == *id) else {
                             continue;
                         };
-                        ui.add_sized(
-                            [320.0, 20.0],
-                            egui::Label::new(source_label(&self.sources, i)).truncate(),
-                        );
-                        ui.add(TextEdit::singleline(text).desired_width(90.0));
-                        ui.end_row();
+                        // ファイル名は左寄せで欄の手前まで、欄は右端にそろえる
+                        let edit_w = 90.0;
+                        let name_w = ui.available_width() - edit_w - ui.spacing().item_spacing.x;
+                        ui.horizontal(|ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(name_w, 20.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.set_width(name_w);
+                                    ui.add(
+                                        egui::Label::new(source_label(&self.sources, i)).truncate(),
+                                    );
+                                },
+                            );
+                            ui.add(TextEdit::singleline(text).desired_width(edit_w));
+                        });
                     }
                 });
             });
@@ -297,33 +314,36 @@ impl App {
             i.map(|i| source_label(&self.sources, i))
         };
         let mut pressed = false;
-        egui::Grid::new("zone_rows").num_columns(2).show(ui, |ui| {
-            ui.label(tr!("対象", "Data"));
-            egui::ComboBox::from_id_salt("zone_target")
-                .width(300.0)
-                .truncate()
-                .selected_text(
-                    s.zone_target
-                        .and_then(target_name)
-                        .unwrap_or_else(|| tr!("すべてのデータ", "All data").to_string()),
-                )
-                .show_ui(ui, |ui| {
-                    let all = tr!("すべてのデータ", "All data");
-                    ui.selectable_value(&mut s.zone_target, None, all);
-                    for (id, _) in &s.rows {
-                        if let Some(name) = target_name(*id) {
-                            ui.selectable_value(&mut s.zone_target, Some(*id), name);
+        egui::Grid::new("zone_rows")
+            .num_columns(2)
+            .min_col_width(SHIFT_LABEL_W)
+            .show(ui, |ui| {
+                ui.label(tr!("対象", "Data"));
+                egui::ComboBox::from_id_salt("zone_target")
+                    .width(ui.available_width())
+                    .truncate()
+                    .selected_text(
+                        s.zone_target
+                            .and_then(target_name)
+                            .unwrap_or_else(|| tr!("すべてのデータ", "All data").to_string()),
+                    )
+                    .show_ui(ui, |ui| {
+                        let all = tr!("すべてのデータ", "All data");
+                        ui.selectable_value(&mut s.zone_target, None, all);
+                        for (id, _) in &s.rows {
+                            if let Some(name) = target_name(*id) {
+                                ui.selectable_value(&mut s.zone_target, Some(*id), name);
+                            }
                         }
-                    }
-                });
-            ui.end_row();
-            ui.label(tr!("データの時差", "Data is in"));
-            zone_combo(ui, "zone_from", &mut s.zone_from);
-            ui.end_row();
-            ui.label(tr!("表示する時差", "Show in"));
-            zone_combo(ui, "zone_to", &mut s.zone_to);
-            ui.end_row();
-        });
+                    });
+                ui.end_row();
+                ui.label(tr!("データの時差", "Data is in"));
+                zone_combo(ui, "zone_from", &mut s.zone_from);
+                ui.end_row();
+                ui.label(tr!("表示する時差", "Show in"));
+                zone_combo(ui, "zone_to", &mut s.zone_to);
+                ui.end_row();
+            });
         if ui.button(tr!("時差を反映", "Apply time zones")).clicked() {
             let ms = f64::from(s.zone_to - s.zone_from) * 60_000.0;
             for (id, text) in &mut s.rows {
@@ -348,28 +368,31 @@ impl App {
             "波形の形で合わせる（相互相関でずれを求める）",
             "Line up by waveform (cross-correlation)"
         ));
-        egui::Grid::new("lag_rows").num_columns(2).show(ui, |ui| {
-            ui.label(tr!("基準", "Reference"));
-            column_picker(ui, "lag_ref", &self.sources, &mut s.lag_ref);
-            ui.end_row();
-            ui.label(tr!("合わせる側", "Move"));
-            column_picker(ui, "lag_tgt", &self.sources, &mut s.lag_tgt);
-            ui.end_row();
-            ui.label(tr!("探す範囲", "Search"));
-            ui.horizontal(|ui| {
-                ui.label("±");
-                ui.add(
-                    TextEdit::singleline(&mut s.lag_max)
-                        .hint_text(tr!("自動", "auto"))
-                        .desired_width(70.0),
-                );
-                ui.label(tr!(
-                    "秒（空欄なら短い方のデータの長さの半分）",
-                    "s (empty: half the shorter data)"
-                ));
+        egui::Grid::new("lag_rows")
+            .num_columns(2)
+            .min_col_width(SHIFT_LABEL_W)
+            .show(ui, |ui| {
+                ui.label(tr!("基準", "Reference"));
+                column_picker(ui, "lag_ref", &self.sources, &mut s.lag_ref);
+                ui.end_row();
+                ui.label(tr!("合わせる側", "Move"));
+                column_picker(ui, "lag_tgt", &self.sources, &mut s.lag_tgt);
+                ui.end_row();
+                ui.label(tr!("探す範囲", "Search"));
+                ui.horizontal(|ui| {
+                    ui.label("±");
+                    ui.add(
+                        TextEdit::singleline(&mut s.lag_max)
+                            .hint_text(tr!("自動", "auto"))
+                            .desired_width(70.0),
+                    );
+                    ui.label(tr!(
+                        "秒（空欄なら短い方のデータの長さの半分）",
+                        "s (empty: half the shorter data)"
+                    ));
+                });
+                ui.end_row();
             });
-            ui.end_row();
-        });
         if ui
             .button(tr!("ずれを求めて欄へ入れる", "Find the offset"))
             .clicked()
@@ -594,8 +617,8 @@ impl App {
             // 窓の幅で折り返す（折り返さないと右端で切れる）
             ui.add(
                 egui::Label::new(tr!(
-                    "例: 2026/1/2 13:05:00 ／ 13:05（日付は今のまま） ／ 行番号のデータは行の数字",
-                    "e.g. 2026/1/2 13:05:00, or 13:05 (same date). Row data: a row number"
+                    "例: 2026/1/2 13:05:00 ／ 13:05（日付は今のまま）\n行番号のデータは行の数字",
+                    "e.g. 2026/1/2 13:05:00, or 13:05 (same date)\nRow-number data: a row number"
                 ))
                 .wrap(),
             );
@@ -846,8 +869,8 @@ fn formula_guide(ui: &mut Ui) {
                 });
         });
     ui.label(tr!(
-        "例: [V]*0.001+5 ／ lpf([V], 10) ／ if([温度] > 80, 1, 0)　0 で割るなど計算できない行は値なし",
-        "e.g. [V]*0.001+5, lpf([V], 10), if([temp] > 80, 1, 0). Rows that cannot be computed have no value"
+        "例: [V]*0.001+5 ／ lpf([V], 10) ／ if([温度] > 80, 1, 0)\n0 で割るなど計算できない行は値なし",
+        "e.g. [V]*0.001+5, lpf([V], 10), if([temp] > 80, 1, 0)\nRows that cannot be computed have no value"
     ));
 }
 

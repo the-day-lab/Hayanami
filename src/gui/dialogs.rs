@@ -223,11 +223,14 @@ pub(super) fn centered_builder(
     b
 }
 
-/// 画面に収まる大きさにする
-/// 大きさを変えられない窓の高さを中身に合わせる。中身を描いたあとに呼ぶ。
+/// 表示設定の窓の幅
+const DISPLAY_W: f32 = 360.0;
+
+/// 大きさを変えられない窓を、幅は width、高さは中身に合わせる。中身を描いたあとに呼ぶ。
 /// 決め打ちの高さだと、中身が増えるとボタンがはみ出し、減ると下が空くため。
+/// 幅も決めた値で送る（今の幅を送り返すと、環境によっては窓だけ横に広がり右が空くため）。
 /// margin は窓の内側の余白（下にも同じだけ空ける）
-pub(super) fn fit_height(ui: &Ui, margin: f32) {
+pub(super) fn fit_height(ui: &Ui, width: f32, margin: f32) {
     let ctx = ui.ctx();
     let Some(inner) = ctx.input(|i| i.viewport().inner_rect) else {
         return;
@@ -235,15 +238,13 @@ pub(super) fn fit_height(ui: &Ui, margin: f32) {
     // 中身の下端＝次に置く位置の上端から行の間隔を引いたところ
     // （パネルの min_rect はパネル全体に広がっているので使えない）
     let bottom = ui.cursor().top() - ui.spacing().item_spacing.y;
-    let need = (bottom + margin).ceil();
-    let need = ctx
-        .input(|i| i.viewport().monitor_size)
-        .map_or(need, |m| need.min(m.y - 60.0));
-    if (inner.height() - need).abs() > 1.0 {
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(inner.width(), need)));
+    let (w, h) = clamp_to_monitor(ctx, width, (bottom + margin).ceil());
+    if (inner.height() - h).abs() > 1.0 || (inner.width() - w).abs() > 1.0 {
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(w, h)));
     }
 }
 
+/// 画面に収まる大きさにする
 fn clamp_to_monitor(ctx: &egui::Context, w: f32, h: f32) -> (f32, f32) {
     match ctx.input(|i| i.viewport().monitor_size) {
         Some(m) => (w.min(m.x - 20.0), h.min(m.y - 60.0)),
@@ -672,7 +673,7 @@ impl App {
             ctx,
             ViewportId::from_hash_of("display_settings"),
             t_display(),
-            360.0,
+            DISPLAY_W,
             520.0,
             false,
         );
@@ -714,8 +715,14 @@ impl App {
                                 for col in 0..5 {
                                     let i = row * 5 + col;
                                     let (r, g, b) = PALETTE[i];
+                                    // 端数は右端の見本で受け、下の欄と右端をそろえる
+                                    let this_w = if col == 4 {
+                                        w - (sw_w + sw_gap) * 4.0
+                                    } else {
+                                        sw_w
+                                    };
                                     let (rect, resp) = ui.allocate_exact_size(
-                                        vec2(sw_w, 26.0),
+                                        vec2(this_w, 26.0),
                                         egui::Sense::click(),
                                     );
                                     let p = ui.painter();
@@ -749,7 +756,7 @@ impl App {
                         let mut sel = preset_idx.unwrap_or(xaxis_presets().len());
                         let before = sel;
                         egui::ComboBox::from_id_salt("xfmt_preset")
-                            .width(w - 8.0)
+                            .width(w)
                             .selected_text(
                                 xaxis_presets()
                                     .get(sel)
@@ -890,7 +897,7 @@ impl App {
                             }
                         };
                         egui::ComboBox::from_id_salt("date_order")
-                            .width(w - 8.0)
+                            .width(w)
                             .selected_text(order(self.settings.day_first))
                             .show_ui(ui, |ui| {
                                 for day_first in [false, true] {
@@ -918,7 +925,7 @@ impl App {
                                 cancel = true;
                             }
                         });
-                        fit_height(ui, 10.0);
+                        fit_height(ui, DISPLAY_W, 10.0);
                     });
             },
         );
