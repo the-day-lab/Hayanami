@@ -199,7 +199,7 @@ impl App {
             s.applied = Some(want);
             self.apply_trend(s);
         }
-        dialog(ctx, "trend", t_trend(), (600.0, 225.0), |ui| {
+        dialog(ctx, "trend", t_trend(), (460.0, 225.0), |ui| {
             let g = &self.graphs[s.gi];
             let column = g
                 .src

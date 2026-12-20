@@ -591,7 +591,7 @@ impl App {
     }
 
     pub(super) fn range_ui(&mut self, ctx: &egui::Context, s: &mut RangeDlg) -> bool {
-        dialog(ctx, "time_range", t_range(), (420.0, 250.0), |ui| {
+        dialog(ctx, "time_range", t_range(), (350.0, 250.0), |ui| {
             egui::Grid::new("range_rows").num_columns(2).show(ui, |ui| {
                 ui.label(tr!("開始", "Start"));
                 ui.add(TextEdit::singleline(&mut s.start).desired_width(ui.available_width()));
@@ -1008,7 +1008,7 @@ impl App {
     pub(super) fn rename_ui(&mut self, ctx: &egui::Context, s: &mut RenameDlg) -> bool {
         let title = if s.unit { t_unit() } else { t_rename() };
         let size = if s.unit {
-            (460.0, 175.0)
+            (300.0, 220.0)
         } else {
             (460.0, 115.0)
         };
@@ -1020,14 +1020,20 @@ impl App {
                 .and_then(|d| d.names.get(s.col).cloned())
                 .unwrap_or_default();
             if s.unit {
+                // 窓が細いので、列名と説明を分けて折り返す
+                ui.add(
+                    egui::Label::new(tr!(format!("{old} の単位"), format!("Unit of {old}"))).wrap(),
+                );
                 ui.label(tr!(
-                    format!("{old} の単位（例：V、℃、m/s。空にすると外す）"),
-                    format!("Unit of {old} (e.g. V, °C, m/s; empty to remove)")
+                    "（例：V、℃、m/s。空にすると外す）",
+                    "(e.g. V, °C, m/s; empty to remove)"
                 ));
             } else {
                 ui.label(tr!(format!("今の名前：{old}"), format!("Current: {old}")));
             }
-            let edit = ui.add(TextEdit::singleline(&mut s.name).desired_width(f32::INFINITY));
+            // 単位は短いので欄も短く、名前は窓の幅いっぱい
+            let edit_w = if s.unit { 120.0 } else { f32::INFINITY };
+            let edit = ui.add(TextEdit::singleline(&mut s.name).desired_width(edit_w));
             if !s.focused {
                 edit.request_focus();
                 s.focused = true;
@@ -1148,7 +1154,7 @@ impl App {
             s.found.clear();
             s.message = None;
         }
-        dialog(ctx, "events", t_events(), (620.0, 430.0), |ui| {
+        dialog(ctx, "events", t_events(), (450.0, 430.0), |ui| {
             s.source = s.source.min(self.sources.len().saturating_sub(1));
             let data = self.sources.get(s.source).and_then(|x| x.data.clone());
             let names: &[String] = data.as_ref().map_or(&[], |d| &d.names);
