@@ -683,7 +683,7 @@ impl Modal {
 
 impl App {
     pub(super) fn derived_ui(&mut self, ctx: &egui::Context, s: &mut DerivedDlg) -> bool {
-        dialog(ctx, "derived_column", t_derived(), (560.0, 500.0), |ui| {
+        dialog(ctx, "derived_column", t_derived(), (640.0, 500.0), |ui| {
             s.source = s.source.min(self.sources.len().saturating_sub(1));
             let data = self.sources.get(s.source).and_then(|x| x.data.clone());
             egui::Grid::new("derived_rows")
@@ -827,6 +827,8 @@ fn formula_guide(ui: &mut Ui) {
         .stroke(egui::Stroke::new(1.0, theme::separator()))
         .inner_margin(egui::Margin::symmetric(8, 6))
         .show(ui, |ui| {
+            // 枠を窓の中身の幅にそろえる（上の入力欄と右端を合わせ、余白へはみ出さない）
+            ui.set_min_width(ui.available_width());
             egui::Grid::new("derived_guide")
                 .num_columns(4)
                 .spacing([10.0, 2.0])
