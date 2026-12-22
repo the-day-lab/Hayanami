@@ -831,12 +831,16 @@ impl App {
             // 取り消しの履歴は古い列の番号で持っているので使えない
             self.undo.reset();
         }
+        // 横軸が日付と行番号の間で変わったら、目盛りの単位が変わるので表示範囲を全体に戻す
+        let axis_changed = old.is_row_axis() != new.is_row_axis();
         for g in &mut self.graphs {
             if g.src != Some(idx) {
                 continue;
             }
             (g.col, g.x_col) = (same_name(g.col), same_name(g.x_col));
-            if let Some((end, delta)) = grown
+            if axis_changed {
+                g.set_view(0.0, 0.0);
+            } else if let Some((end, delta)) = grown
                 && self.follow
                 && g.view_max > g.view_min
                 && g.view_max >= end

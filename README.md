@@ -47,7 +47,7 @@ On exit the app saves the theme, language, display settings, grid line counts, w
 | Find every place a value goes above or below a level | "Actions" → "Find Events" (also on the graph right-click menu): bands on the graphs, jump to each, mark one or all |
 | Rebuild the same screen | "File" → "Save layout" / "Load layout" (`.hylayout`). A `.hylayout` file can also be dropped together with the data |
 | Open a file again | "File" → "Recent files" |
-| Choose the header row, or read only part of a file | "Data Management" → select one item → "Read...": header row (auto, none or a line number), the range of rows (from line ... to line ...) and of columns. The date column stays the X axis even outside the column range. Dropped files are still read automatically |
+| Choose the header row, or read only part of a file | "Data Management" → select one item → "Read...": header row (auto, none or a line number), the range of rows (from line ... to line ...) and of columns. The date column stays the X axis even outside the column range; the X axis can also be switched to the row number. Dropped files are still read automatically |
 | See values of very different size | "View" → "Logarithmic Y axis", "dB" in the FFT window |
 
 ## Screen layout

@@ -44,6 +44,8 @@ pub struct ReadOptions {
     /// 横軸にする日付の列は、範囲の外にあっても横軸に使う
     pub first_col: Option<usize>,
     pub last_col: Option<usize>,
+    /// 横軸を行番号にする（偽なら自動＝日付の列か UNIX 時刻の列、なければ行番号）
+    pub row_axis: bool,
 }
 
 impl ReadOptions {
@@ -601,7 +603,11 @@ fn start_table(
             || **h == *text::encode_cp932("行番号")
             || eq_ignore_case(h, "Row No.")
     });
-    let time_column = time_column(rows, layout, &header, &sample, f);
+    let time_column = if opts.row_axis {
+        None
+    } else {
+        time_column(rows, layout, &header, &sample, f)
+    };
     // 値の列：日付以外で、最初のデータが数値か空欄のもの
     let keep: Vec<usize> = (0..sample.len())
         .filter(|&i| Some(i) != time_column.map(|(c, _)| c) && !(row_column && i == 0))
@@ -1202,6 +1208,15 @@ mod tests {
         assert_eq!(d.names, vec!["b"]);
         assert!(!d.is_row_axis());
         assert_eq!(d.cols[0], vec![2.0, 4.0]);
+        // 横軸を行番号に（日付の列は文字なので値の列にもならない）
+        let opts = ReadOptions {
+            row_axis: true,
+            ..ReadOptions::default()
+        };
+        let d = load_with("t.csv", dated, opts).unwrap();
+        assert!(d.is_row_axis());
+        assert_eq!(d.names, vec!["a", "b"]);
+        assert_eq!(d.cols[1], vec![2.0, 4.0]);
         // 見出しの行がファイルより後ろなら読めない
         let opts = ReadOptions {
             header: Some(99),

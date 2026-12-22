@@ -49,6 +49,8 @@ pub struct ReadDlg {
     last_row: String,
     first_col: String,
     last_col: String,
+    /// 横軸を行番号にする
+    row_axis: bool,
 }
 
 fn text_of(v: Option<usize>) -> String {
@@ -88,6 +90,7 @@ impl ReadDlg {
             last_row: text_of(r.last_row),
             first_col: text_of(r.first_col),
             last_col: text_of(r.last_col),
+            row_axis: r.row_axis,
         }
     }
 
@@ -140,6 +143,7 @@ impl ReadDlg {
             last_row,
             first_col,
             last_col,
+            row_axis: self.row_axis,
         })
     }
 
@@ -395,7 +399,7 @@ fn read_opts_body(
     let last_row = parse_count(&d.last_row).ok().flatten();
     let first_col = parse_count(&d.first_col).ok().flatten();
     let last_col = parse_count(&d.last_col).ok().flatten();
-    let list_h = (ui.available_height() - 140.0).max(120.0);
+    let list_h = (ui.available_height() - 172.0).max(120.0);
     let mut clicked = None;
     egui::Frame::NONE
         .fill(theme::plot_bg())
@@ -488,6 +492,16 @@ fn read_opts_body(
                 ));
             });
             ui.end_row();
+            ui.label(tr!("横軸", "X axis"));
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut d.row_axis, false, tr!("自動（日付の列）", "Auto (date column)"))
+                    .on_hover_text(tr!(
+                        "左から最初の日付の列。なければ UNIX 時刻の列、どちらもなければ行番号",
+                        "The first date column from the left, else a UNIX time column, else the row number"
+                    ));
+                ui.radio_value(&mut d.row_axis, true, tr!("行番号", "Row number"));
+            });
+            ui.end_row();
         });
     ui.add_space(8.0);
     ui.horizontal(|ui| {
@@ -545,6 +559,7 @@ mod tests {
             last_row: last.into(),
             first_col: String::new(),
             last_col: col.into(),
+            row_axis: false,
         }
     }
 
@@ -558,7 +573,8 @@ mod tests {
                 first_row: None,
                 last_row: Some(10),
                 first_col: None,
-                last_col: None
+                last_col: None,
+                row_axis: false
             }
         );
         assert_eq!(
