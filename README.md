@@ -47,6 +47,7 @@ On exit the app saves the theme, language, display settings, grid line counts, w
 | Find every place a value goes above or below a level | "Actions" → "Find Events" (also on the graph right-click menu): bands on the graphs, jump to each, mark one or all |
 | Rebuild the same screen | "File" → "Save layout" / "Load layout" (`.hylayout`). A `.hylayout` file can also be dropped together with the data |
 | Open a file again | "File" → "Recent files" |
+| Choose the header row, or read only part of a file | "Data Management" → select one item → "Read...": header row (auto, none or a line number), last row and last column. Dropped files are still read automatically |
 | See values of very different size | "View" → "Logarithmic Y axis", "dB" in the FFT window |
 
 ## Screen layout
@@ -96,7 +97,7 @@ To separate an overlaid graph, drag its legend entry (`G2 …`) and drop it betw
 | Encoding | UTF-8, Shift_JIS (CP932) |
 | X axis | The first date column from the left, else a UNIX time column (header contains `unix` / `epoch`, shown in local time), else the row number |
 | Date format | `2026/01/31`, `2026-01-31 12:34`, `2026/01/31 12:34:56.789`, `2026-01-31T12:34:56`, and year last such as `31/01/2026` or `01.31.2026` (day or month first is chosen in Display Settings when unclear) |
-| Header row | Used for column names if present; lines before the table are skipped |
+| Header row | Used for column names if present; lines before the table are skipped. Can be set by line number in "Data Management" → "Read..." |
 | Columns | Up to 1,024 |
 | Numbered files | Files that differ only in a trailing `_number` are joined; the same name in different folders is kept separate |
 
@@ -113,6 +114,7 @@ DateTime,CH001,CH002          <- header row (directly before the data)
 - A trailing comma does not add a column. If the last value of the first data row is empty, the header no longer matches.
 - An extra line between the first and second data rows drops the first row.
 - Two or more preamble lines like `name,number` with the same column count may be taken as the start of the table.
+- When the header is found wrongly, set it by line number in "Data Management" → "Read..."; lines such as units between the header and the data are skipped.
 - Extra lines in the data are skipped when there is a date column. Without one they count as rows, so row numbers shift.
 
 Empty or non-numeric values are bridged by a line. Turn on "Break lines where values are missing" in "Display Settings" to break the line instead.

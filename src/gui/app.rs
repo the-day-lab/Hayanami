@@ -687,7 +687,7 @@ impl App {
                 s.files = group.clone();
                 s.stamp = file_stamps(&group);
             }
-            self.import.enqueue(id, group);
+            self.import.enqueue(id, group, Default::default());
         }
     }
 
@@ -701,7 +701,8 @@ impl App {
                 continue;
             }
             s.stamp = file_stamps(&s.files);
-            self.import.enqueue(s.id, s.files.clone());
+            self.import
+                .enqueue(s.id, s.files.clone(), s.read_next.unwrap_or(s.read));
         }
     }
 
@@ -751,6 +752,17 @@ impl App {
         data: Result<Option<hayanami::core::data::LogData>, String>,
         time: &str,
     ) {
+        // 読み込み設定を変えたときは、読めたら新しい指定にする（読めなければ前の設定のまま）
+        let changed = self.sources[idx].read_next.take();
+        let readable = matches!(&data, Ok(Some(d)) if d.count() > 0);
+        if let Some(r) = changed.filter(|_| readable) {
+            self.sources[idx].read = r;
+        } else if changed.is_some() {
+            platform::warn(tr!(
+                "この読み込み設定では表を読めませんでした。前の設定と内容のままです。",
+                "No table could be read with these read settings. The previous settings and data are kept."
+            ));
+        }
         let Ok(Some(mut new)) = data else {
             self.status = tr!(
                 format!("読み込み直しに失敗しました。前の内容のままです({time})"),
@@ -774,10 +786,18 @@ impl App {
         // 末尾を表示していたグラフは、増えた分だけ表示を進める
         let grown = old.last_ts().zip(new.last_ts()).map(|(a, b)| (a, b - a));
         // 列の並びが変わっても、同じ名前の列を選び続ける（今の列の番号 → 新しい番号）
+        // 読み込み設定を変えて列名が変わったときは、同じ位置の列を選び続ける
+        let by_place = changed.is_some();
         let remap: Vec<Option<usize>> = old
             .names
             .iter()
-            .map(|name| new.names.iter().position(|n| n == name))
+            .enumerate()
+            .map(|(i, name)| {
+                new.names
+                    .iter()
+                    .position(|n| n == name)
+                    .or_else(|| (by_place && i < new.names.len()).then_some(i))
+            })
             .collect();
         let same_name = |c: Option<usize>| c.and_then(|c| remap.get(c).copied().flatten());
         let id = self.sources[idx].id;

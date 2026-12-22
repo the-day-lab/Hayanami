@@ -30,6 +30,8 @@ pub struct DataManage {
     anchor: Option<usize>,
     /// 結合順の確認（開いている間は Some。中身はソース番号の並び）
     reorder: Option<(Vec<usize>, Option<usize>)>,
+    /// 読み込み設定（開いている間は Some）
+    read: Option<super::read_dlg::ReadDlg>,
 }
 
 /// n 個の並びで、選んだ番号を 1 つ上（または下）へ動かした並び（order[新しい位置] = 今の番号）。
@@ -133,6 +135,7 @@ impl Modal {
             selected: BTreeSet::new(),
             anchor: None,
             reorder: None,
+            read: None,
         })
     }
     pub fn display_settings(s: &DisplaySettings) -> Self {
@@ -149,6 +152,9 @@ impl Modal {
     pub fn titles(&self) -> Vec<&'static str> {
         match self {
             Modal::DataManage(s) if s.reorder.is_some() => vec![t_data_manage(), t_reorder()],
+            Modal::DataManage(s) if s.read.is_some() => {
+                vec![t_data_manage(), super::read_dlg::t_read_opts()]
+            }
             Modal::DataManage(_) => vec![t_data_manage()],
             Modal::DisplaySettings(_) => vec![t_display()],
             Modal::Stats(_) => vec![t_stats()],
@@ -336,7 +342,7 @@ impl App {
                 open = false;
             }
             // 結合順の確認・メッセージを出している間は操作できない
-            let in_reorder = s.reorder.is_some() || msgbox::is_open();
+            let in_reorder = s.reorder.is_some() || s.read.is_some() || msgbox::is_open();
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(8.0))
                 .show(ui, |ui| {
@@ -433,6 +439,20 @@ impl App {
                                 {
                                     self.dm_move(s, false);
                                 }
+                                ui.add_space(8.0);
+                                let read = ui.add_sized(
+                                    [90.0, 28.0],
+                                    egui::Button::new(tr!("読み込み設定", "Read...")),
+                                );
+                                if read
+                                    .on_hover_text(tr!(
+                                        "見出し行・何行目まで・何列目まで読むかを決めて読み込み直す",
+                                        "Choose the header row and how many rows and columns to read, then reload"
+                                    ))
+                                    .clicked()
+                                {
+                                    self.dm_read_opts(s);
+                                }
                             });
                         });
                         ui.add_space(8.0);
@@ -451,7 +471,41 @@ impl App {
         if s.reorder.is_some() && !self.reorder_ui(ctx, s) {
             s.reorder = None;
         }
+        if let Some(mut d) = s.read.take()
+            && self.read_opts_ui(ctx, &mut d)
+        {
+            s.read = Some(d);
+        }
         open
+    }
+
+    /// 選んだ 1 件の読み込み設定を開く
+    fn dm_read_opts(&mut self, s: &mut DataManage) {
+        let one = (s.selected.len() == 1)
+            .then(|| s.selected.first().and_then(|&i| self.sources.get(i)))
+            .flatten();
+        let Some(src) = one else {
+            platform::warn(tr!(
+                "読み込み設定を変えるデータを1つ選択してください。",
+                "Select one data item to change its read settings."
+            ));
+            return;
+        };
+        if src.data.is_none() {
+            platform::warn(tr!(
+                "読込中のデータは読み込み設定を変えられません。\n読込完了後に再度お試しください。",
+                "Read settings cannot be changed while the data is loading.\nTry again after loading finishes."
+            ));
+            return;
+        }
+        if src.files.is_empty() {
+            platform::warn(tr!(
+                "結合で作ったデータは読み込み設定を変えられません。\n元のデータで設定してから結合してください。",
+                "Read settings cannot be changed for merged data.\nChange them on the original data, then merge."
+            ));
+            return;
+        }
+        s.read = Some(super::read_dlg::ReadDlg::new(src));
     }
 
     /// 選択したデータを 1 つ上（または下）へ動かす。連続して選んだものはひとかたまりで動く

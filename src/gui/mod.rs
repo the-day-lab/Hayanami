@@ -13,6 +13,7 @@ pub mod layout;
 pub mod msgbox;
 pub mod panel;
 pub mod platform;
+pub mod read_dlg;
 pub mod state;
 pub mod subwin;
 pub mod tabs;

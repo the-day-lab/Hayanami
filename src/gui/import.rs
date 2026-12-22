@@ -4,7 +4,7 @@
 //! ZIP の解凍は別スレッドで並行して行い、終わったら通常の取り込みの流れへ合流させる。
 
 use hayanami::core::data::LogData;
-use hayanami::core::parser::parse_files;
+use hayanami::core::parser::{ReadOptions, parse_files_with};
 use hayanami::core::scan::extract_zip_loadable;
 use hayanami::core::text::base_name;
 use std::collections::VecDeque;
@@ -18,6 +18,8 @@ use std::time::Instant;
 struct ParseJob {
     id: u64,
     files: Vec<String>,
+    /// 読み込みの指定（データ整理の「読み込み設定」。ドロップしたときは全部自動）
+    opts: ReadOptions,
 }
 
 /// スレッドから画面へ届く知らせ
@@ -76,8 +78,8 @@ impl ImportManager {
     }
 
     /// ジョブを積む（何も実行していなければすぐ始める）
-    pub fn enqueue(&mut self, id: u64, files: Vec<String>) {
-        self.queue.push_back(ParseJob { id, files });
+    pub fn enqueue(&mut self, id: u64, files: Vec<String>, opts: ReadOptions) {
+        self.queue.push_back(ParseJob { id, files, opts });
         if self.running.is_none() {
             self.start_next();
         }
@@ -94,7 +96,7 @@ impl ImportManager {
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
             // 中止の理由が出るのは、ファイルがあるときだけ
-            let data = parse_files(&job.files, &cancel)
+            let data = parse_files_with(&job.files, &job.opts, &cancel)
                 .map_err(|e| format!("{}\n{e}", base_name(&job.files[0])));
             let _ = tx.send(ImportEvent::Parsed(
                 job.id,

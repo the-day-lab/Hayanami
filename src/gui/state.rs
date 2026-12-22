@@ -79,6 +79,10 @@ pub struct Source {
     pub stamp: Vec<FileStamp>,
     /// 列の単位（列名, 単位）。列名で持つので、読み込み直しや並べ替えでも外れない
     pub units: Vec<(String, String)>,
+    /// 読み込みの指定（データ整理の「読み込み設定」。既定は全部自動）。読み込み直しにも使う
+    pub read: hayanami::core::parser::ReadOptions,
+    /// 読み込み設定を変えて読み込み直している間の新しい指定（読めたら read に入れる）
+    pub read_next: Option<hayanami::core::parser::ReadOptions>,
     /// 値や時刻が変わるたびに増やす版（時間ずらし・読み込み直し。近似線が古いデータのものか見分ける）
     pub rev: u64,
 }

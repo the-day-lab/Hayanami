@@ -31,6 +31,24 @@ const MIN_ROWS_PER_THREAD: usize = 2000;
 /// ファイルを一度に読む大きさ。全体を読み込まず、この単位で読んでは数値に変換する
 const BLOCK_BYTES: usize = 256 << 20;
 
+/// 読み込みの指定（データ整理の「読み込み設定」）。既定は全部自動（ドロップしたときと同じ）
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReadOptions {
+    /// 見出し行（ファイルの何行目か、1 から。Some(0) は見出しなし。None は自動で判定）
+    pub header: Option<usize>,
+    /// 何行目まで読むか（ファイルの行番号、1 から。None は最後まで）
+    pub last_row: Option<usize>,
+    /// 何列目まで読むか（1 から。None はすべて）
+    pub last_col: Option<usize>,
+}
+
+impl ReadOptions {
+    /// 全部自動か
+    pub fn is_auto(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// 表の形
 struct Layout {
     /// 見出し行の位置（空行を除いた何行目か。見出しがなければ None）
@@ -277,6 +295,92 @@ fn detect_layout(rows: &[&[u8]], f: Format) -> Option<Layout> {
     Some(Layout { header, data })
 }
 
+/// 見出し行の指定に従って表の形を決める。numbers は rows のそれぞれのファイルでの行番号（0 から）。
+/// 見出しを指定したら、その次からの最初のデータ行をデータの始まりにする（単位の行などを飛ばす）
+fn layout_with(rows: &[&[u8]], numbers: &[usize], f: Format, opts: &ReadOptions) -> Option<Layout> {
+    match opts.header {
+        None => detect_layout(rows, f),
+        Some(0) => detect_layout(rows, f).map(|l| Layout {
+            header: None,
+            data: l.data,
+        }),
+        Some(line) => {
+            // 指定の行が空行なら、その次の行を見出しにする
+            let h = numbers.iter().position(|&n| n + 1 >= line)?;
+            let data = (h + 1..rows.len()).find(|&i| is_data_row(&split(rows[i], f), f))?;
+            Some(Layout {
+                header: Some(h),
+                data,
+            })
+        }
+    }
+}
+
+/// 空でない行と、そのファイルでの行番号（0 から）。base はチャンクの先頭の行番号。
+/// last_row（1 から）より後ろの行は採らない。チャンクの行数と、last_row に届いたかも返す
+fn numbered_rows(
+    chunk: &[u8],
+    base: usize,
+    last_row: Option<usize>,
+) -> (Vec<&[u8]>, Vec<usize>, usize, bool) {
+    let (mut rows, mut numbers) = (Vec::new(), Vec::new());
+    let mut n = 0;
+    for line in lines(chunk) {
+        if last_row.is_some_and(|last| base + n >= last) {
+            return (rows, numbers, n, true);
+        }
+        if !is_blank(line) {
+            rows.push(line);
+            numbers.push(base + n);
+        }
+        n += 1;
+    }
+    (rows, numbers, n, false)
+}
+
+/// 読み込み設定の窓で見せる、ファイルの先頭の様子
+pub struct Preview {
+    /// 先頭の行（空行も含む。行番号は位置 + 1）
+    pub lines: Vec<String>,
+    /// 自動で判定した見出し行とデータの始まり（ファイルの行番号、1 から）
+    pub auto_header: Option<usize>,
+    pub auto_data: Option<usize>,
+    /// データの最初の行の列数
+    pub columns: usize,
+}
+
+/// ファイルの先頭 max 行を読み、自動判定の結果と合わせて返す。読めなければ None
+pub fn preview(path: &str, max: usize) -> Option<Preview> {
+    let tab = delimiter_is_tab(path)?;
+    let mut head = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(1 << 16)
+        .read_to_end(&mut head)
+        .ok()?;
+    if head.len() == 1 << 16
+        && let Some(end) = head.iter().rposition(|&c| c == b'\n')
+    {
+        head.truncate(end);
+    }
+    let head = strip_bom(&head);
+    let (rows, numbers, _, _) = numbered_rows(head, 0, None);
+    let f = sniff(&rows, tab);
+    let layout = detect_layout(&rows, f);
+    Some(Preview {
+        lines: lines(head)
+            .take(max)
+            .map(|l| decode(l.strip_suffix(b"\r").unwrap_or(l)))
+            .collect(),
+        auto_header: layout
+            .as_ref()
+            .and_then(|l| l.header)
+            .map(|h| numbers[h] + 1),
+        auto_data: layout.as_ref().map(|l| numbers[l.data] + 1),
+        columns: layout.map_or(0, |l| split(rows[l.data], f).len()),
+    })
+}
+
 /// 対象の拡張子なら、その拡張子（小文字）
 pub fn table_extension(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?;
@@ -350,6 +454,7 @@ fn read_file(
     path: &str,
     t: &mut Table,
     block: usize,
+    opts: &ReadOptions,
     cancel: &AtomicBool,
 ) -> Result<(), MemoryShortage> {
     let Some(tab) = delimiter_is_tab(path) else {
@@ -366,6 +471,9 @@ fn read_file(
     });
     let mut buf = Vec::new();
     let mut target = block;
+    // 次のチャンクの先頭の行番号（行を指定したときだけ数える）
+    let mut line_base = 0;
+    let numbered = opts.header.is_some_and(|h| h > 0) || opts.last_row.is_some();
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Ok(());
@@ -388,14 +496,27 @@ fn read_file(
         if columns.is_none() {
             chunk = strip_bom(chunk);
         }
-        let rows: Vec<&[u8]> = lines(chunk).filter(|l| !is_blank(l)).collect();
+        let (rows, numbers, limit) = if numbered {
+            let (rows, numbers, n, limit) = numbered_rows(chunk, line_base, opts.last_row);
+            line_base += n;
+            (rows, numbers, limit)
+        } else {
+            let rows: Vec<&[u8]> = lines(chunk).filter(|l| !is_blank(l)).collect();
+            (rows, Vec::new(), false)
+        };
         let mut data = &rows[..];
         if columns.is_none() {
-            let f = sniff(&rows, tab);
-            let Some(layout) = detect_layout(&rows, f) else {
+            // 見出しを指定したら、それより前の行は区切りの判定に使わない
+            let from = opts
+                .header
+                .filter(|_| numbered)
+                .and_then(|h| numbers.iter().position(|&n| n + 1 >= h))
+                .unwrap_or(0);
+            let f = sniff(&rows[from..], tab);
+            let Some(layout) = layout_with(&rows, &numbers, f, opts) else {
                 return Ok(());
             };
-            let Some(c) = start_table(&rows, &layout, f, t) else {
+            let Some(c) = start_table(&rows, &layout, f, opts.last_col, t) else {
                 return Ok(());
             };
             columns = Some(c);
@@ -405,7 +526,7 @@ fn read_file(
             append_rows(data, columns, end, t, cancel)?;
         }
         t.done_bytes += end as u64;
-        if eof {
+        if eof || limit {
             return Ok(());
         }
         buf.drain(..end);
@@ -414,9 +535,20 @@ fn read_file(
 }
 
 /// 見出しとデータの最初の行から、列の読み方を決める。続きとして扱えないファイルは None
-fn start_table(rows: &[&[u8]], layout: &Layout, f: Format, t: &mut Table) -> Option<Columns> {
-    let header = layout.header.map(|h| split(rows[h], f)).unwrap_or_default();
-    let sample = split(rows[layout.data], f);
+/// last_col（1 から）を指定したら、それより右の列は読まない
+fn start_table(
+    rows: &[&[u8]],
+    layout: &Layout,
+    f: Format,
+    last_col: Option<usize>,
+    t: &mut Table,
+) -> Option<Columns> {
+    let mut header = layout.header.map(|h| split(rows[h], f)).unwrap_or_default();
+    let mut sample = split(rows[layout.data], f);
+    if let Some(n) = last_col {
+        header.truncate(n);
+        sample.truncate(n);
+    }
     // 本アプリが行番号軸のデータを出力したファイルは、1 列目が行番号
     // 表示言語が違っても読めるよう、日本語版と英語版の両方の見出しを認める
     let row_column = header.first().is_some_and(|h| {
@@ -635,13 +767,23 @@ pub fn parse_files(
     paths: &[String],
     cancel: &AtomicBool,
 ) -> Result<Option<LogData>, MemoryShortage> {
-    parse_blocks(paths, BLOCK_BYTES, None, cancel)
+    parse_files_with(paths, &ReadOptions::default(), cancel)
+}
+
+/// parse_files に読み込みの指定を付けたもの（指定は各ファイルに同じように当てる）
+pub fn parse_files_with(
+    paths: &[String],
+    opts: &ReadOptions,
+    cancel: &AtomicBool,
+) -> Result<Option<LogData>, MemoryShortage> {
+    parse_blocks(paths, BLOCK_BYTES, None, opts, cancel)
 }
 
 fn parse_blocks(
     paths: &[String],
     block: usize,
     available: Option<u64>,
+    opts: &ReadOptions,
     cancel: &AtomicBool,
 ) -> Result<Option<LogData>, MemoryShortage> {
     let Some(first) = paths.first() else {
@@ -660,7 +802,7 @@ fn parse_blocks(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        read_file(p, &mut t, block, cancel)?;
+        read_file(p, &mut t, block, opts, cancel)?;
     }
     trim(&mut t);
     if t.ts.is_empty() || t.names.is_empty() {
@@ -874,7 +1016,9 @@ mod tests {
             let want = parse_files(&paths, &cancel).unwrap().unwrap();
             assert_eq!(want.count(), count);
             for block in [1, 7, 64, 1000, 4096] {
-                let got = parse_blocks(&paths, block, None, &cancel).unwrap().unwrap();
+                let got = parse_blocks(&paths, block, None, &ReadOptions::default(), &cancel)
+                    .unwrap()
+                    .unwrap();
                 assert_eq!(got.names, want.names, "{block}");
                 assert_eq!(got.ts, want.ts, "{block}");
                 assert_eq!(got.cols, want.cols, "{block}");
@@ -891,9 +1035,21 @@ mod tests {
         std::fs::write(&p, format!("{}\n", "1,".repeat(1000)).repeat(10_000)).unwrap();
         let paths = [p.to_string_lossy().into_owned()];
         let cancel = AtomicBool::new(false);
-        let short = parse_blocks(&paths, BLOCK_BYTES, Some(0), &cancel);
+        let short = parse_blocks(
+            &paths,
+            BLOCK_BYTES,
+            Some(0),
+            &ReadOptions::default(),
+            &cancel,
+        );
         assert!(short.is_err());
-        let ok = parse_blocks(&paths, BLOCK_BYTES, Some(u64::MAX), &cancel);
+        let ok = parse_blocks(
+            &paths,
+            BLOCK_BYTES,
+            Some(u64::MAX),
+            &ReadOptions::default(),
+            &cancel,
+        );
         assert_eq!(ok.unwrap().unwrap().count(), 10_000);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -913,5 +1069,69 @@ mod tests {
     fn same_column_names_keep_their_own_values() {
         let d = load("j.csv", "v,v\n1,2\n3,4\n").unwrap();
         assert_eq!(d.cols, vec![vec![1.0, 3.0], vec![2.0, 4.0]]);
+    }
+
+    fn load_with(name: &str, content: &str, opts: ReadOptions) -> Option<LogData> {
+        let d = std::env::temp_dir().join(format!("波形ビューア_設定_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join(name);
+        std::fs::write(&p, content).unwrap();
+        let p = p.to_string_lossy().into_owned();
+        parse_files_with(&[p], &opts, &AtomicBool::new(false)).unwrap()
+    }
+
+    #[test]
+    fn read_options_header_rows_and_columns() {
+        let text = "memo\n\nname,a,b,c\nunit,V,A,W\n1,10,20,30\n2,11,21,31\n3,12,22,32\n";
+        // 自動では単位の行が見出しになる
+        let d = load_with("o.csv", text, ReadOptions::default()).unwrap();
+        assert_eq!(d.names, vec!["unit", "V", "A", "W"]);
+        // 見出しを 3 行目（空行も数える）に。単位の行は飛ばしてデータから読む
+        let opts = ReadOptions {
+            header: Some(3),
+            ..ReadOptions::default()
+        };
+        let d = load_with("o.csv", text, opts).unwrap();
+        assert_eq!(d.names, vec!["name", "a", "b", "c"]);
+        assert_eq!(d.cols[1], vec![10.0, 11.0, 12.0]);
+        // 6 行目まで・2 列目まで
+        let opts = ReadOptions {
+            header: Some(3),
+            last_row: Some(6),
+            last_col: Some(2),
+        };
+        let d = load_with("o.csv", text, opts).unwrap();
+        assert_eq!(d.names, vec!["name", "a"]);
+        assert_eq!(d.cols[1], vec![10.0, 11.0]);
+        // 見出しなし：列名は番号になる
+        let opts = ReadOptions {
+            header: Some(0),
+            ..ReadOptions::default()
+        };
+        let d = load_with("o.csv", text, opts).unwrap();
+        assert_eq!(d.names[0], tr!("列1", "Col1"));
+        // 見出しの行がファイルより後ろなら読めない
+        let opts = ReadOptions {
+            header: Some(99),
+            ..ReadOptions::default()
+        };
+        assert!(load_with("o.csv", text, opts).is_none());
+    }
+
+    #[test]
+    fn preview_shows_auto_layout() {
+        let d = std::env::temp_dir().join(format!("波形ビューア_先頭_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("p.csv");
+        std::fs::write(&p, "memo\r\n\r\ntime,v\r\n2026/01/01 00:00:00,1\r\n").unwrap();
+        let pv = preview(&p.to_string_lossy(), 10).unwrap();
+        assert_eq!(
+            pv.lines,
+            vec!["memo", "", "time,v", "2026/01/01 00:00:00,1"]
+        );
+        assert_eq!(
+            (pv.auto_header, pv.auto_data, pv.columns),
+            (Some(3), Some(4), 2)
+        );
     }
 }
