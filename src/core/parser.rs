@@ -340,8 +340,8 @@ fn numbered_rows(
 
 /// 読み込み設定の窓で見せる、ファイルの先頭の様子
 pub struct Preview {
-    /// 先頭の行（空行も含む。行番号は位置 + 1）
-    pub lines: Vec<String>,
+    /// 先頭の行を区切りで分けたもの（空行は空。行番号は位置 + 1）
+    pub cells: Vec<Vec<String>>,
     /// 自動で判定した見出し行とデータの始まり（ファイルの行番号、1 から）
     pub auto_header: Option<usize>,
     pub auto_data: Option<usize>,
@@ -349,18 +349,30 @@ pub struct Preview {
     pub columns: usize,
 }
 
+/// 先頭の表示で読む大きさの上限
+const PREVIEW_BYTES: usize = 8 << 20;
+
 /// ファイルの先頭 max 行を読み、自動判定の結果と合わせて返す。読めなければ None
 pub fn preview(path: &str, max: usize) -> Option<Preview> {
     let tab = delimiter_is_tab(path)?;
+    // max 行に届くまで読む（列が多いと 1 行が数 KB になるため、決まった大きさでは行が足りない）。
+    // 1 行がとても長いファイルで読みすぎないよう、PREVIEW_BYTES で打ち切る
+    let mut file = File::open(path).ok()?;
     let mut head = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(1 << 16)
-        .read_to_end(&mut head)
-        .ok()?;
-    if head.len() == 1 << 16
-        && let Some(end) = head.iter().rposition(|&c| c == b'\n')
-    {
+    let mut part = vec![0; 1 << 16];
+    let mut newlines = 0;
+    let mut eof = false;
+    while head.len() < PREVIEW_BYTES && newlines < max {
+        let n = file.read(&mut part).ok()?;
+        if n == 0 {
+            eof = true;
+            break;
+        }
+        newlines += part[..n].iter().filter(|&&c| c == b'\n').count();
+        head.extend_from_slice(&part[..n]);
+    }
+    // 途中で切れた最後の行は使わない（ファイルの終わりまで読めたときを除く）
+    if !eof && let Some(end) = head.iter().rposition(|&c| c == b'\n') {
         head.truncate(end);
     }
     let head = strip_bom(&head);
@@ -368,9 +380,16 @@ pub fn preview(path: &str, max: usize) -> Option<Preview> {
     let f = sniff(&rows, tab);
     let layout = detect_layout(&rows, f);
     Some(Preview {
-        lines: lines(head)
+        cells: lines(head)
             .take(max)
-            .map(|l| decode(l.strip_suffix(b"\r").unwrap_or(l)))
+            .map(|l| {
+                let l = l.strip_suffix(b"\r").unwrap_or(l);
+                if is_blank(l) {
+                    Vec::new()
+                } else {
+                    split(l, f).into_iter().map(decode).collect()
+                }
+            })
             .collect(),
         auto_header: layout
             .as_ref()
@@ -1123,12 +1142,15 @@ mod tests {
         let d = std::env::temp_dir().join(format!("波形ビューア_先頭_{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join("p.csv");
-        std::fs::write(&p, "memo\r\n\r\ntime,v\r\n2026/01/01 00:00:00,1\r\n").unwrap();
+        std::fs::write(&p, "memo\r\n\r\ntime,v\r\n2026/01/01 00:00:00,\"1\"\r\n").unwrap();
         let pv = preview(&p.to_string_lossy(), 10).unwrap();
-        assert_eq!(
-            pv.lines,
-            vec!["memo", "", "time,v", "2026/01/01 00:00:00,1"]
-        );
+        let want: Vec<Vec<&str>> = vec![
+            vec!["memo"],
+            vec![],
+            vec!["time", "v"],
+            vec!["2026/01/01 00:00:00", "1"],
+        ];
+        assert_eq!(pv.cells, want);
         assert_eq!(
             (pv.auto_header, pv.auto_data, pv.columns),
             (Some(3), Some(4), 2)

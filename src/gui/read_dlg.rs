@@ -11,8 +11,15 @@ use hayanami::tr;
 
 /// 先頭から見せる行数
 const PREVIEW_LINES: usize = 200;
-/// 1 行に見せる文字数（長い行で窓が重くならないよう）
-const PREVIEW_CHARS: usize = 300;
+/// 1 つのセルに見せる文字数（長い値で重くならないよう。全体はセルに指を置くと出る）
+const CELL_CHARS: usize = 40;
+/// 列の幅の下限と上限・1 文字（半角）のおおよその幅
+const COL_MIN: f32 = 48.0;
+const COL_MAX: f32 = 220.0;
+const CHAR_W: f32 = 7.5;
+/// 行番号の列の幅・行の高さ
+const NUM_W: f32 = 44.0;
+const ROW_H: f32 = 20.0;
 
 pub fn t_read_opts() -> &'static str {
     tr!("読み込み設定", "Read Settings")
@@ -34,6 +41,8 @@ pub struct ReadDlg {
     files: usize,
     /// 1 本目のファイルの先頭（読めなければ None）
     preview: Option<Preview>,
+    /// 表の列ごとの左端の位置（preview から一度だけ作る）
+    xs: Vec<f32>,
     mode: HeaderMode,
     header: String,
     last_row: String,
@@ -64,10 +73,12 @@ impl ReadDlg {
             Some(0) => (HeaderMode::None, String::new()),
             Some(n) => (HeaderMode::Line, n.to_string()),
         };
+        let preview = src.files.first().and_then(|f| preview(f, PREVIEW_LINES));
         Self {
             id: src.id,
             files: src.files.len(),
-            preview: src.files.first().and_then(|f| preview(f, PREVIEW_LINES)),
+            xs: preview.as_ref().map(column_offsets).unwrap_or_default(),
+            preview,
             mode,
             header,
             last_row: text_of(r.last_row),
@@ -168,6 +179,152 @@ impl App {
     }
 }
 
+/// ファイルの先頭を表で見せる。上に列番号、左に行番号を固定で出す。
+/// 列が千を超えることもあるので、見えている範囲のセルだけを描く。
+/// 見出しの行は選択の色、読まない行・列（見出しより前、指定の範囲より後ろ）は薄い文字にする。
+/// クリックした行の行番号（1 から）を返す
+fn preview_table(
+    ui: &mut egui::Ui,
+    p: &Preview,
+    xs: &[f32],
+    header: Option<usize>,
+    last_row: Option<usize>,
+    last_col: Option<usize>,
+) -> Option<usize> {
+    let rows = p.cells.len();
+    let cols = xs.len().saturating_sub(1);
+    let width = xs.last().copied().unwrap_or(0.0);
+    let mut clicked = None;
+    ScrollArea::both()
+        .auto_shrink(false)
+        .show_viewport(ui, |ui, vp| {
+            let size = vec2(NUM_W + width, ROW_H * (rows + 1) as f32);
+            let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+            let o = rect.min;
+            let painter = ui.painter();
+            let clip = painter.clip_rect();
+            let v = ui.visuals();
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let (text_c, weak_c) = (v.text_color(), v.weak_text_color());
+            let line_c = v.widgets.noninteractive.bg_stroke.color;
+            // 固定の行・列は下のセルが透けないよう、不透明な色で塗る
+            let fixed_bg = v.panel_fill;
+            // 見えている行・列の範囲（列の左端 xs は表の左からの位置）
+            let r0 = ((vp.min.y / ROW_H) as usize).saturating_sub(1);
+            let r1 = ((vp.max.y / ROW_H).ceil() as usize).min(rows);
+            let c0 = xs[..cols]
+                .partition_point(|&x| NUM_W + x <= vp.min.x)
+                .saturating_sub(1);
+            let c1 = xs[..cols].partition_point(|&x| NUM_W + x < vp.max.x);
+            let col_x = |c: usize| o.x + NUM_W + xs[c];
+            let col_w = |c: usize| xs[c + 1] - xs[c];
+            let cell = |x: f32, y: f32, w: f32| {
+                egui::Rect::from_min_size(egui::pos2(x, y), vec2(w, ROW_H))
+            };
+            let text = |r: egui::Rect, s: &str, c: Color32| {
+                let s: String = s.chars().take(CELL_CHARS).collect();
+                painter.with_clip_rect(r.shrink(2.0).intersect(clip)).text(
+                    r.left_center() + vec2(4.0, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    s,
+                    font.clone(),
+                    c,
+                );
+            };
+            for (r, line) in p.cells.iter().enumerate().take(r1).skip(r0) {
+                let n = r + 1;
+                let y = o.y + ROW_H * (r + 1) as f32;
+                let skipped = header.is_some_and(|h| n < h) || last_row.is_some_and(|l| n > l);
+                if header == Some(n) {
+                    let row = egui::Rect::from_min_size(egui::pos2(o.x, y), vec2(size.x, ROW_H));
+                    painter.rect_filled(row, 0.0, v.selection.bg_fill);
+                }
+                for (c, value) in line.iter().enumerate().take(c1).skip(c0) {
+                    let out = skipped || last_col.is_some_and(|l| c + 1 > l);
+                    let color = if out { weak_c } else { text_c };
+                    text(cell(col_x(c), y, col_w(c)), value, color);
+                }
+                painter.hline(o.x..=o.x + size.x, y + ROW_H, (1.0, line_c));
+            }
+            for c in c0..c1 {
+                painter.vline(col_x(c + 1), o.y..=o.y + size.y, (1.0, line_c));
+            }
+            // 上の列番号と左の行番号は、スクロールしても見える位置に描く
+            let top = o.y + vp.min.y;
+            let left = o.x + vp.min.x;
+            painter.rect_filled(cell(o.x, top, size.x), 0.0, fixed_bg);
+            for c in c0..c1 {
+                let out = last_col.is_some_and(|l| c + 1 > l);
+                let color = if out { weak_c } else { text_c };
+                text(cell(col_x(c), top, col_w(c)), &(c + 1).to_string(), color);
+                painter.vline(col_x(c + 1), top..=top + ROW_H, (1.0, line_c));
+            }
+            painter.rect_filled(
+                egui::Rect::from_min_size(egui::pos2(left, o.y), vec2(NUM_W, size.y)),
+                0.0,
+                fixed_bg,
+            );
+            for r in r0..r1 {
+                let y = o.y + ROW_H * (r + 1) as f32;
+                text(cell(left, y, NUM_W), &(r + 1).to_string(), weak_c);
+                painter.hline(left..=left + NUM_W, y + ROW_H, (1.0, line_c));
+            }
+            painter.rect_filled(cell(left, top, NUM_W), 0.0, fixed_bg);
+            painter.hline(o.x..=o.x + size.x, top + ROW_H, (1.0, line_c));
+            painter.vline(left + NUM_W, o.y..=o.y + size.y, (1.0, line_c));
+            // 指の下のセル（行番号 1 から, 列 0 から）。列番号の行の上は除く
+            let at = |pos: egui::Pos2| {
+                let r = ((pos.y - o.y) / ROW_H) as usize;
+                let dx = pos.x - o.x - NUM_W;
+                let c = (dx >= 0.0).then(|| xs[..cols].partition_point(|&x| x <= dx) - 1);
+                (pos.y >= top + ROW_H && (1..=rows).contains(&r)).then_some((r, c))
+            };
+            // 幅に収まらず切れている値は、指を置くと全体を出す（左の行番号の上は除く）
+            if let Some((r, Some(c))) = resp.hover_pos().and_then(at)
+                && resp.hover_pos().is_some_and(|p| p.x >= left + NUM_W)
+                && let Some(s) = p.cells[r - 1].get(c)
+                && char_width(s) > col_w(c)
+            {
+                resp.clone().on_hover_text(s);
+            }
+            if resp.clicked()
+                && let Some((r, _)) = resp.interact_pointer_pos().and_then(at)
+            {
+                clicked = Some(r);
+            }
+        });
+    clicked
+}
+
+/// 値を表示するのに要るおおよその幅（全角は 2 文字分）
+fn char_width(s: &str) -> f32 {
+    let units: usize = s
+        .chars()
+        .take(CELL_CHARS)
+        .map(|c| if c.is_ascii() { 1 } else { 2 })
+        .sum();
+    units as f32 * CHAR_W + 10.0
+}
+
+/// 列ごとの左端の位置（最後に全体の幅）。幅は中身に合わせ、COL_MIN〜COL_MAX に収める
+fn column_offsets(p: &Preview) -> Vec<f32> {
+    let cols = p.cells.iter().map(Vec::len).max().unwrap_or(0);
+    let mut widths = vec![COL_MIN; cols];
+    for line in &p.cells {
+        for (w, s) in widths.iter_mut().zip(line) {
+            *w = w.max(char_width(s));
+        }
+    }
+    let mut xs = Vec::with_capacity(cols + 1);
+    let mut x = 0.0;
+    xs.push(x);
+    for w in widths {
+        x += w.min(COL_MAX);
+        xs.push(x);
+    }
+    xs
+}
+
 /// 窓の中身。適用を押したら apply に指定を入れて閉じる
 fn read_opts_body(
     ui: &mut egui::Ui,
@@ -194,6 +351,7 @@ fn read_opts_body(
     ui.add_space(4.0);
     let header = d.shown_header();
     let last_row = parse_count(&d.last_row).ok().flatten();
+    let last_col = parse_count(&d.last_col).ok().flatten();
     let list_h = (ui.available_height() - 140.0).max(120.0);
     let mut clicked = None;
     egui::Frame::NONE
@@ -210,27 +368,7 @@ fn read_opts_body(
                 ));
                 return;
             };
-            ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-                for (i, line) in p.lines.iter().enumerate() {
-                    let n = i + 1;
-                    // 見出しより前と、読む範囲より後ろの行は薄くする（読まない行）
-                    let outside = header.is_some_and(|h| n < h) || last_row.is_some_and(|l| n > l);
-                    let text: String = line.chars().take(PREVIEW_CHARS).collect();
-                    let mut text = RichText::new(text);
-                    if outside {
-                        text = text.weak();
-                    }
-                    ui.horizontal(|ui| {
-                        ui.add_sized(
-                            [40.0, 18.0],
-                            egui::Label::new(RichText::new(n.to_string()).weak()),
-                        );
-                        if ui.selectable_label(header == Some(n), text).clicked() {
-                            clicked = Some(n);
-                        }
-                    });
-                }
-            });
+            clicked = preview_table(ui, p, &d.xs, header, last_row, last_col);
         });
     if let Some(n) = clicked {
         d.mode = HeaderMode::Line;
@@ -344,6 +482,7 @@ mod tests {
             id: 0,
             files: 1,
             preview: None,
+            xs: Vec::new(),
             mode,
             header: header.into(),
             last_row: row.into(),
