@@ -779,6 +779,11 @@ impl App {
         let Some(old) = self.sources[idx].data.clone() else {
             return;
         };
+        // 横軸が日付と行番号の間で変わったら、時間ずらしの量・表示範囲・履歴は前の単位のものなので使えない
+        let axis_changed = old.is_row_axis() != new.is_row_axis();
+        if axis_changed {
+            self.sources[idx].offset_ms = 0.0;
+        }
         new.shift_time(self.sources[idx].offset_ms);
         // 演算列を作り直す（列がなくなって計算できないものは飛ばす）
         let mut lost = Vec::new();
@@ -832,15 +837,21 @@ impl App {
             self.undo.reset();
         }
         // 横軸が日付と行番号の間で変わったら、目盛りの単位が変わるので表示範囲を全体に戻す
-        let axis_changed = old.is_row_axis() != new.is_row_axis();
+        // 重ねた線は別のデータのグラフにもあるので、表示範囲はどのグラフも全体に戻す
+        if axis_changed {
+            for g in &mut self.graphs {
+                g.set_view(0.0, 0.0);
+            }
+            self.tabs.reset_views();
+            self.view_history.reset();
+            self.undo.reset();
+        }
         for g in &mut self.graphs {
             if g.src != Some(idx) {
                 continue;
             }
             (g.col, g.x_col) = (same_name(g.col), same_name(g.x_col));
-            if axis_changed {
-                g.set_view(0.0, 0.0);
-            } else if let Some((end, delta)) = grown
+            if let Some((end, delta)) = grown.filter(|_| !axis_changed)
                 && self.follow
                 && g.view_max > g.view_min
                 && g.view_max >= end
