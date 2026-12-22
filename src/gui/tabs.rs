@@ -65,10 +65,12 @@ impl ViewTabs {
     /// しまってあるビューのグラフを全部、全体の表示に戻す（横軸の単位が変わったとき）
     pub fn reset_views(&mut self) {
         for (i, tab) in self.list.iter_mut().enumerate() {
-            if i != self.current {
-                for g in &mut tab.graphs {
-                    g.set_view(0.0, 0.0);
-                }
+            // 今のビューのグラフは App::graphs にある
+            if i == self.current {
+                continue;
+            }
+            for g in &mut tab.graphs {
+                g.set_view(0.0, 0.0);
             }
         }
     }

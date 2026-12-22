@@ -832,26 +832,24 @@ impl App {
         let id = self.sources[idx].id;
         // しまってあるビューのグラフも付け替える
         self.tabs.remap_columns(id, same_name);
-        if remap.iter().enumerate().any(|(i, c)| *c != Some(i)) {
-            // 取り消しの履歴は古い列の番号で持っているので使えない
+        if axis_changed || remap.iter().enumerate().any(|(i, c)| *c != Some(i)) {
+            // 取り消しの履歴は古い列の番号や古い横軸の単位で持っているので使えない
             self.undo.reset();
         }
         // 横軸が日付と行番号の間で変わったら、目盛りの単位が変わるので表示範囲を全体に戻す
         // 重ねた線は別のデータのグラフにもあるので、表示範囲はどのグラフも全体に戻す
+        // （全体に戻したグラフは、下の「末尾を表示していたら進める」にも入らない）
         if axis_changed {
-            for g in &mut self.graphs {
-                g.set_view(0.0, 0.0);
-            }
+            self.reset_view();
             self.tabs.reset_views();
             self.view_history.reset();
-            self.undo.reset();
         }
         for g in &mut self.graphs {
             if g.src != Some(idx) {
                 continue;
             }
             (g.col, g.x_col) = (same_name(g.col), same_name(g.x_col));
-            if let Some((end, delta)) = grown.filter(|_| !axis_changed)
+            if let Some((end, delta)) = grown
                 && self.follow
                 && g.view_max > g.view_min
                 && g.view_max >= end
