@@ -45,7 +45,9 @@ pub struct ReadDlg {
     xs: Vec<f32>,
     mode: HeaderMode,
     header: String,
+    first_row: String,
     last_row: String,
+    first_col: String,
     last_col: String,
 }
 
@@ -81,7 +83,9 @@ impl ReadDlg {
             preview,
             mode,
             header,
+            first_row: text_of(r.first_row),
             last_row: text_of(r.last_row),
+            first_col: text_of(r.first_col),
             last_col: text_of(r.last_col),
         }
     }
@@ -102,22 +106,34 @@ impl ReadDlg {
             },
         };
         let bad = tr!(
-            "「行目まで」「列目まで」は 1 以上の整数か、空欄にしてください。",
-            "\"Up to row\" and \"Up to column\" must be a whole number of 1 or more, or empty."
+            "読む行・読む列は 1 以上の整数か、空欄にしてください。",
+            "Rows and columns must be a whole number of 1 or more, or empty."
         );
+        let first_row = parse_count(&self.first_row).map_err(|()| bad)?;
         let last_row = parse_count(&self.last_row).map_err(|()| bad)?;
+        let first_col = parse_count(&self.first_col).map_err(|()| bad)?;
         let last_col = parse_count(&self.last_col).map_err(|()| bad)?;
-        if let (Some(h), Some(last)) = (header, last_row)
-            && h >= last
+        let h = header.filter(|&h| h > 0);
+        if let (Some(h), Some(r)) = (h, first_row.or(last_row))
+            && h >= r
         {
             return Err(tr!(
-                "「行目まで」は見出し行より後ろの行にしてください。",
-                "\"Up to row\" must be after the header row."
+                "読む行は見出し行より後ろにしてください。",
+                "The rows to read must be after the header row."
+            ));
+        }
+        let reversed = |a: Option<usize>, b: Option<usize>| a.zip(b).is_some_and(|(a, b)| a > b);
+        if reversed(first_row, last_row) || reversed(first_col, last_col) {
+            return Err(tr!(
+                "「から」は「まで」以下にしてください。",
+                "The start must not be after the end."
             ));
         }
         Ok(ReadOptions {
             header,
+            first_row,
             last_row,
+            first_col,
             last_col,
         })
     }
@@ -188,12 +204,14 @@ fn preview_table(
     p: &Preview,
     xs: &[f32],
     header: Option<usize>,
-    last_row: Option<usize>,
-    last_col: Option<usize>,
+    (first_row, last_row): (Option<usize>, Option<usize>),
+    (first_col, last_col): (Option<usize>, Option<usize>),
 ) -> Option<usize> {
     let rows = p.cells.len();
     let cols = xs.len().saturating_sub(1);
     let width = xs.last().copied().unwrap_or(0.0);
+    let col_out =
+        |c: usize| first_col.is_some_and(|a| c + 1 < a) || last_col.is_some_and(|b| c + 1 > b);
     let mut clicked = None;
     ScrollArea::both()
         .auto_shrink(false)
@@ -234,13 +252,15 @@ fn preview_table(
             for (r, line) in p.cells.iter().enumerate().take(r1).skip(r0) {
                 let n = r + 1;
                 let y = o.y + ROW_H * (r + 1) as f32;
-                let skipped = header.is_some_and(|h| n < h) || last_row.is_some_and(|l| n > l);
+                let skipped = header.is_some_and(|h| n < h)
+                    || first_row.is_some_and(|f| n < f && header != Some(n))
+                    || last_row.is_some_and(|l| n > l);
                 if header == Some(n) {
                     let row = egui::Rect::from_min_size(egui::pos2(o.x, y), vec2(size.x, ROW_H));
                     painter.rect_filled(row, 0.0, v.selection.bg_fill);
                 }
                 for (c, value) in line.iter().enumerate().take(c1).skip(c0) {
-                    let out = skipped || last_col.is_some_and(|l| c + 1 > l);
+                    let out = skipped || col_out(c);
                     let color = if out { weak_c } else { text_c };
                     text(cell(col_x(c), y, col_w(c)), value, color);
                 }
@@ -254,7 +274,7 @@ fn preview_table(
             let left = o.x + vp.min.x;
             painter.rect_filled(cell(o.x, top, size.x), 0.0, fixed_bg);
             for c in c0..c1 {
-                let out = last_col.is_some_and(|l| c + 1 > l);
+                let out = col_out(c);
                 let color = if out { weak_c } else { text_c };
                 text(cell(col_x(c), top, col_w(c)), &(c + 1).to_string(), color);
                 painter.vline(col_x(c + 1), top..=top + ROW_H, (1.0, line_c));
@@ -350,7 +370,9 @@ fn read_opts_body(
     );
     ui.add_space(4.0);
     let header = d.shown_header();
+    let first_row = parse_count(&d.first_row).ok().flatten();
     let last_row = parse_count(&d.last_row).ok().flatten();
+    let first_col = parse_count(&d.first_col).ok().flatten();
     let last_col = parse_count(&d.last_col).ok().flatten();
     let list_h = (ui.available_height() - 140.0).max(120.0);
     let mut clicked = None;
@@ -368,7 +390,14 @@ fn read_opts_body(
                 ));
                 return;
             };
-            clicked = preview_table(ui, p, &d.xs, header, last_row, last_col);
+            clicked = preview_table(
+                ui,
+                p,
+                &d.xs,
+                header,
+                (first_row, last_row),
+                (first_col, last_col),
+            );
         });
     if let Some(n) = clicked {
         d.mode = HeaderMode::Line;
@@ -423,14 +452,25 @@ fn read_opts_body(
             ui.end_row();
             ui.label(tr!("読む行", "Rows"));
             ui.horizontal(|ui| {
-                ui.add(TextEdit::singleline(&mut d.last_row).desired_width(80.0));
-                ui.label(tr!("行目まで（空欄は最後まで）", "= last line (empty: to the end)"));
+                ui.add(TextEdit::singleline(&mut d.first_row).desired_width(60.0));
+                ui.label(tr!("行目から", "to"));
+                ui.add(TextEdit::singleline(&mut d.last_row).desired_width(60.0));
+                ui.label(tr!("行目まで", "(lines)"))
+                    .on_hover_text(tr!(
+                        "空欄なら、始めは見出しの次の数値の行から、終わりは最後まで",
+                        "Empty: from the first numeric line after the header, to the end"
+                    ));
             });
             ui.end_row();
             ui.label(tr!("読む列", "Columns"));
             ui.horizontal(|ui| {
-                ui.add(TextEdit::singleline(&mut d.last_col).desired_width(80.0));
-                ui.label(tr!("列目まで（空欄はすべて）", "= last column (empty: all)"));
+                ui.add(TextEdit::singleline(&mut d.first_col).desired_width(60.0));
+                ui.label(tr!("列目から", "to"));
+                ui.add(TextEdit::singleline(&mut d.last_col).desired_width(60.0));
+                ui.label(tr!("列目まで", "(columns)")).on_hover_text(tr!(
+                    "空欄なら端まで。横軸の日付の列は、範囲の外にあっても横軸に使う",
+                    "Empty: to the edge. The date column is used as the X axis even outside the range"
+                ));
             });
             ui.end_row();
         });
@@ -478,6 +518,7 @@ mod tests {
     use super::*;
 
     fn dlg(mode: HeaderMode, header: &str, row: &str, col: &str) -> ReadDlg {
+        let (first, last) = row.split_once('-').unwrap_or(("", row));
         ReadDlg {
             id: 0,
             files: 1,
@@ -485,7 +526,9 @@ mod tests {
             xs: Vec::new(),
             mode,
             header: header.into(),
-            last_row: row.into(),
+            first_row: first.into(),
+            last_row: last.into(),
+            first_col: String::new(),
             last_col: col.into(),
         }
     }
@@ -497,7 +540,9 @@ mod tests {
             o,
             ReadOptions {
                 header: Some(3),
+                first_row: None,
                 last_row: Some(10),
+                first_col: None,
                 last_col: None
             }
         );
@@ -516,5 +561,10 @@ mod tests {
         assert!(dlg(HeaderMode::Auto, "", "", "a").options().is_err());
         // 見出しより前で終わる範囲は読めない
         assert!(dlg(HeaderMode::Line, "5", "5", "").options().is_err());
+        // 範囲の始めと終わり
+        let o = dlg(HeaderMode::Auto, "", "20-30", "").options().unwrap();
+        assert_eq!((o.first_row, o.last_row), (Some(20), Some(30)));
+        assert!(dlg(HeaderMode::Auto, "", "30-20", "").options().is_err());
+        assert!(dlg(HeaderMode::Line, "5", "4-", "").options().is_err());
     }
 }

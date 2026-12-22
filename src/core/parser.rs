@@ -36,9 +36,13 @@ const BLOCK_BYTES: usize = 256 << 20;
 pub struct ReadOptions {
     /// 見出し行（ファイルの何行目か、1 から。Some(0) は見出しなし。None は自動で判定）
     pub header: Option<usize>,
+    /// 何行目からデータとして読むか（ファイルの行番号、1 から。None は自動＝見出しの次の数値の行から）
+    pub first_row: Option<usize>,
     /// 何行目まで読むか（ファイルの行番号、1 から。None は最後まで）
     pub last_row: Option<usize>,
-    /// 何列目まで読むか（1 から。None はすべて）
+    /// 何列目から何列目まで値の列として読むか（1 から。None は端まで）。
+    /// 横軸にする日付の列は、範囲の外にあっても横軸に使う
+    pub first_col: Option<usize>,
     pub last_col: Option<usize>,
 }
 
@@ -295,25 +299,40 @@ fn detect_layout(rows: &[&[u8]], f: Format) -> Option<Layout> {
     Some(Layout { header, data })
 }
 
-/// 見出し行の指定に従って表の形を決める。numbers は rows のそれぞれのファイルでの行番号（0 から）。
-/// 見出しを指定したら、その次からの最初のデータ行をデータの始まりにする（単位の行などを飛ばす）
+/// 見出し行と読み始めの行の指定に従って表の形を決める。numbers は rows のそれぞれのファイルでの行番号（0 から）。
+/// 読み始めを指定しなければ、見出しの次からの最初のデータ行をデータの始まりにする（単位の行などを飛ばす）。
+/// 指定した行が空行なら、その次の行を使う
 fn layout_with(rows: &[&[u8]], numbers: &[usize], f: Format, opts: &ReadOptions) -> Option<Layout> {
-    match opts.header {
-        None => detect_layout(rows, f),
-        Some(0) => detect_layout(rows, f).map(|l| Layout {
-            header: None,
-            data: l.data,
-        }),
-        Some(line) => {
-            // 指定の行が空行なら、その次の行を見出しにする
-            let h = numbers.iter().position(|&n| n + 1 >= line)?;
-            let data = (h + 1..rows.len()).find(|&i| is_data_row(&split(rows[i], f), f))?;
-            Some(Layout {
-                header: Some(h),
-                data,
-            })
-        }
+    let at = |line: usize| numbers.iter().position(|&n| n + 1 >= line);
+    let first = match opts.first_row {
+        Some(line) => Some(at(line)?),
+        None => None,
+    };
+    if let Some(line) = opts.header.filter(|&h| h > 0) {
+        let h = at(line)?;
+        let data = match first {
+            Some(d) => d,
+            None => (h + 1..rows.len()).find(|&i| is_data_row(&split(rows[i], f), f))?,
+        };
+        return (data > h).then_some(Layout {
+            header: Some(h),
+            data,
+        });
     }
+    let mut layout = match (detect_layout(rows, f), first) {
+        (Some(l), None) => l,
+        // 自動で見つけた見出しは、読み始めより前にあるときだけ使う
+        (Some(l), Some(data)) => Layout {
+            header: l.header.filter(|&h| h < data),
+            data,
+        },
+        (None, Some(data)) => Layout { header: None, data },
+        (None, None) => return None,
+    };
+    if opts.header == Some(0) {
+        layout.header = None;
+    }
+    Some(layout)
 }
 
 /// 空でない行と、そのファイルでの行番号（0 から）。base はチャンクの先頭の行番号。
@@ -492,7 +511,8 @@ fn read_file(
     let mut target = block;
     // 次のチャンクの先頭の行番号（行を指定したときだけ数える）
     let mut line_base = 0;
-    let numbered = opts.header.is_some_and(|h| h > 0) || opts.last_row.is_some();
+    let numbered =
+        opts.header.is_some_and(|h| h > 0) || opts.first_row.is_some() || opts.last_row.is_some();
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Ok(());
@@ -535,7 +555,7 @@ fn read_file(
             let Some(layout) = layout_with(&rows, &numbers, f, opts) else {
                 return Ok(());
             };
-            let Some(c) = start_table(&rows, &layout, f, opts.last_col, t) else {
+            let Some(c) = start_table(&rows, &layout, f, opts, t) else {
                 return Ok(());
             };
             columns = Some(c);
@@ -554,20 +574,18 @@ fn read_file(
 }
 
 /// 見出しとデータの最初の行から、列の読み方を決める。続きとして扱えないファイルは None
-/// last_col（1 から）を指定したら、それより右の列は読まない
+/// 列の範囲（opts の first_col〜last_col）を指定したら、その外の列は値の列にしない
 fn start_table(
     rows: &[&[u8]],
     layout: &Layout,
     f: Format,
-    last_col: Option<usize>,
+    opts: &ReadOptions,
     t: &mut Table,
 ) -> Option<Columns> {
-    let mut header = layout.header.map(|h| split(rows[h], f)).unwrap_or_default();
-    let mut sample = split(rows[layout.data], f);
-    if let Some(n) = last_col {
-        header.truncate(n);
-        sample.truncate(n);
-    }
+    let header = layout.header.map(|h| split(rows[h], f)).unwrap_or_default();
+    let sample = split(rows[layout.data], f);
+    let in_range =
+        |i: usize| opts.first_col.is_none_or(|a| i + 1 >= a) && opts.last_col.is_none_or(|b| i < b);
     // 本アプリが行番号軸のデータを出力したファイルは、1 列目が行番号
     // 表示言語が違っても読めるよう、日本語版と英語版の両方の見出しを認める
     let row_column = header.first().is_some_and(|h| {
@@ -580,6 +598,7 @@ fn start_table(
     let keep: Vec<usize> = (0..sample.len())
         .filter(|&i| Some(i) != time_column.map(|(c, _)| c) && !(row_column && i == 0))
         .filter(|&i| sample[i].is_empty() || f.number(sample[i]).is_some())
+        .filter(|&i| in_range(i))
         .collect();
     let names: Vec<String> = keep
         .iter()
@@ -1118,6 +1137,7 @@ mod tests {
             header: Some(3),
             last_row: Some(6),
             last_col: Some(2),
+            ..ReadOptions::default()
         };
         let d = load_with("o.csv", text, opts).unwrap();
         assert_eq!(d.names, vec!["name", "a"]);
@@ -1129,6 +1149,42 @@ mod tests {
         };
         let d = load_with("o.csv", text, opts).unwrap();
         assert_eq!(d.names[0], tr!("列1", "Col1"));
+        // 6〜6 行目だけ（見出しは 3 行目）
+        let opts = ReadOptions {
+            header: Some(3),
+            first_row: Some(6),
+            last_row: Some(6),
+            ..ReadOptions::default()
+        };
+        let d = load_with("o.csv", text, opts).unwrap();
+        assert_eq!(d.cols[1], vec![11.0]);
+        // 見出しは自動のまま 7 行目から（自動の見出し＝5 行目の単位の行はそのまま使う）
+        let opts = ReadOptions {
+            first_row: Some(7),
+            ..ReadOptions::default()
+        };
+        let d = load_with("o.csv", text, opts).unwrap();
+        assert_eq!(d.names, vec!["unit", "V", "A", "W"]);
+        assert_eq!(d.cols[1], vec![12.0]);
+        // 3〜4 列目だけ（横軸の日付の列はないので行番号）
+        let opts = ReadOptions {
+            header: Some(3),
+            first_col: Some(3),
+            last_col: Some(4),
+            ..ReadOptions::default()
+        };
+        let d = load_with("o.csv", text, opts).unwrap();
+        assert_eq!(d.names, vec!["b", "c"]);
+        // 日付の列は範囲の外でも横軸に使う
+        let dated = "time,a,b\n2026/01/01 00:00:00,1,2\n2026/01/01 00:00:01,3,4\n";
+        let opts = ReadOptions {
+            first_col: Some(3),
+            ..ReadOptions::default()
+        };
+        let d = load_with("t.csv", dated, opts).unwrap();
+        assert_eq!(d.names, vec!["b"]);
+        assert!(!d.is_row_axis());
+        assert_eq!(d.cols[0], vec![2.0, 4.0]);
         // 見出しの行がファイルより後ろなら読めない
         let opts = ReadOptions {
             header: Some(99),

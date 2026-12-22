@@ -177,7 +177,7 @@ const USAGE_JA: &str = concat!(
     "【6. データ整理・データクリア】\n",
     "・「データ整理」ボタン: 読み込み済みのデータを一覧から選び、結合や削除ができます。\n",
     "  「↑ 上へ」「↓ 下へ」で、選んだデータの並びを変えられます（ソース欄の選択肢の順になります）。\n",
-    "  「読み込み設定」で、選んだ 1 件の見出し行（自動・なし・行番号）と、何行目まで・何列目まで読むかを決めて\n",
+    "  「読み込み設定」で、選んだ 1 件の見出し行（自動・なし・行番号）と、何行目から何行目まで・何列目から何列目まで読むかを決めて\n",
     "  読み込み直せます（ファイルの先頭を見ながら、行をクリックして見出しにできます）。ドロップしたときは自動のままです。\n",
     "・「データクリア」ボタン: 読み込んだデータをすべて消去し、初期状態に戻します。\n",
     "\n",
@@ -616,7 +616,7 @@ const USAGE_EN: &str = r#"
 
 [6. Data Management and Clear Data]
 - "Data Management": merge or delete loaded data from a list. "Up" / "Down" reorders the selected data (the order of the source lists).
-  "Read..." sets the header row (auto, none or a line number) and the last row and column to read for one item, then reloads it (click a line in the preview to use it as the header). Dropped files are still read automatically.
+  "Read..." sets the header row (auto, none or a line number) and the range of rows and columns to read for one item, then reloads it (click a line in the preview to use it as the header). Dropped files are still read automatically.
 - "Clear Data": removes all loaded data and returns to the initial state.
 
 [7. Display Settings]
