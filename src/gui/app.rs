@@ -756,9 +756,7 @@ impl App {
         // 読み込み設定を変えた読み込みなら、読めたら新しい指定にする（読めなければ前の設定のまま）。
         // 先に積まれていた前の指定での読み込み（追記の追従など）は、指定の切り替えに使わない
         let src = &mut self.sources[idx];
-        let changed = (src.read_next == Some(opts))
-            .then(|| src.read_next.take())
-            .flatten();
+        let changed = src.read_next.take_if(|r| *r == opts);
         let readable = matches!(&data, Ok(Some(d)) if d.count() > 0);
         if let Some(r) = changed.filter(|_| readable) {
             src.read = r;
@@ -815,15 +813,15 @@ impl App {
             .iter()
             .map(|name| new.names.iter().position(|n| n == name))
             .collect();
+        let mut taken = vec![false; new.names.len()];
+        for &c in by_name.iter().flatten() {
+            taken[c] = true;
+        }
         let by_place = changed.is_some();
         let remap: Vec<Option<usize>> = by_name
             .iter()
             .enumerate()
-            .map(|(i, c)| {
-                c.or_else(|| {
-                    (by_place && i < new.names.len() && !by_name.contains(&Some(i))).then_some(i)
-                })
-            })
+            .map(|(i, c)| c.or_else(|| (by_place && taken.get(i) == Some(&false)).then_some(i)))
             .collect();
         let same_name = |c: Option<usize>| c.and_then(|c| remap.get(c).copied().flatten());
         let id = self.sources[idx].id;

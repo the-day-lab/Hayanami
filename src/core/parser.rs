@@ -47,10 +47,22 @@ pub struct ReadOptions {
 }
 
 impl ReadOptions {
-    /// 全部自動か
-    pub fn is_auto(&self) -> bool {
-        *self == Self::default()
+    /// 行番号で指定した見出し行（自動・見出しなしは None）
+    pub fn header_line(&self) -> Option<usize> {
+        self.header.filter(|&h| h > 0)
     }
+
+    /// i 列目（0 から）が読む列の範囲に入るか
+    pub fn col_in_range(&self, i: usize) -> bool {
+        self.first_col.is_none_or(|a| i + 1 >= a) && self.last_col.is_none_or(|b| i < b)
+    }
+}
+
+/// ファイルの行番号 line（1 から）の行、それが空行ならその次の行が、rows の何番目か。
+/// numbers は rows のそれぞれのファイルでの行番号（0 から、小さい順）
+fn row_at(numbers: &[usize], line: usize) -> Option<usize> {
+    let i = numbers.partition_point(|&n| n + 1 < line);
+    (i < numbers.len()).then_some(i)
 }
 
 /// 表の形
@@ -303,13 +315,12 @@ fn detect_layout(rows: &[&[u8]], f: Format) -> Option<Layout> {
 /// 読み始めを指定しなければ、見出しの次からの最初のデータ行をデータの始まりにする（単位の行などを飛ばす）。
 /// 指定した行が空行なら、その次の行を使う
 fn layout_with(rows: &[&[u8]], numbers: &[usize], f: Format, opts: &ReadOptions) -> Option<Layout> {
-    let at = |line: usize| numbers.iter().position(|&n| n + 1 >= line);
     let first = match opts.first_row {
-        Some(line) => Some(at(line)?),
+        Some(line) => Some(row_at(numbers, line)?),
         None => None,
     };
-    if let Some(line) = opts.header.filter(|&h| h > 0) {
-        let h = at(line)?;
+    if let Some(line) = opts.header_line() {
+        let h = row_at(numbers, line)?;
         let data = match first {
             Some(d) => d,
             None => (h + 1..rows.len()).find(|&i| is_data_row(&split(rows[i], f), f))?,
@@ -335,12 +346,13 @@ fn layout_with(rows: &[&[u8]], numbers: &[usize], f: Format, opts: &ReadOptions)
     Some(layout)
 }
 
-/// 空でない行と、そのファイルでの行番号（0 から）。base はチャンクの先頭の行番号。
+/// 空でない行と、そのファイルでの行番号（0 から。with_numbers のときだけ）。base はチャンクの先頭の行番号。
 /// last_row（1 から）より後ろの行は採らない。チャンクの行数と、last_row に届いたかも返す
 fn numbered_rows(
     chunk: &[u8],
     base: usize,
     last_row: Option<usize>,
+    with_numbers: bool,
 ) -> (Vec<&[u8]>, Vec<usize>, usize, bool) {
     let (mut rows, mut numbers) = (Vec::new(), Vec::new());
     let mut n = 0;
@@ -350,7 +362,9 @@ fn numbered_rows(
         }
         if !is_blank(line) {
             rows.push(line);
-            numbers.push(base + n);
+            if with_numbers {
+                numbers.push(base + n);
+            }
         }
         n += 1;
     }
@@ -364,8 +378,40 @@ pub struct Preview {
     /// 自動で判定した見出し行とデータの始まり（ファイルの行番号、1 から）
     pub auto_header: Option<usize>,
     pub auto_data: Option<usize>,
-    /// データの最初の行の列数
-    pub columns: usize,
+}
+
+impl Preview {
+    /// 自動で判定したデータの最初の行の列数
+    pub fn columns(&self) -> usize {
+        self.auto_data
+            .and_then(|r| self.cells.get(r - 1))
+            .map_or(0, Vec::len)
+    }
+}
+
+/// ファイルの先頭を、max_lines 行か max_bytes に届くまで読む。
+/// ファイルの終わりまで読めたとき以外は、途中で切れた最後の行を捨てる。BOM は付いたまま
+fn read_head(path: &str, max_lines: usize, max_bytes: usize) -> Option<Vec<u8>> {
+    let mut file = File::open(path).ok()?;
+    let mut head = Vec::new();
+    let mut part = vec![0; (1 << 16).min(max_bytes)];
+    let mut newlines = 0;
+    let mut eof = false;
+    while head.len() < max_bytes && newlines < max_lines {
+        let n = file
+            .read(&mut part[..(max_bytes - head.len()).min(1 << 16)])
+            .ok()?;
+        if n == 0 {
+            eof = true;
+            break;
+        }
+        newlines += part[..n].iter().filter(|&&c| c == b'\n').count();
+        head.extend_from_slice(&part[..n]);
+    }
+    if !eof && let Some(end) = head.iter().rposition(|&c| c == b'\n') {
+        head.truncate(end);
+    }
+    Some(head)
 }
 
 /// 先頭の表示で読む大きさの上限
@@ -376,33 +422,15 @@ pub fn preview(path: &str, max: usize) -> Option<Preview> {
     let tab = delimiter_is_tab(path)?;
     // max 行に届くまで読む（列が多いと 1 行が数 KB になるため、決まった大きさでは行が足りない）。
     // 1 行がとても長いファイルで読みすぎないよう、PREVIEW_BYTES で打ち切る
-    let mut file = File::open(path).ok()?;
-    let mut head = Vec::new();
-    let mut part = vec![0; 1 << 16];
-    let mut newlines = 0;
-    let mut eof = false;
-    while head.len() < PREVIEW_BYTES && newlines < max {
-        let n = file.read(&mut part).ok()?;
-        if n == 0 {
-            eof = true;
-            break;
-        }
-        newlines += part[..n].iter().filter(|&&c| c == b'\n').count();
-        head.extend_from_slice(&part[..n]);
-    }
-    // 途中で切れた最後の行は使わない（ファイルの終わりまで読めたときを除く）
-    if !eof && let Some(end) = head.iter().rposition(|&c| c == b'\n') {
-        head.truncate(end);
-    }
+    let head = read_head(path, max, PREVIEW_BYTES)?;
     let head = strip_bom(&head);
-    let (rows, numbers, _, _) = numbered_rows(head, 0, None);
+    let (rows, numbers, _, _) = numbered_rows(head, 0, None, true);
     let f = sniff(&rows, tab);
     let layout = detect_layout(&rows, f);
     Some(Preview {
         cells: lines(head)
             .take(max)
             .map(|l| {
-                let l = l.strip_suffix(b"\r").unwrap_or(l);
                 if is_blank(l) {
                     Vec::new()
                 } else {
@@ -414,8 +442,7 @@ pub fn preview(path: &str, max: usize) -> Option<Preview> {
             .as_ref()
             .and_then(|l| l.header)
             .map(|h| numbers[h] + 1),
-        auto_data: layout.as_ref().map(|l| numbers[l.data] + 1),
-        columns: layout.map_or(0, |l| split(rows[l.data], f).len()),
+        auto_data: layout.map(|l| numbers[l.data] + 1),
     })
 }
 
@@ -438,19 +465,9 @@ pub fn is_loadable(path: &str) -> bool {
     let Some(tab) = delimiter_is_tab(path) else {
         return false;
     };
-    let Ok(f) = std::fs::File::open(path) else {
+    let Some(head) = read_head(path, usize::MAX, 1 << 16) else {
         return false;
     };
-    let mut head = Vec::new();
-    if f.take(1 << 16).read_to_end(&mut head).is_err() {
-        return false;
-    }
-    // 途中で切れた最後の行は使わない
-    if head.len() == 1 << 16
-        && let Some(end) = head.iter().rposition(|&c| c == b'\n')
-    {
-        head.truncate(end);
-    }
     let rows: Vec<&[u8]> = lines(strip_bom(&head)).filter(|l| !is_blank(l)).collect();
     detect_layout(&rows, sniff(&rows, tab)).is_some()
 }
@@ -509,10 +526,8 @@ fn read_file(
     });
     let mut buf = Vec::new();
     let mut target = block;
-    // 次のチャンクの先頭の行番号（行を指定したときだけ数える）
+    // 次のチャンクの先頭の行番号
     let mut line_base = 0;
-    let numbered =
-        opts.header.is_some_and(|h| h > 0) || opts.first_row.is_some() || opts.last_row.is_some();
     loop {
         if cancel.load(Ordering::Relaxed) {
             return Ok(());
@@ -535,21 +550,16 @@ fn read_file(
         if columns.is_none() {
             chunk = strip_bom(chunk);
         }
-        let (rows, numbers, limit) = if numbered {
-            let (rows, numbers, n, limit) = numbered_rows(chunk, line_base, opts.last_row);
-            line_base += n;
-            (rows, numbers, limit)
-        } else {
-            let rows: Vec<&[u8]> = lines(chunk).filter(|l| !is_blank(l)).collect();
-            (rows, Vec::new(), false)
-        };
+        // 行番号は表の形を決める最初のチャンクでだけ使う
+        let (rows, numbers, n, limit) =
+            numbered_rows(chunk, line_base, opts.last_row, columns.is_none());
+        line_base += n;
         let mut data = &rows[..];
         if columns.is_none() {
             // 見出しを指定したら、それより前の行は区切りの判定に使わない
             let from = opts
-                .header
-                .filter(|_| numbered)
-                .and_then(|h| numbers.iter().position(|&n| n + 1 >= h))
+                .header_line()
+                .and_then(|h| row_at(&numbers, h))
                 .unwrap_or(0);
             let f = sniff(&rows[from..], tab);
             let Some(layout) = layout_with(&rows, &numbers, f, opts) else {
@@ -584,8 +594,6 @@ fn start_table(
 ) -> Option<Columns> {
     let header = layout.header.map(|h| split(rows[h], f)).unwrap_or_default();
     let sample = split(rows[layout.data], f);
-    let in_range =
-        |i: usize| opts.first_col.is_none_or(|a| i + 1 >= a) && opts.last_col.is_none_or(|b| i < b);
     // 本アプリが行番号軸のデータを出力したファイルは、1 列目が行番号
     // 表示言語が違っても読めるよう、日本語版と英語版の両方の見出しを認める
     let row_column = header.first().is_some_and(|h| {
@@ -598,7 +606,7 @@ fn start_table(
     let keep: Vec<usize> = (0..sample.len())
         .filter(|&i| Some(i) != time_column.map(|(c, _)| c) && !(row_column && i == 0))
         .filter(|&i| sample[i].is_empty() || f.number(sample[i]).is_some())
-        .filter(|&i| in_range(i))
+        .filter(|&i| opts.col_in_range(i))
         .collect();
     let names: Vec<String> = keep
         .iter()
@@ -1236,7 +1244,7 @@ mod tests {
         ];
         assert_eq!(pv.cells, want);
         assert_eq!(
-            (pv.auto_header, pv.auto_data, pv.columns),
+            (pv.auto_header, pv.auto_data, pv.columns()),
             (Some(3), Some(4), 2)
         );
     }

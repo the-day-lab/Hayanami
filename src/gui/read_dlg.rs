@@ -1,7 +1,7 @@
 //! データ整理の「読み込み設定」：見出し行・何行目まで・何列目まで読むかを決めて読み込み直す。
 //! ドロップやファイルを開いたときは今までどおり全部自動で、ここで決めたソースだけが指定に従う
 
-use super::app::App;
+use super::app::{App, size_grip_strip};
 use super::dialogs::dialog_builder;
 use super::state::{Source, source_label};
 use super::{msgbox, platform, theme};
@@ -114,7 +114,11 @@ impl ReadDlg {
         let last_row = parse_count(&self.last_row).map_err(|()| bad)?;
         let first_col = parse_count(&self.first_col).map_err(|()| bad)?;
         let last_col = parse_count(&self.last_col).map_err(|()| bad)?;
-        let h = header.filter(|&h| h > 0);
+        let h = ReadOptions {
+            header,
+            ..ReadOptions::default()
+        }
+        .header_line();
         if let (Some(h), Some(r)) = (h, first_row.or(last_row))
             && h >= r
         {
@@ -164,6 +168,8 @@ impl App {
             if ui.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
                 open = false;
             }
+            // 大きさを変えられるほかの窓と同じく、右下につまみを付ける
+            size_grip_strip(ui, theme::btnface());
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(theme::btnface()).inner_margin(8.0))
                 .show(ui, |ui| {
@@ -212,8 +218,13 @@ fn preview_table(
     let rows = p.cells.len();
     let cols = xs.len().saturating_sub(1);
     let width = xs.last().copied().unwrap_or(0.0);
-    let col_out =
-        |c: usize| first_col.is_some_and(|a| c + 1 < a) || last_col.is_some_and(|b| c + 1 > b);
+    // 読む列の範囲の判定は、読み込みと同じものを使う
+    let range = ReadOptions {
+        first_col,
+        last_col,
+        ..ReadOptions::default()
+    };
+    let col_out = |c: usize| !range.col_in_range(c);
     let mut clicked = None;
     ScrollArea::both()
         .auto_shrink(false)
@@ -228,7 +239,7 @@ fn preview_table(
             let (text_c, weak_c) = (v.text_color(), v.weak_text_color());
             let line_c = v.widgets.noninteractive.bg_stroke.color;
             // 固定の行・列は下のセルが透けないよう、不透明な色で塗る
-            let fixed_bg = v.panel_fill;
+            let fixed_bg = theme::btnface();
             // 見えている行・列の範囲（列の左端 xs は表の左からの位置）
             let r0 = ((vp.min.y / ROW_H) as usize).saturating_sub(1);
             let r1 = ((vp.max.y / ROW_H).ceil() as usize).min(rows);
@@ -294,18 +305,18 @@ fn preview_table(
             painter.rect_filled(cell(left, top, NUM_W), 0.0, fixed_bg);
             painter.hline(o.x..=o.x + size.x, top + ROW_H, (1.0, line_c));
             painter.vline(left + NUM_W, o.y..=o.y + size.y, (1.0, line_c));
-            // 指の下のセル（行番号 1 から, 列 0 から）。列番号の行の上は除く
+            // 指の下のセル（行番号 1 から, 列 0 から）。列番号の行の上は除く。
+            // 左の行番号の上では列を None にする
             let at = |pos: egui::Pos2| {
                 let r = ((pos.y - o.y) / ROW_H) as usize;
                 let dx = pos.x - o.x - NUM_W;
-                let c = (dx >= 0.0)
+                let c = (pos.x >= left + NUM_W)
                     .then(|| xs[..cols].partition_point(|&x| x <= dx).checked_sub(1))
                     .flatten();
                 (pos.y >= top + ROW_H && (1..=rows).contains(&r)).then_some((r, c))
             };
-            // 幅に収まらず切れている値は、指を置くと全体を出す（左の行番号の上は除く）
+            // 幅に収まらず切れている値は、指を置くと全体を出す
             if let Some((r, Some(c))) = resp.hover_pos().and_then(at)
-                && resp.hover_pos().is_some_and(|p| p.x >= left + NUM_W)
                 && let Some(s) = p.cells[r - 1].get(c)
                 && char_width(s) > col_w(c)
             {
@@ -415,25 +426,19 @@ fn read_opts_body(
     }
     ui.add_space(4.0);
     if let Some(p) = &d.preview {
-        let auto = match (p.auto_header, p.auto_data) {
-            (Some(h), Some(r)) => tr!(
-                format!(
-                    "自動の判定：見出し {h} 行目、データ {r} 行目から、{} 列",
-                    p.columns
-                ),
-                format!(
-                    "Auto: header on line {h}, data from line {r}, {} columns",
-                    p.columns
+        let auto = match p.auto_data {
+            Some(r) => {
+                let head = match p.auto_header {
+                    Some(h) => tr!(format!("見出し {h} 行目"), format!("header on line {h}")),
+                    None => tr!("見出しなし", "no header").to_string(),
+                };
+                let n = p.columns();
+                tr!(
+                    format!("自動の判定：{head}、データ {r} 行目から、{n} 列"),
+                    format!("Auto: {head}, data from line {r}, {n} columns")
                 )
-            ),
-            (None, Some(r)) => tr!(
-                format!(
-                    "自動の判定：見出しなし、データ {r} 行目から、{} 列",
-                    p.columns
-                ),
-                format!("Auto: no header, data from line {r}, {} columns", p.columns)
-            ),
-            _ => tr!("自動の判定：表が見つからない", "Auto: no table found").to_string(),
+            }
+            None => tr!("自動の判定：表が見つからない", "Auto: no table found").to_string(),
         };
         ui.label(auto);
     }
@@ -556,11 +561,9 @@ mod tests {
                 last_col: None
             }
         );
-        assert!(
-            dlg(HeaderMode::Auto, "x", "", "")
-                .options()
-                .unwrap()
-                .is_auto()
+        assert_eq!(
+            dlg(HeaderMode::Auto, "x", "", "").options().unwrap(),
+            ReadOptions::default()
         );
         assert_eq!(
             dlg(HeaderMode::None, "", "", "2").options().unwrap().header,
