@@ -24,8 +24,8 @@ struct ParseJob {
 
 /// スレッドから画面へ届く知らせ
 pub enum ImportEvent {
-    /// パース完了（id, 結果, 所要秒）。Err は中止した理由の文章
-    Parsed(u64, Result<Option<LogData>, String>, f64),
+    /// パース完了（id, 結果, 所要秒, 使った読み込みの指定）。Err は中止した理由の文章
+    Parsed(u64, Result<Option<LogData>, String>, f64, ReadOptions),
     /// ZIP の解凍完了（中のデータファイル）
     ZipExpanded(Vec<String>),
 }
@@ -102,6 +102,7 @@ impl ImportManager {
                 job.id,
                 data,
                 start.elapsed().as_secs_f64(),
+                job.opts,
             ));
             ctx.request_repaint();
         });

@@ -836,11 +836,20 @@ fn parse_blocks(
             .sum(),
         ..Table::default()
     };
-    for p in paths {
+    // 行の指定（見出し行・読む行）は 1 本目のファイルにだけ使う。連番の 2 本目からは前置きの
+    // ないことが多く、同じ行番号を当てるとデータの行を見出しにしてしまうため。
+    // 見出しなし・列の範囲は表の形の指定なので、どのファイルにも使う
+    let rest = ReadOptions {
+        header: opts.header.filter(|&h| h == 0),
+        first_row: None,
+        last_row: None,
+        ..*opts
+    };
+    for (i, p) in paths.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        read_file(p, &mut t, block, opts, cancel)?;
+        read_file(p, &mut t, block, if i == 0 { opts } else { &rest }, cancel)?;
     }
     trim(&mut t);
     if t.ts.is_empty() || t.names.is_empty() {
@@ -1191,6 +1200,25 @@ mod tests {
             ..ReadOptions::default()
         };
         assert!(load_with("o.csv", text, opts).is_none());
+    }
+
+    #[test]
+    fn line_settings_apply_to_the_first_file_only() {
+        let d = std::env::temp_dir().join(format!("波形ビューア_連番_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (p1, p2) = (d.join("log_001.csv"), d.join("log_002.csv"));
+        std::fs::write(&p1, "memo\nmemo\nn,v\n1,10\n2,20\n").unwrap();
+        std::fs::write(&p2, "n,v\n3,30\n4,40\n").unwrap();
+        let paths = [p1, p2].map(|p| p.to_string_lossy().into_owned());
+        let opts = ReadOptions {
+            header: Some(3),
+            ..ReadOptions::default()
+        };
+        let got = parse_files_with(&paths, &opts, &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
+        assert_eq!(got.names, vec!["n", "v"]);
+        assert_eq!(got.cols[1], vec![10.0, 20.0, 30.0, 40.0]);
     }
 
     #[test]

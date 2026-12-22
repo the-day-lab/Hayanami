@@ -751,12 +751,17 @@ impl App {
         idx: usize,
         data: Result<Option<hayanami::core::data::LogData>, String>,
         time: &str,
+        opts: hayanami::core::parser::ReadOptions,
     ) {
-        // 読み込み設定を変えたときは、読めたら新しい指定にする（読めなければ前の設定のまま）
-        let changed = self.sources[idx].read_next.take();
+        // 読み込み設定を変えた読み込みなら、読めたら新しい指定にする（読めなければ前の設定のまま）。
+        // 先に積まれていた前の指定での読み込み（追記の追従など）は、指定の切り替えに使わない
+        let src = &mut self.sources[idx];
+        let changed = (src.read_next == Some(opts))
+            .then(|| src.read_next.take())
+            .flatten();
         let readable = matches!(&data, Ok(Some(d)) if d.count() > 0);
         if let Some(r) = changed.filter(|_| readable) {
-            self.sources[idx].read = r;
+            src.read = r;
         } else if changed.is_some() {
             platform::warn(tr!(
                 "この読み込み設定では表を読めませんでした。前の設定と内容のままです。",
@@ -778,25 +783,46 @@ impl App {
         };
         new.shift_time(self.sources[idx].offset_ms);
         // 演算列を作り直す（列がなくなって計算できないものは飛ばす）
+        let mut lost = Vec::new();
         for (name, formula) in &self.sources[idx].derived {
-            if let Ok(values) = expr::evaluate(&new, formula) {
-                new.push_column(name, values);
+            match expr::evaluate(&new, formula) {
+                Ok(values) => {
+                    new.push_column(name, values);
+                }
+                Err(_) => lost.push(name.as_str()),
             }
+        }
+        // 読み込み設定で列名が変わると式の列が見つからなくなるので、黙って消さずに知らせる
+        if changed.is_some() && !lost.is_empty() {
+            platform::warn(&tr!(
+                format!(
+                    "列の名前が変わったため、次の演算列を計算できませんでした：\n{}",
+                    lost.join(", ")
+                ),
+                format!(
+                    "These calculated columns could not be computed because the column names changed:\n{}",
+                    lost.join(", ")
+                )
+            ));
         }
         // 末尾を表示していたグラフは、増えた分だけ表示を進める
         let grown = old.last_ts().zip(new.last_ts()).map(|(a, b)| (a, b - a));
         // 列の並びが変わっても、同じ名前の列を選び続ける（今の列の番号 → 新しい番号）
         // 読み込み設定を変えて列名が変わったときは、同じ位置の列を選び続ける
-        let by_place = changed.is_some();
-        let remap: Vec<Option<usize>> = old
+        // （名前で決まった列には位置で割り当てない。2 つのグラフが同じ列を指さないように）
+        let by_name: Vec<Option<usize>> = old
             .names
             .iter()
+            .map(|name| new.names.iter().position(|n| n == name))
+            .collect();
+        let by_place = changed.is_some();
+        let remap: Vec<Option<usize>> = by_name
+            .iter()
             .enumerate()
-            .map(|(i, name)| {
-                new.names
-                    .iter()
-                    .position(|n| n == name)
-                    .or_else(|| (by_place && i < new.names.len()).then_some(i))
+            .map(|(i, c)| {
+                c.or_else(|| {
+                    (by_place && i < new.names.len() && !by_name.contains(&Some(i))).then_some(i)
+                })
             })
             .collect();
         let same_name = |c: Option<usize>| c.and_then(|c| remap.get(c).copied().flatten());
@@ -850,6 +876,7 @@ impl App {
         id: u64,
         data: Result<Option<hayanami::core::data::LogData>, String>,
         elapsed: f64,
+        opts: hayanami::core::parser::ReadOptions,
     ) {
         self.import.job_finished(id);
         let Some(idx) = self.sources.iter().position(|s| s.id == id) else {
@@ -858,7 +885,7 @@ impl App {
         let remaining = self.import.remaining();
         let time = format_elapsed(elapsed);
         if self.sources[idx].data.is_some() {
-            self.finish_reload(idx, data, &time);
+            self.finish_reload(idx, data, &time, opts);
             return;
         }
         match data {
@@ -1691,7 +1718,9 @@ impl App {
     fn poll_events(&mut self, main: Option<windows_sys::Win32::Foundation::HWND>) {
         while let Ok(ev) = self.import.rx.try_recv() {
             match ev {
-                ImportEvent::Parsed(id, data, elapsed) => self.handle_parsed(id, data, elapsed),
+                ImportEvent::Parsed(id, data, elapsed, opts) => {
+                    self.handle_parsed(id, data, elapsed, opts);
+                }
                 ImportEvent::ZipExpanded(files) => {
                     self.import.zip_finished();
                     if !files.is_empty() {

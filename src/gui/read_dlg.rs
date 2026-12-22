@@ -69,7 +69,8 @@ fn parse_count(s: &str) -> Result<Option<usize>, ()> {
 
 impl ReadDlg {
     pub fn new(src: &Source) -> Self {
-        let r = src.read;
+        // 読み込み直しの途中なら、適用を待っている指定を見せる
+        let r = src.read_next.unwrap_or(src.read);
         let (mode, header) = match r.header {
             None => (HeaderMode::Auto, String::new()),
             Some(0) => (HeaderMode::None, String::new()),
@@ -182,7 +183,8 @@ impl App {
         let Some(s) = self.sources.get_mut(idx) else {
             return;
         };
-        if s.read == opts {
+        // 読み込み直しの途中なら、適用を待っている指定と比べる
+        if s.read_next.unwrap_or(s.read) == opts {
             return;
         }
         s.read_next = Some(opts);
@@ -296,7 +298,9 @@ fn preview_table(
             let at = |pos: egui::Pos2| {
                 let r = ((pos.y - o.y) / ROW_H) as usize;
                 let dx = pos.x - o.x - NUM_W;
-                let c = (dx >= 0.0).then(|| xs[..cols].partition_point(|&x| x <= dx) - 1);
+                let c = (dx >= 0.0)
+                    .then(|| xs[..cols].partition_point(|&x| x <= dx).checked_sub(1))
+                    .flatten();
                 (pos.y >= top + ROW_H && (1..=rows).contains(&r)).then_some((r, c))
             };
             // 幅に収まらず切れている値は、指を置くと全体を出す（左の行番号の上は除く）
@@ -355,8 +359,14 @@ fn read_opts_body(
 ) {
     ui.label(if d.files > 1 {
         tr!(
-            format!("{name}（{} 本のファイルすべてに同じ指定を使う）", d.files),
-            format!("{name} (the same settings apply to all {} files)", d.files)
+            format!(
+                "{name}（{} 本の連番。行の指定は 1 本目だけに使い、2 本目からは自動）",
+                d.files
+            ),
+            format!(
+                "{name} ({} numbered files. Line settings apply to the first file; the rest are automatic)",
+                d.files
+            )
         )
     } else {
         name.to_string()
